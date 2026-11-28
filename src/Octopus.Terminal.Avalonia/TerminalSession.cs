@@ -59,6 +59,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private volatile bool _dirtyDuringHold;
     private volatile bool _dirtyWhileHidden;
     private bool _disposed;
+    private long _generation;
 
     /// <param name="spec">What to run.</param>
     /// <param name="factory">Starts the pty.</param>
@@ -94,6 +95,9 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     /// <summary>True from <see cref="Start"/> until the process exits.</summary>
     public bool IsRunning { get; private set; }
+
+    /// <summary>Monotonic counter incremented each time this session starts or restarts a process link.</summary>
+    public long Generation => Volatile.Read(ref _generation);
 
     /// <summary>What runs.</summary>
     public LaunchSpec Spec => _spec;
@@ -499,6 +503,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         var connection = _factory.Start(_spec, _size.Columns, _size.Rows);
         var link = new Link { Connection = connection };
         _link = link;
+        Interlocked.Increment(ref _generation);
         IsRunning = true;
         _ = Task.Run(() => WriteLoopAsync(link));
         _ = Task.Run(() => PumpAsync(link));

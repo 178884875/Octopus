@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
@@ -94,6 +95,40 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
+        if (e.Kind == BotChangeKind.Chats && e.Chat is { } chat
+            && _bots?.Bots.FirstOrDefault(b => b.Id == e.Bot?.Id)?.Chats.FirstOrDefault(c => c.Id == chat.Id)?.IsOpen != true
+            && _bots?.FindItem(chat.Id) is null
+            && (e.Bot is null || !_botControllers.ContainsKey(e.Bot.Id)))
+        {
+            // A session started in a bot never shown in a dock has no controller: retire any uncaptured owner directly.
+            if (_registry.CaptureForRelease(chat.Id) is { } release)
+            {
+                _ = release();
+            }
+            return;
+        }
+        if (e.Kind == BotChangeKind.Files && e.Item is { } removedFile
+            && _bots?.FindItem(removedFile.Id) is null
+            && (e.Bot is null || !_botControllers.ContainsKey(e.Bot.Id)))
+        {
+            if (_registry.CaptureForRelease(removedFile.Id) is { } release)
+            {
+                _ = release();
+            }
+            return;
+        }
+        if (e.Kind == BotChangeKind.Bots && e.Bot is { } goneBot
+            && _bots is not null && _bots.Bots.All(b => b.Id != goneBot.Id)
+            && !_botControllers.ContainsKey(goneBot.Id))
+        {
+            foreach (var goneChat in goneBot.Chats)
+            {
+                if (_registry.CaptureForRelease(goneChat.Id) is { } release)
+                {
+                    _ = release();
+                }
+            }
+        }
         if (e.Kind is BotChangeKind.Mode or BotChangeKind.Bots or BotChangeKind.CurrentBot)
         {
             UiContext.Run(Refresh);
@@ -293,17 +328,90 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
     public async Task CloseItemAsync(string itemId)
     {
-        if (await _confirmation.ConfirmCloseTabAsync(itemId))
+        var originalBot = _bots?.FindItemOwner(itemId);
+        var originalBotItem = originalBot is not null ? _bots!.FindItem(itemId) : null;
+        var originalProjectItem = originalBot is null ? _projects.FindItem(itemId) : null;
+        var concreteRegistry = _registry as TabContentRegistry;
+        using var confirmation = concreteRegistry?.BeginConfirmation(itemId);
+        var originalTabContent = concreteRegistry is null ? _registry.Find(itemId) : null;
+
+        if (!await _confirmation.ConfirmCloseTabAsync(itemId))
         {
-            if (_bots?.CurrentBot is { } bot && _bots.FindItem(itemId) is not null)
-            {
-                _bots.CloseBackingItem(bot.Id, itemId);
-            }
-            else
-            {
-                _projects.RemoveItem(itemId);
-            }
+            return;
         }
+
+        if (originalBot is not null)
+        {
+            if (_bots?.FindItemOwner(itemId)?.Id != originalBot.Id)
+            {
+                return;
+            }
+            if (originalBotItem is not null && !ReferenceEquals(_bots.FindItem(itemId), originalBotItem))
+            {
+                return;
+            }
+            if (confirmation is not null && !confirmation.IsStillCurrent())
+            {
+                return;
+            }
+            if (concreteRegistry is null && originalTabContent is not null && !ReferenceEquals(_registry.Find(itemId), originalTabContent))
+            {
+                return;
+            }
+
+            confirmation?.Dispose();
+            await RetireAndCloseBotItemAsync(originalBot.Id, itemId);
+            return;
+        }
+
+        if (originalProjectItem is not null && ReferenceEquals(_projects.FindItem(itemId), originalProjectItem))
+        {
+            if (confirmation is not null && !confirmation.IsStillCurrent())
+            {
+                return;
+            }
+            confirmation?.Dispose();
+            _projects.RemoveItem(itemId);
+        }
+    }
+
+    private async Task RetireAndCloseBotItemAsync(string botId, string itemId)
+    {
+        Func<Task>? captured = null;
+        ExceptionDispatchInfo? primaryError = null;
+        try
+        {
+            captured = _registry.CaptureForRelease(itemId);
+            _bots!.CloseBackingItem(botId, itemId);
+        }
+        catch (Exception ex)
+        {
+            primaryError = ExceptionDispatchInfo.Capture(ex);
+        }
+
+        var cleanupTasks = new List<Task>(2);
+        if (captured is not null)
+        {
+            try { cleanupTasks.Add(captured()); }
+            catch when (primaryError is not null) { }
+        }
+        try { cleanupTasks.Add(_registry.WaitForReleaseAsync(itemId)); }
+        catch when (primaryError is not null) { }
+
+        var cleanup = cleanupTasks.Count switch
+        {
+            0 => Task.CompletedTask,
+            1 => cleanupTasks[0],
+            _ => Task.WhenAll(cleanupTasks),
+        };
+
+        if (primaryError is not null)
+        {
+            try { await cleanup.ConfigureAwait(false); }
+            catch { }
+            primaryError.Throw();
+        }
+        await cleanup.ConfigureAwait(false);
     }
 
     public async Task RestartItemAsync(string itemId)

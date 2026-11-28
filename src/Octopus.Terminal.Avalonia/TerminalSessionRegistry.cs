@@ -61,19 +61,43 @@ public sealed class TerminalSessionRegistry
     }
 
     /// <summary>
+    /// Atomically removes and returns the session of <paramref name="key"/> without disposing it or raising
+    /// <see cref="Changed"/>. Callers must invoke <see cref="NotifyChanged"/> after registering ownership of the
+    /// returned session so a throwing observer cannot strand it.
+    /// </summary>
+    public TerminalSession? TakeDetached(string key, TerminalSession? only = null)
+    {
+        TerminalSession? session;
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(key, out session) || (only is not null && !ReferenceEquals(session, only)))
+            {
+                return null;
+            }
+            _sessions.Remove(key);
+        }
+        return session;
+    }
+
+    /// <summary>Raises <see cref="Changed"/> for <paramref name="key"/> on the current thread.</summary>
+    public void NotifyChanged(string key) => Changed?.Invoke(key);
+
+    /// <summary>
     /// Ends the session of <paramref name="key"/> (hangup, then kill) and forgets it; nothing happens when there is none.
     /// With <paramref name="only"/>, nothing happens either when the key now belongs to another session.
     /// </summary>
     public async Task CloseAsync(string key, TerminalSession? only = null)
     {
-        TerminalSession? session;
-        lock (_gate)
+        var session = TakeDetached(key, only);
+        if (session is null) return;
+        try
         {
-            if (!_sessions.TryGetValue(key, out session) || (only is not null && !ReferenceEquals(session, only))) return;
-            _sessions.Remove(key);
+            NotifyChanged(key);
         }
-        Changed?.Invoke(key);
-        await session.DisposeAsync().ConfigureAwait(false);
+        finally
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>Ends every session.</summary>

@@ -105,6 +105,7 @@ public interface IBotService
     Project GetBackingProject(BotDefinition bot);
     BotDefinition? FindBotByBackingProjectId(string projectId);
     ProjectItem? FindItem(string itemId);
+    BotDefinition? FindItemOwner(string itemId);
     void ActivateBackingItem(string botId, string itemId);
     void CloseBackingItem(string botId, string itemId);
     void SetDockLayout(string botId, string? layout);
