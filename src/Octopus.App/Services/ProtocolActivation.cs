@@ -5,16 +5,35 @@ using System.Text;
 namespace Octopus.App.Services;
 
 /// <summary>
-/// Handles <c>octopus://</c> protocol activation across desktop platforms (e.g. <c>octopus://auth-done</c> after
-/// browser sign-in). On Windows and Linux, the OS launches a second process with the URI as an argument; this bridge
-/// forwards it to the already-running instance over a per-user named pipe and lets the helper process exit immediately.
+/// Handles <c>octopus://</c> protocol activation and single-instance window activation across desktop platforms
+/// (e.g. <c>octopus://auth-done</c> after browser sign-in, or launching a second Octopus desktop process).
+/// Forwards the URI or activation signal to the already-running instance over a per-user/per-data-dir named pipe
+/// so the helper process can exit immediately.
 /// </summary>
 public static class ProtocolActivation
 {
     private const int MaxUriLength = 4096;
+    internal const string ActivateCommand = "ACTIVATE";
 
     /// <summary>Per-user deterministic pipe name so different OS users do not collide.</summary>
     public static string DefaultPipeName { get; } = BuildPipeName(Environment.UserName, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    /// <summary>
+    /// Returns the pipe name for the active data directory. Default data directories use <see cref="DefaultPipeName"/>
+    /// so OS <c>octopus://</c> protocol launches (which omit <c>OCTOPUS_DATA_DIR</c>) reach the primary instance;
+    /// isolated <c>OCTOPUS_DATA_DIR</c> instances use a directory-scoped pipe name.
+    /// </summary>
+    public static string ResolvePipeName(string? dataDirOverride = null, string? homeOverride = null)
+    {
+        var comparison = OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var resolved = Path.TrimEndingDirectorySeparator(SingleInstanceGuard.ResolveDataDirectory(dataDirOverride, homeOverride));
+        var defaultDir = Path.TrimEndingDirectorySeparator(SingleInstanceGuard.ResolveDefaultDataDirectory(homeOverride));
+        return string.Equals(resolved, defaultDir, comparison)
+            ? DefaultPipeName
+            : BuildPipeName("data-dir", OperatingSystem.IsLinux() ? resolved : resolved.ToLowerInvariant());
+    }
 
     /// <summary>Returns the first valid <c>octopus://</c> URI in <paramref name="args"/>, or null.</summary>
     public static Uri? TryParseProtocolUri(string[] args)
@@ -37,11 +56,20 @@ public static class ProtocolActivation
     public static bool TryForwardToRunningInstance(Uri uri, string? pipeName = null, int timeoutMs = 400)
     {
         if (!string.Equals(uri.Scheme, "octopus", StringComparison.OrdinalIgnoreCase)) return false;
+        return TrySendLine(uri.AbsoluteUri, pipeName, timeoutMs);
+    }
+
+    /// <summary>Asks an already-running Octopus instance to bring its window to the front. Returns true if delivered.</summary>
+    public static bool TryActivateRunningInstance(string? pipeName = null, int timeoutMs = 400) =>
+        TrySendLine(ActivateCommand, pipeName, timeoutMs);
+
+    private static bool TrySendLine(string line, string? pipeName, int timeoutMs)
+    {
         try
         {
             using var client = new NamedPipeClientStream(".", pipeName ?? DefaultPipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             client.Connect(timeoutMs);
-            var payload = Encoding.UTF8.GetBytes(uri.AbsoluteUri + "\n");
+            var payload = Encoding.UTF8.GetBytes(line + "\n");
             client.Write(payload, 0, payload.Length);
             client.Flush();
             return true;
@@ -54,7 +82,11 @@ public static class ProtocolActivation
 
     /// <summary>Starts listening for incoming <c>octopus://</c> URIs forwarded by newly spawned helper processes.</summary>
     public static IDisposable StartServer(Action<Uri> onUri, string? pipeName = null) =>
-        new Server(pipeName ?? DefaultPipeName, onUri);
+        new Server(pipeName ?? DefaultPipeName, onUri, onActivate: null);
+
+    /// <summary>Starts listening for incoming <c>octopus://</c> URIs and window activation signals.</summary>
+    public static IDisposable StartServer(Action<Uri> onUri, Action? onActivate, string? pipeName = null) =>
+        new Server(pipeName ?? DefaultPipeName, onUri, onActivate);
 
     private static string BuildPipeName(string user, string profile)
     {
@@ -67,12 +99,14 @@ public static class ProtocolActivation
     {
         private readonly string _pipeName;
         private readonly Action<Uri> _onUri;
+        private readonly Action? _onActivate;
         private readonly CancellationTokenSource _cts = new();
 
-        public Server(string pipeName, Action<Uri> onUri)
+        public Server(string pipeName, Action<Uri> onUri, Action? onActivate)
         {
             _pipeName = pipeName;
             _onUri = onUri;
+            _onActivate = onActivate;
             _ = Task.Run(ListenLoopAsync);
         }
 
@@ -91,11 +125,18 @@ public static class ProtocolActivation
                         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                     await pipe.WaitForConnectionAsync(_cts.Token).ConfigureAwait(false);
                     var raw = await ReadLineLimitedAsync(pipe, _cts.Token).ConfigureAwait(false);
-                    if (raw is not null
-                        && Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)
-                        && string.Equals(uri.Scheme, "octopus", StringComparison.OrdinalIgnoreCase))
+                    if (raw is not null)
                     {
-                        _onUri(uri);
+                        var trimmed = raw.Trim();
+                        if (string.Equals(trimmed, ActivateCommand, StringComparison.Ordinal))
+                        {
+                            _onActivate?.Invoke();
+                        }
+                        else if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+                            && string.Equals(uri.Scheme, "octopus", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _onUri(uri);
+                        }
                     }
                 }
                 catch (OperationCanceledException)

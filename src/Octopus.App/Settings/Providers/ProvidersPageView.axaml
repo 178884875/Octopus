@@ -4,11 +4,40 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:vm="using:Octopus.App.Settings.Providers"
+             x:Name="Root"
              x:Class="Octopus.App.Settings.Providers.ProvidersPageView"
              x:DataType="vm:ProvidersSettingsViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.template-card">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="14" />
+            <Setter Property="Margin" Value="5" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.template-card:pointerover">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Border.template-blank-card">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Background}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.template-blank-card:pointerover">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        </Style>
+    </UserControl.Styles>
+
     <Panel>
-        <!-- Main Scheme B Layout: Header + Quick Preset Bar + 2-column Provider Card Grid -->
-        <StackPanel Spacing="16" IsVisible="{Binding !IsEditing}">
+        <!-- ==================== VIEW 0: MAIN PROVIDERS LIST ==================== -->
+        <StackPanel Spacing="16" IsVisible="{Binding ShowMainList}">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <StackPanel Spacing="4">
                     <TextBlock Classes="title" Text="{l:AppLangResource ProvidersTitle}" />
@@ -18,7 +47,7 @@
                             Variant="Primary"
                             Size="Small"
                             VerticalAlignment="Center"
-                            Command="{Binding AddCustomCommand}">
+                            Command="{Binding StartAddWizardCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <lucide:LucideIcon Kind="Plus" Size="14" />
                         <TextBlock Text="{l:AppLangResource ProvidersAddButton}" VerticalAlignment="Center" />
@@ -75,311 +104,786 @@
                 </StackPanel>
             </Border>
 
-            <!-- Quick Preset Bar -->
-            <Border Background="{arc:ArcDesignTokenResource Surface}"
+            <!-- Empty State CTA -->
+            <Border IsVisible="{Binding IsEmpty}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
                     CornerRadius="10"
-                    Padding="12,10">
-                <StackPanel Spacing="8">
-                    <TextBlock Classes="hint" FontWeight="SemiBold" Text="{l:AppLangResource ProvidersQuickPresets}" />
-                    <ItemsControl ItemsSource="{Binding Presets}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ProviderPresetChipViewModel">
-                                <arc:Button Variant="Secondary"
-                                            Size="Small"
-                                            Margin="0,0,6,6"
-                                            Command="{Binding PickCommand}">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                        <lucide:LucideIcon Kind="Plus" Size="12" />
-                                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </arc:Button>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    Padding="24,28">
+                <StackPanel Spacing="8" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="Plug" Size="24"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                    <TextBlock Classes="hint"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               MaxWidth="460"
+                               Text="{l:AppLangResource ProvidersEmptyHint}" />
+                    <arc:Button Variant="Primary"
+                                Size="Small"
+                                Margin="0,4,0,0"
+                                HorizontalAlignment="Center"
+                                Command="{Binding StartAddWizardCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <lucide:LucideIcon Kind="Plus" Size="14" />
+                            <TextBlock Text="{l:AppLangResource ProvidersAddButton}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
                 </StackPanel>
             </Border>
 
-            <!-- Empty Hint -->
-            <arc:Alert Tone="Info"
-                       IsVisible="{Binding IsEmpty}"
-                       Content="{l:AppLangResource ProvidersEmptyHint}" />
-
-            <!-- 2-Column Provider Card Grid -->
-            <ItemsControl ItemsSource="{Binding Cards}" IsVisible="{Binding !IsEmpty}">
+            <!-- Grouped 2-Column Provider Card Grid (grouped by wire protocol) -->
+            <ItemsControl ItemsSource="{Binding CardGroups}" IsVisible="{Binding !IsEmpty}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="2" />
+                        <StackPanel Spacing="14" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ProviderCardViewModel">
-                        <Border Background="{arc:ArcDesignTokenResource Surface}"
-                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="14"
-                                Margin="0,0,10,10">
-                            <StackPanel Spacing="10">
-                                <!-- Top: Name + Protocol + Enable Switch -->
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <lucide:LucideIcon Kind="Plug" Size="15" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                        <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                    <arc:Badge Grid.Column="1" Size="Small" Tone="Info" Content="{Binding ProtocolLabel}" VerticalAlignment="Center" />
-                                    <arc:Switch Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
-                                </Grid>
-
-                                <!-- Base URL -->
-                                <TextBlock Classes="mono" Text="{Binding BaseUrlDisplay}" TextTrimming="CharacterEllipsis" />
-
-                                <!-- Enabled Model Chips -->
-                                <ItemsControl ItemsSource="{Binding EnabledModelChips}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                                    CornerRadius="6"
-                                                    Padding="6,2"
-                                                    Margin="0,0,5,5">
-                                                <TextBlock Classes="mono" Text="{Binding}" />
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-
-                                <!-- Footer: Compatible Agents + Badges + Actions -->
-                                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                        BorderThickness="0,1,0,0"
-                                        Padding="0,8,0,0">
-                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                                        <StackPanel VerticalAlignment="Center" Spacing="2">
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersCompatibleAgents}" />
-                                                <TextBlock Classes="hint" Text="{Binding CompatibleAgentsSummary}" TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <arc:Badge Size="Small" Tone="Success"
-                                                           Content="{Binding TestBadgeText}"
-                                                           IsVisible="{Binding HasTestBadge}" />
-                                                <arc:Badge Size="Small" Tone="Neutral"
-                                                           Content="⚡ Tunnel"
-                                                           IsVisible="{Binding AllowRemoteTunnel}" />
-                                            </StackPanel>
-                                        </StackPanel>
-                                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
-                                                    Content="{l:AppLangResource ProvidersTestConnection}"
-                                                    IsEnabled="{Binding !IsTesting}"
-                                                    Command="{Binding TestCommand}" />
-                                        <arc:Button Grid.Column="2" Variant="Primary" Size="Small"
-                                                    Content="{l:AppLangResource ProvidersConfigure}"
-                                                    Command="{Binding ConfigureCommand}" />
-                                    </Grid>
-                                </Border>
+                    <DataTemplate x:DataType="vm:ProviderCardGroupViewModel">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Classes="group" Text="{Binding Title}" VerticalAlignment="Center" />
+                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding CountText}" VerticalAlignment="Center" />
                             </StackPanel>
-                        </Border>
+                            <ItemsControl ItemsSource="{Binding Cards}" Margin="-5">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="{Binding #Root.ProviderCardColumns}" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ProviderCardViewModel">
+                                        <Border Background="{arc:ArcDesignTokenResource Surface}"
+                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="14"
+                                                Margin="5">
+                                            <StackPanel Spacing="10">
+                                                <!-- Top: Name + Protocol + Enable Switch -->
+                                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Kind="Plug" Size="15" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                                        <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <arc:Badge Grid.Column="1" Size="Small" Tone="Info" Content="{Binding ProtocolLabel}" VerticalAlignment="Center" />
+                                                    <arc:Switch Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                                </Grid>
+
+                                                <!-- Base URL -->
+                                                <TextBlock Classes="mono" Text="{Binding BaseUrlDisplay}" TextTrimming="CharacterEllipsis" />
+
+                                                <!-- Enabled Model Chips -->
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <ItemsControl ItemsSource="{Binding EnabledModelChips}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <WrapPanel Orientation="Horizontal" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                                        CornerRadius="6"
+                                                                        Padding="6,2"
+                                                                        Margin="0,0,5,5">
+                                                                    <TextBlock Classes="mono" Text="{Binding}" />
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <Border IsVisible="{Binding HasExtraModels}"
+                                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                            CornerRadius="6"
+                                                            Padding="6,2"
+                                                            VerticalAlignment="Top">
+                                                        <TextBlock Classes="mono" Text="{Binding ExtraModelCountText}" />
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <!-- Footer: Compatible Agents + Badges + Actions -->
+                                                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                        BorderThickness="0,1,0,0"
+                                                        Padding="0,8,0,0">
+                                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersCompatibleAgents}" />
+                                                                <TextBlock Classes="hint" Text="{Binding CompatibleAgentsSummary}" TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                <arc:Badge Size="Small"
+                                                                           Tone="{Binding TestBadgeTone}"
+                                                                           Content="{Binding TestBadgeText}"
+                                                                           IsVisible="{Binding HasTestBadge}" />
+                                                                <arc:Badge Size="Small" Tone="Neutral"
+                                                                           Content="⚡ Tunnel"
+                                                                           IsVisible="{Binding AllowRemoteTunnel}" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                                                    Content="{l:AppLangResource ProvidersTestConnection}"
+                                                                    IsEnabled="{Binding !IsTesting}"
+                                                                    Command="{Binding TestCommand}" />
+                                                        <arc:Button Grid.Column="2" Variant="Primary" Size="Small"
+                                                                    Content="{l:AppLangResource ProvidersConfigure}"
+                                                                    Command="{Binding ConfigureCommand}" />
+                                                    </Grid>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </StackPanel>
 
-        <!-- Inline Provider Editor Panel (when editing/adding a provider) -->
+        <!-- ==================== VIEW 1: STEP 2 WIZARD / PROVIDER EDITOR ==================== -->
         <StackPanel DataContext="{Binding Editor}"
                     x:DataType="vm:ProviderEditorViewModel"
-                    IsVisible="{Binding $parent[UserControl].((vm:ProvidersSettingsViewModel)DataContext).IsEditing}"
+                    IsVisible="{Binding $parent[UserControl].((vm:ProvidersSettingsViewModel)DataContext).ShowEditor}"
                     Spacing="14">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                <arc:Button Variant="Ghost" Size="Small" Command="{Binding CancelCommand}">
+            <!-- Top Wizard / Editor Header -->
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+                <arc:Button Variant="Ghost"
+                            Size="Small"
+                            IsVisible="{Binding CanChangeTemplate}"
+                            Command="{Binding ChangeTemplateCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
+                        <TextBlock Text="{l:AppLangResource ProvidersWizardChangeTemplate}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+                <arc:Button Variant="Ghost"
+                            Size="Small"
+                            IsVisible="{Binding !CanChangeTemplate}"
+                            Command="{Binding CancelCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="4">
                         <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
                         <TextBlock Text="{l:AppLangResource Cancel}" VerticalAlignment="Center" />
                     </StackPanel>
                 </arc:Button>
-                <TextBlock Grid.Column="1" Classes="title" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <arc:Button Grid.Column="2" Variant="Secondary" Size="Small"
+
+                <TextBlock Grid.Column="1"
+                           Classes="title"
+                           Text="{Binding Name}"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+
+                <!-- 2-Step Indicator (only when adding a new provider) -->
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding IsWizardMode}">
+                    <arc:Button Variant="Ghost" Size="Small" Command="{Binding ChangeTemplateCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <lucide:LucideIcon Kind="Check" Size="12" Foreground="{arc:ArcDesignTokenResource Success}" />
+                            <TextBlock Text="{l:AppLangResource ProvidersWizardStep1}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                    <Border Width="14" Height="1" Background="{arc:ArcDesignTokenResource Border}" VerticalAlignment="Center" />
+                    <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource ProvidersWizardStep2}" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <arc:Button Grid.Column="3" Variant="Secondary" Size="Small"
                             IsVisible="{Binding CanDelete}"
                             Command="{Binding DeleteCommand}"
                             Content="{l:AppLangResource AccountRemove}" />
-                <arc:Button Grid.Column="3" Variant="Primary" Size="Small"
+                <arc:Button Grid.Column="4" Variant="Primary" Size="Small"
                             IsEnabled="{Binding !IsBusy}"
                             Command="{Binding SaveCommand}"
                             Content="{l:AppLangResource Save}" />
             </Grid>
 
-            <arc:Alert Tone="Info"
+            <!-- Selected Template Context Banner (Wizard Mode) -->
+            <Border IsVisible="{Binding IsWizardMode}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12,10">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                    <Border Width="34" Height="34"
+                            CornerRadius="8"
+                            Background="{Binding TemplateBrandBackground}"
+                            BorderBrush="{Binding TemplateBrandBorder}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding TemplateBadge}"
+                                   FontWeight="Bold"
+                                   FontSize="12"
+                                   Foreground="{Binding TemplateBrandForeground}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Classes="name" Text="{Binding TemplateTitle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="hint" Text="{Binding TemplateDescription}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <arc:Button Grid.Column="2"
+                                Variant="Secondary"
+                                Size="Small"
+                                VerticalAlignment="Center"
+                                Content="{l:AppLangResource ProvidersWizardChangeTemplate}"
+                                Command="{Binding ChangeTemplateCommand}" />
+                </Grid>
+            </Border>
+
+            <arc:Alert Tone="{Binding StatusTone}"
                        IsVisible="{Binding HasStatus}"
                        Content="{Binding StatusMessage}" />
 
-            <!-- Connection & Auth Card -->
+            <!-- Step 2 Main Grid: Form on Left + Summary & Preview Aside on Right -->
+            <Grid ColumnDefinitions="*,260" ColumnSpacing="14">
+                <!-- Left Column: Credentials + Models + Collapsible Advanced -->
+                <StackPanel Spacing="14">
+                    <!-- Connection & Credentials Card -->
+                    <Border Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="16">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <lucide:LucideIcon Kind="KeyRound" Size="15" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                    <TextBlock Classes="name" Text="{l:AppLangResource ProvidersWizardConnectionHeading}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <arc:Badge Size="Small" Tone="Info"
+                                               IsVisible="{Binding NoKeyRequired}"
+                                               Content="{l:AppLangResource ProvidersWizardNoKeyBadge}" />
+                                    <arc:Badge Size="Small" Tone="Success"
+                                               IsVisible="{Binding HasSavedSecret}"
+                                               Content="{l:AppLangResource ProvidersApiKeySavedHint}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- API Key Prominent Field -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock Classes="label" Text="{l:AppLangResource ProvidersApiKeyLabel}" VerticalAlignment="Center" />
+                                    <arc:Button Grid.Column="1"
+                                                Variant="Ghost"
+                                                Size="Small"
+                                                IsVisible="{Binding HasDocsUrl}"
+                                                Content="{l:AppLangResource ProvidersWizardGetApiKey}"
+                                                Command="{Binding OpenDocsCommand}" />
+                                </Grid>
+                                <arc:Input Text="{Binding ApiKeyInput, Mode=TwoWay}"
+                                           Placeholder="{Binding KeyPlaceholder}"
+                                           PasswordChar="•"
+                                           Size="Small"
+                                           IsLabelVisible="False"
+                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                            </StackPanel>
+
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Classes="label" Text="{l:AppLangResource AgentEditorName}" />
+                                    <arc:Input Text="{Binding Name, Mode=TwoWay}" Size="Small" IsLabelVisible="False" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Classes="label" Text="{l:AppLangResource ProvidersProtocolLabel}" />
+                                    <arc:Select Size="Small"
+                                                ItemsSource="{Binding ProtocolOptions}"
+                                                SelectedValue="{Binding SelectedProtocol, Mode=TwoWay}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="label" Text="{l:AppLangResource ProvidersBaseUrlLabel}" />
+                                <arc:Input Text="{Binding BaseUrl, Mode=TwoWay}"
+                                           Size="Small"
+                                           IsEnabled="{Binding IsBaseUrlEditable}"
+                                           IsLabelVisible="False"
+                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Managed Models Card -->
+                    <Border Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="16">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <TextBlock Classes="name" Text="{l:AppLangResource ProvidersModelsHeading}" VerticalAlignment="Center" />
+                                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding EnabledModelsCountText}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                            IsEnabled="{Binding !IsBusy}"
+                                            Content="{l:AppLangResource ProvidersFetchModels}"
+                                            Command="{Binding FetchModelsCommand}" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <arc:Input Text="{Binding NewModelId, Mode=TwoWay}"
+                                           Placeholder="e.g. claude-sonnet-5-5, deepseek-reasoner, gpt-6.2-astra"
+                                           Size="Small"
+                                           IsLabelVisible="False"
+                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                                <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                            Content="{l:AppLangResource ProvidersAddModel}"
+                                            Command="{Binding AddModelCommand}" />
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding Models}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ManagedModelRowViewModel">
+                                        <Border Background="{arc:ArcDesignTokenResource Background}"
+                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="10,7"
+                                                Margin="0,0,0,6">
+                                            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+                                                <CheckBox IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                    <TextBlock Classes="mono" FontWeight="SemiBold" Text="{Binding Id}" TextTrimming="CharacterEllipsis" />
+                                                    <arc:Input Text="{Binding DisplayName, Mode=TwoWay}"
+                                                               Placeholder="Display name (optional)"
+                                                               Size="Small"
+                                                               IsLabelVisible="False" />
+                                                </StackPanel>
+                                                <ItemsControl Grid.Column="2" ItemsSource="{Binding Efforts}" VerticalAlignment="Center">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <StackPanel Orientation="Horizontal" Spacing="3" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:ModelEffortChipViewModel">
+                                                            <arc:Button Size="Small"
+                                                                        Variant="{Binding ButtonVariant}"
+                                                                        Content="{Binding Id}"
+                                                                        Command="{Binding ToggleCommand}" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <arc:Select Grid.Column="3"
+                                                            Size="Small"
+                                                            MinWidth="128"
+                                                            IsVisible="{Binding ShowTier}"
+                                                            ItemsSource="{Binding TierOptions}"
+                                                            SelectedValue="{Binding SelectedTier, Mode=TwoWay}" />
+                                                <arc:Button Grid.Column="4" Variant="Ghost" Size="Small" Command="{Binding RemoveCommand}">
+                                                    <lucide:LucideIcon Kind="X" Size="13" />
+                                                </arc:Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Collapsible Advanced, Isolation & Tunnel Card -->
+                    <Border Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,11">
+                        <StackPanel Spacing="10">
+                            <arc:Button Variant="Ghost"
+                                        Size="Small"
+                                        HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Stretch"
+                                        Command="{Binding ToggleAdvancedCommand}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <lucide:LucideIcon Kind="ChevronRight" Size="14"
+                                                       IsVisible="{Binding !IsAdvancedExpanded}"
+                                                       VerticalAlignment="Center" />
+                                    <lucide:LucideIcon Kind="ChevronDown" Size="14"
+                                                       IsVisible="{Binding IsAdvancedExpanded}"
+                                                       VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="name"
+                                               Text="{l:AppLangResource ProvidersWizardAdvancedHeading}"
+                                               VerticalAlignment="Center" />
+                                    <arc:Badge Grid.Column="2" Size="Small" Tone="Neutral"
+                                               Content="{Binding AdvancedSummaryText}"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </arc:Button>
+
+                            <StackPanel Spacing="10" IsVisible="{Binding IsAdvancedExpanded}">
+                                <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                <StackPanel Spacing="4" IsVisible="{Binding IsAnthropicProtocol}">
+                                    <TextBlock Classes="label" Text="Anthropic Auth Variable" />
+                                    <arc:Select Size="Small"
+                                                ItemsSource="{Binding AuthEnvOptions}"
+                                                SelectedValue="{Binding AuthEnvPreference, Mode=TwoWay}" />
+                                </StackPanel>
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <TextBlock Classes="label" Text="{l:AppLangResource ProvidersIsolateDirLabel}" VerticalAlignment="Center" />
+                                    <arc:Switch Grid.Column="1" IsChecked="{Binding IsolateConfigDir, Mode=TwoWay}" />
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <TextBlock Classes="label" Text="{l:AppLangResource ProvidersAllowRemoteTunnelLabel}" VerticalAlignment="Center" />
+                                    <arc:Switch Grid.Column="1" IsChecked="{Binding AllowRemoteTunnel, Mode=TwoWay}" />
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Right Aside Column: Compatible Agents + Pin + Live Preview -->
+                <StackPanel Grid.Column="1" Spacing="12">
+                    <!-- Applies to Agents Card -->
+                    <Border Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="13">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <lucide:LucideIcon Kind="CheckCircle2" Size="14" Foreground="{arc:ArcDesignTokenResource Success}" VerticalAlignment="Center" />
+                                <TextBlock Classes="name" Text="{l:AppLangResource ProvidersWizardAppliesToHeading}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding CompatibleAgents}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="5" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <arc:Badge Size="Small" Tone="Info" Content="{Binding}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersWizardAppliesToHint}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Quick Launch Pin Card (New Provider Only) -->
+                    <Border IsVisible="{Binding IsNew}"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="13">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <lucide:LucideIcon Kind="Star" Size="14" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                                <TextBlock Classes="name" Text="{l:AppLangResource ProvidersWizardPinHeading}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBlock Classes="label" Text="{l:AppLangResource ProvidersWizardPinLabel}" VerticalAlignment="Center" />
+                                <arc:Switch Grid.Column="1" IsChecked="{Binding PinToLauncher, Mode=TwoWay}" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersWizardPinHint}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Live Materialization Preview Card -->
+                    <Border Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="13">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <lucide:LucideIcon Kind="Terminal" Size="14" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                                    <TextBlock Classes="name" Text="{l:AppLangResource ProvidersWizardPreviewHeading}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <arc:Button Grid.Column="1"
+                                            Variant="Ghost"
+                                            Size="Small"
+                                            Command="{Binding TogglePreviewCommand}">
+                                    <lucide:LucideIcon Kind="Eye" Size="13" />
+                                </arc:Button>
+                            </Grid>
+                            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="9"
+                                    IsVisible="{Binding ShowPreview}">
+                                <TextBlock Classes="mono" Text="{Binding PreviewText}" TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <!-- Bottom Action Bar -->
             <Border Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
                     CornerRadius="10"
-                    Padding="16">
-                <StackPanel Spacing="12">
-                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-                        <StackPanel Spacing="4">
-                            <TextBlock Classes="label" Text="{l:AppLangResource AgentEditorName}" />
-                            <arc:Input Text="{Binding Name, Mode=TwoWay}" Size="Small" IsLabelVisible="False" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="4">
-                            <TextBlock Classes="label" Text="{l:AppLangResource ProvidersProtocolLabel}" />
-                            <arc:Select Size="Small"
-                                        ItemsSource="{Binding ProtocolOptions}"
-                                        SelectedValue="{Binding SelectedProtocol, Mode=TwoWay}" />
-                        </StackPanel>
-                    </Grid>
+                    Padding="12,10">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                    <arc:Button Variant="Secondary" Size="Small"
+                                IsEnabled="{Binding !IsBusy}"
+                                Content="{l:AppLangResource ProvidersTestConnection}"
+                                Command="{Binding TestConnectionCommand}" />
+                    <TextBlock Grid.Column="1" Classes="hint"
+                               VerticalAlignment="Center"
+                               Text="{Binding CompatibleSummary}"
+                               TextTrimming="CharacterEllipsis" />
+                    <arc:Button Grid.Column="2" Variant="Ghost" Size="Small"
+                                IsVisible="{Binding CanChangeTemplate}"
+                                Content="{l:AppLangResource ProvidersWizardPreviousStep}"
+                                Command="{Binding ChangeTemplateCommand}" />
+                    <arc:Button Grid.Column="2" Variant="Ghost" Size="Small"
+                                IsVisible="{Binding !CanChangeTemplate}"
+                                Content="{l:AppLangResource Cancel}"
+                                Command="{Binding CancelCommand}" />
+                    <arc:Button Grid.Column="3" Variant="Primary" Size="Small"
+                                IsEnabled="{Binding !IsBusy}"
+                                Content="{l:AppLangResource ProvidersWizardSaveAndEnable}"
+                                Command="{Binding SaveCommand}" />
+                </Grid>
+            </Border>
+        </StackPanel>
 
-                    <StackPanel Spacing="4">
-                        <TextBlock Classes="label" Text="{l:AppLangResource ProvidersBaseUrlLabel}" />
-                        <arc:Input Text="{Binding BaseUrl, Mode=TwoWay}"
-                                   Size="Small"
-                                   IsEnabled="{Binding IsBaseUrlEditable}"
-                                   IsLabelVisible="False"
-                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <!-- ==================== VIEW 2: STEP 1 TEMPLATE GALLERY (SCHEME B) ==================== -->
+        <StackPanel Spacing="14" IsVisible="{Binding ShowTemplateGallery}">
+            <!-- Wizard Top Bar -->
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <arc:Button Variant="Ghost" Size="Small" Command="{Binding CancelWizardCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
+                        <TextBlock Text="{l:AppLangResource ProvidersWizardBackToList}" VerticalAlignment="Center" />
                     </StackPanel>
+                </arc:Button>
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Classes="title" Text="{l:AppLangResource ProvidersWizardPickTemplateTitle}" />
+                    <TextBlock Classes="subtitle" Text="{l:AppLangResource ProvidersWizardPickTemplateSubtitle}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource ProvidersWizardStep1}" VerticalAlignment="Center" />
+                    <Border Width="14" Height="1" Background="{arc:ArcDesignTokenResource Border}" VerticalAlignment="Center" />
+                    <arc:Badge Size="Small" Tone="Neutral" Content="{l:AppLangResource ProvidersWizardStep2}" VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
 
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding IsAnthropicProtocol}">
-                        <StackPanel Spacing="4">
-                            <TextBlock Classes="label" Text="Anthropic Auth Variable" />
-                            <arc:Select Size="Small"
-                                        ItemsSource="{Binding AuthEnvOptions}"
-                                        SelectedValue="{Binding AuthEnvPreference, Mode=TwoWay}" />
-                        </StackPanel>
-                    </Grid>
-
-                    <StackPanel Spacing="4">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Classes="label" Text="{l:AppLangResource ProvidersApiKeyLabel}" VerticalAlignment="Center" />
-                            <arc:Badge Size="Small" Tone="Success"
-                                       IsVisible="{Binding HasSavedSecret}"
-                                       Content="{l:AppLangResource ProvidersApiKeySavedHint}" />
-                        </StackPanel>
-                        <arc:Input Text="{Binding ApiKeyInput, Mode=TwoWay}"
-                                   Placeholder="sk-..."
-                                   PasswordChar="•"
-                                   Size="Small"
-                                   IsLabelVisible="False"
-                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <!-- Search + Agent Filter Toolbar -->
+            <StackPanel Spacing="9">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <arc:SearchField Text="{Binding TemplateSearchQuery, Mode=TwoWay}"
+                                     Size="Small"
+                                     Label="{l:AppLangResource ProvidersWizardPickTemplateTitle}"
+                                     IsLabelVisible="False"
+                                     Placeholder="{l:AppLangResource ProvidersWizardSearchPlaceholder}" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersWizardFilterByAgent}" VerticalAlignment="Center" />
+                        <ItemsControl ItemsSource="{Binding AgentFilterChips}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="5" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ProviderTemplateFilterChipViewModel">
+                                    <arc:Button Variant="{Binding ButtonVariant}"
+                                                Size="Small"
+                                                Content="{Binding Label}"
+                                                Command="{Binding SelectCommand}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
+                </Grid>
 
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <TextBlock Classes="label" Text="{l:AppLangResource ProvidersIsolateDirLabel}" VerticalAlignment="Center" />
-                        <arc:Switch Grid.Column="1" IsChecked="{Binding IsolateConfigDir, Mode=TwoWay}" />
-                    </Grid>
+                <!-- Category Filter Chips -->
+                <ItemsControl ItemsSource="{Binding CategoryChips}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProviderTemplateFilterChipViewModel">
+                            <arc:Button Variant="{Binding ButtonVariant}"
+                                        Size="Small"
+                                        Command="{Binding SelectCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding CountText}"
+                                               Opacity="0.72"
+                                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding HasCount}" />
+                                </StackPanel>
+                            </arc:Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
 
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <TextBlock Classes="label" Text="{l:AppLangResource ProvidersAllowRemoteTunnelLabel}" VerticalAlignment="Center" />
-                        <arc:Switch Grid.Column="1" IsChecked="{Binding AllowRemoteTunnel, Mode=TwoWay}" />
-                    </Grid>
-
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <arc:Button Variant="Secondary" Size="Small"
-                                    IsEnabled="{Binding !IsBusy}"
-                                    Content="{l:AppLangResource ProvidersTestConnection}"
-                                    Command="{Binding TestConnectionCommand}" />
-                        <arc:Button Variant="Secondary" Size="Small"
-                                    Content="{l:AppLangResource ProvidersPreviewMaterialize}"
-                                    Command="{Binding TogglePreviewCommand}" />
-                        <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding CompatibleSummary}" />
+            <!-- Empty Search Result State -->
+            <Border IsVisible="{Binding !HasFilteredTemplates}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="24,26">
+                <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="Search" Size="22"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       Opacity="0.65" />
+                    <TextBlock Classes="name"
+                               HorizontalAlignment="Center"
+                               Text="{l:AppLangResource ProvidersWizardNoMatchTitle}" />
+                    <TextBlock Classes="hint"
+                               HorizontalAlignment="Center"
+                               Text="{l:AppLangResource ProvidersWizardNoMatchHint}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,6,0,0">
+                        <arc:Button Variant="Secondary"
+                                    Size="Small"
+                                    IsVisible="{Binding HasActiveTemplateFilters}"
+                                    Content="{l:AppLangResource ProvidersWizardResetFilters}"
+                                    Command="{Binding ResetTemplateFiltersCommand}" />
+                        <arc:Button Variant="Primary"
+                                    Size="Small"
+                                    Content="{l:AppLangResource ProvidersWizardBlankAction}"
+                                    Command="{Binding AddCustomCommand}" />
                     </StackPanel>
-
-                    <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="10"
-                            IsVisible="{Binding ShowPreview}">
-                        <TextBlock Classes="mono" Text="{Binding PreviewText}" TextWrapping="Wrap" />
-                    </Border>
                 </StackPanel>
             </Border>
 
-            <!-- Managed Models Card -->
-            <Border Background="{arc:ArcDesignTokenResource Surface}"
-                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                    BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="16">
-                <StackPanel Spacing="10">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBlock Classes="name" Text="{l:AppLangResource ProvidersModelsHeading}" VerticalAlignment="Center" />
-                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
-                                    IsEnabled="{Binding !IsBusy}"
-                                    Content="{l:AppLangResource ProvidersFetchModels}"
-                                    Command="{Binding FetchModelsCommand}" />
-                    </Grid>
-
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <arc:Input Text="{Binding NewModelId, Mode=TwoWay}"
-                                   Placeholder="e.g. claude-sonnet-5-5, deepseek-reasoner, gpt-6.2-astra"
-                                   Size="Small"
-                                   IsLabelVisible="False"
-                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
-                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
-                                    Content="{l:AppLangResource ProvidersAddModel}"
-                                    Command="{Binding AddModelCommand}" />
-                    </Grid>
-
-                    <ItemsControl ItemsSource="{Binding Models}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ManagedModelRowViewModel">
-                                <Border Background="{arc:ArcDesignTokenResource Background}"
-                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                        BorderThickness="1"
-                                        CornerRadius="8"
-                                        Padding="10,7"
-                                        Margin="0,0,0,6">
-                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
-                                        <CheckBox IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                            <TextBlock Classes="mono" FontWeight="SemiBold" Text="{Binding Id}" TextTrimming="CharacterEllipsis" />
-                                            <arc:Input Text="{Binding DisplayName, Mode=TwoWay}"
-                                                       Placeholder="Display name (optional)"
-                                                       Size="Small"
-                                                       IsLabelVisible="False" />
+            <!-- Responsive Template Gallery Grid -->
+            <ItemsControl ItemsSource="{Binding FilteredTemplates}"
+                          IsVisible="{Binding HasFilteredTemplates}"
+                          Margin="-5">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Columns="{Binding #Root.GalleryColumns}" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ProviderTemplateCardViewModel">
+                        <Border Classes="template-card"
+                                PointerPressed="OnTemplateCardPointerPressed">
+                            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
+                                <!-- Top: Brand Monogram + Name + Badges -->
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Width="34" Height="34"
+                                            CornerRadius="8"
+                                            Background="{Binding BrandBackground}"
+                                            BorderBrush="{Binding BrandBorder}"
+                                            BorderThickness="1"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Badge}"
+                                                   FontWeight="Bold"
+                                                   FontSize="12"
+                                                   Foreground="{Binding BrandForeground}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <arc:Badge Size="Small" Tone="Info" Content="{Binding ProtocolLabel}" />
+                                            <arc:Badge Size="Small" Tone="Success"
+                                                       IsVisible="{Binding IsFeatured}"
+                                                       Content="{l:AppLangResource ProvidersWizardFeaturedBadge}" />
+                                            <arc:Badge Size="Small" Tone="Neutral"
+                                                       IsVisible="{Binding NoKeyRequired}"
+                                                       Content="{l:AppLangResource ProvidersWizardNoKeyBadge}" />
                                         </StackPanel>
-                                        <ItemsControl Grid.Column="2" ItemsSource="{Binding Efforts}" VerticalAlignment="Center">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <StackPanel Orientation="Horizontal" Spacing="3" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:ModelEffortChipViewModel">
-                                                    <arc:Button Size="Small"
-                                                                Variant="Ghost"
-                                                                Content="{Binding Id}"
-                                                                Command="{Binding ToggleCommand}" />
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <arc:Select Grid.Column="3"
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Description -->
+                                <TextBlock Grid.Row="1"
+                                           Classes="hint"
+                                           Text="{Binding Description}"
+                                           MaxLines="2"
+                                           TextTrimming="CharacterEllipsis" />
+
+                                <!-- Preset Default Model Chips -->
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="5">
+                                    <ItemsControl ItemsSource="{Binding ModelChips}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                        CornerRadius="5"
+                                                        Padding="6,2"
+                                                        Margin="0,0,5,3">
+                                                    <TextBlock Classes="mono" Text="{Binding}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Border IsVisible="{Binding HasExtraModels}"
+                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                            CornerRadius="5"
+                                            Padding="6,2"
+                                            VerticalAlignment="Top">
+                                        <TextBlock Classes="mono" Text="{Binding ExtraModelCountText}" />
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Footer: Compatible Agents + Use Template -->
+                                <Border Grid.Row="3"
+                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,8,0,0">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <TextBlock Classes="hint"
+                                                   Text="{Binding CompatibleAgentsSummary}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <arc:Button Grid.Column="1"
+                                                    Variant="Ghost"
                                                     Size="Small"
-                                                    MinWidth="136"
-                                                    IsVisible="{Binding ShowTier}"
-                                                    ItemsSource="{Binding TierOptions}"
-                                                    SelectedValue="{Binding SelectedTier, Mode=TwoWay}" />
-                                        <arc:Button Grid.Column="4" Variant="Ghost" Size="Small" Command="{Binding RemoveCommand}">
-                                            <lucide:LucideIcon Kind="X" Size="13" />
-                                        </arc:Button>
+                                                    Content="{l:AppLangResource ProvidersWizardUseTemplate}"
+                                                    Command="{Binding SelectCommand}" />
                                     </Grid>
                                 </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Blank Custom Provider Card -->
+            <Border Classes="template-blank-card"
+                    PointerPressed="OnBlankCustomCardPointerPressed">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                    <Border Width="34" Height="34"
+                            CornerRadius="8"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            BorderBrush="{arc:ArcDesignTokenResource Border}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Plus" Size="16"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Classes="name" Text="{l:AppLangResource ProvidersWizardBlankTitle}" />
+                        <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersWizardBlankSubtitle}" />
+                    </StackPanel>
+                    <arc:Button Grid.Column="2"
+                                Variant="Secondary"
+                                Size="Small"
+                                VerticalAlignment="Center"
+                                Content="{l:AppLangResource ProvidersWizardBlankAction}"
+                                Command="{Binding AddCustomCommand}" />
+                </Grid>
             </Border>
         </StackPanel>
     </Panel>

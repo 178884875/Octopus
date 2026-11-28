@@ -7,12 +7,26 @@ using Octopus.Remote.Relay;
 namespace Octopus.App.Remote;
 
 /// <summary>
+/// Read/refresh facade for the signed-in account's CoWork binding state, used by UI surfaces and tests.
+/// </summary>
+public interface ICoWorkIntegrationState
+{
+    event EventHandler? Changed;
+    CoWorkIntegrationStatus? Status { get; }
+    bool IsSignedIn { get; }
+    string? AccountId { get; }
+    bool IsBound { get; }
+    string? GetBindPageUrl();
+    Task<CoWorkIntegrationStatus?> RefreshStatusAsync(bool autoSyncProviders = false, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
 /// App-level coordinator for the Octopus account's 1:1 CoWork binding: tracks live wallet/team status via
 /// Octopus Server, runs the in-process <see cref="CoWorkGatewayProxy"/> with automatic RFC 8693 delegated token
 /// refresh, and syncs CoWork managed providers into <see cref="IModelProviderService"/> so any of the 61 coding
 /// agents can immediately spend CoWork model quota.
 /// </summary>
-public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, IDisposable
+public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkIntegrationState, IDisposable
 {
     private readonly RelayAccess _relay;
     private readonly IModelProviderService _providers;
@@ -36,6 +50,8 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, IDisposabl
     public IReadOnlyList<CoWorkTeamInfo> Teams { get; private set; } = [];
 
     public bool IsSignedIn => _relay.Account is not null;
+
+    public string? AccountId => _relay.Account?.Id;
 
     public bool IsBound => Status is { Bound: true };
 
@@ -284,6 +300,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, IDisposabl
                 var id = item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
                 if (string.IsNullOrWhiteSpace(id)) continue;
                 var displayName = item.TryGetProperty("display_name", out var dnEl) && dnEl.ValueKind == JsonValueKind.String ? dnEl.GetString() : null;
+                if (!Octopus.Agents.ModelCapabilityFilter.IsChatCapable(id, displayName, item)) continue;
                 int? ctxWindow = item.TryGetProperty("context_window", out var ctxEl) && ctxEl.ValueKind == JsonValueKind.Number && ctxEl.TryGetInt32(out var cw) ? cw : null;
 
                 list.Add(new ManagedModelSpec
@@ -303,7 +320,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, IDisposabl
         return list;
     }
 
-    private static List<ManagedModelSpec> FilterModels(List<ManagedModelSpec> all, bool isAnthropic = false, bool isOpenAi = false)
+    internal static List<ManagedModelSpec> FilterModels(List<ManagedModelSpec> all, bool isAnthropic = false, bool isOpenAi = false)
     {
         if (all.Count == 0)
         {
@@ -312,10 +329,15 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, IDisposabl
 
         var filtered = all.Where(m =>
         {
+            if (!Octopus.Agents.ModelCapabilityFilter.IsChatCapable(m.Id, m.DisplayName))
+            {
+                return false;
+            }
             var id = m.Id;
             if (isAnthropic)
             {
-                return id.Contains("claude", StringComparison.OrdinalIgnoreCase);
+                return id.Contains("claude", StringComparison.OrdinalIgnoreCase)
+                    || IsDomesticMultiProtocolModel(id);
             }
             if (isOpenAi)
             {
@@ -323,12 +345,59 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, IDisposabl
                     || id.StartsWith("o1", StringComparison.OrdinalIgnoreCase)
                     || id.StartsWith("o3", StringComparison.OrdinalIgnoreCase)
                     || id.StartsWith("o4", StringComparison.OrdinalIgnoreCase)
-                    || id.Contains("codex", StringComparison.OrdinalIgnoreCase);
+                    || id.Contains("codex", StringComparison.OrdinalIgnoreCase)
+                    || IsDomesticMultiProtocolModel(id);
             }
             return true;
         }).ToList();
 
         return filtered.Count > 0 ? filtered : all.Take(20).ToList();
+    }
+
+    /// <summary>
+    /// DeepSeek and domestic models on CoWork gateway support Anthropic, OpenAI Chat, and OpenAI Responses protocols.
+    /// </summary>
+    internal static bool IsDomesticMultiProtocolModel(string modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return false;
+        }
+
+        // Normalize vendor prefix such as "deepseek/deepseek-chat" or "zhipu/glm-4.7".
+        var id = modelId.Trim();
+        return id.Contains("deepseek", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("qwen", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("qwq", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("glm", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("zhipu", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("kimi", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("moonshot", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("minimax", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("abab", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("doubao", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("volcengine", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("seed-", StringComparison.OrdinalIgnoreCase)
+            || id.StartsWith("seed", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("ernie", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("wenxin", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("hunyuan", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("baichuan", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("step-", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("stepfun", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("spark", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("internlm", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("sensechat", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("mimo", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("longcat", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("telechat", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("skywork", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("pangu", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("bailing", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("ling-", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("ring-", StringComparison.OrdinalIgnoreCase)
+            || id.StartsWith("yi-", StringComparison.OrdinalIgnoreCase)
+            || id.Contains("/yi-", StringComparison.OrdinalIgnoreCase);
     }
 
     private static ModelSlotTier InferTier(string modelId)

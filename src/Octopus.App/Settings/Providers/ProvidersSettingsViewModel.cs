@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
@@ -12,7 +13,21 @@ using TKCode.Arc.Localization;
 
 namespace Octopus.App.Settings.Providers;
 
-/// <summary>One quick-add preset chip shown at the top of Settings → Model Providers (Scheme B).</summary>
+internal static class ProviderBrandPalette
+{
+    public static (IBrush Background, IBrush Border, IBrush Foreground) CreateBrushes(string? accentHex)
+    {
+        var color = !string.IsNullOrWhiteSpace(accentHex) && Color.TryParse(accentHex, out var parsed)
+            ? parsed
+            : Color.Parse("#5b5bd6");
+        return (
+            new SolidColorBrush(Color.FromArgb(36, color.R, color.G, color.B)),
+            new SolidColorBrush(Color.FromArgb(84, color.R, color.G, color.B)),
+            new SolidColorBrush(color));
+    }
+}
+
+/// <summary>One preset chip retained for compatibility and quick access.</summary>
 public sealed partial class ProviderPresetChipViewModel(
     ProviderPreset preset,
     Action<ProviderPreset> create) : ObservableObject
@@ -27,12 +42,88 @@ public sealed partial class ProviderPresetChipViewModel(
     private void Pick() => create(Preset);
 }
 
+/// <summary>Filter chip for category or compatible-agent selection in the Step 1 template gallery.</summary>
+public sealed partial class ProviderTemplateFilterChipViewModel(
+    string id,
+    string label,
+    int count,
+    bool isSelected,
+    Action<string> select) : ObservableObject
+{
+    public string Id { get; } = id;
+    public string Label { get; } = label;
+    public int Count { get; } = count;
+    public bool HasCount => Count > 0;
+    public string CountText => Count.ToString();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ButtonVariant))]
+    public partial bool IsSelected { get; set; } = isSelected;
+
+    public ButtonVariant ButtonVariant => IsSelected ? ButtonVariant.Primary : ButtonVariant.Secondary;
+
+    [RelayCommand]
+    private void Select() => select(Id);
+}
+
+/// <summary>One visual template card in Step 1 of the Add Provider gallery wizard.</summary>
+public sealed partial class ProviderTemplateCardViewModel : ObservableObject
+{
+    private readonly Action<ProviderPreset> _select;
+
+    public ProviderTemplateCardViewModel(
+        ProviderPreset preset,
+        IReadOnlyList<string> compatibleAgents,
+        bool isZh,
+        Action<ProviderPreset> select)
+    {
+        Preset = preset;
+        _select = select;
+        Name = isZh ? preset.NameZh : preset.Name;
+        Description = isZh
+            ? (string.IsNullOrWhiteSpace(preset.DescriptionZh) ? preset.Description : preset.DescriptionZh)
+            : preset.Description;
+        ProtocolLabel = ProviderProtocolNames.DisplayLabel(preset.Protocol);
+        Badge = string.IsNullOrWhiteSpace(preset.Badge) ? "AI" : preset.Badge;
+        (BrandBackground, BrandBorder, BrandForeground) = ProviderBrandPalette.CreateBrushes(preset.AccentHex);
+
+        ModelChips = preset.DefaultModels.Take(2).Select(m => m.Id).ToList();
+        ExtraModelCountText = preset.DefaultModels.Count > 2 ? $"+{preset.DefaultModels.Count - 2}" : null;
+        CompatibleAgents = compatibleAgents.Take(3).ToList();
+        CompatibleAgentsSummary = compatibleAgents.Count > 0 ? string.Join(" · ", compatibleAgents.Take(3)) : "—";
+    }
+
+    public ProviderPreset Preset { get; }
+    public string Id => Preset.Id;
+    public string Name { get; }
+    public string Description { get; }
+    public string ProtocolLabel { get; }
+    public string Badge { get; }
+    public IBrush BrandBackground { get; }
+    public IBrush BrandBorder { get; }
+    public IBrush BrandForeground { get; }
+    public bool IsFeatured => Preset.IsFeatured;
+    public bool NoKeyRequired => !Preset.RequiresApiKey;
+    public IReadOnlyList<string> ModelChips { get; }
+    public string? ExtraModelCountText { get; }
+    public bool HasExtraModels => !string.IsNullOrEmpty(ExtraModelCountText);
+    public IReadOnlyList<string> CompatibleAgents { get; }
+    public string CompatibleAgentsSummary { get; }
+
+    [RelayCommand]
+    private void Select() => _select(Preset);
+}
+
 /// <summary>One clickable effort toggle chip inside a managed model row.</summary>
 public sealed partial class ModelEffortChipViewModel(string id, bool isSelected, Action onChanged) : ObservableObject
 {
     public string Id { get; } = id;
 
-    [ObservableProperty] public partial bool IsSelected { get; set; } = isSelected;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ButtonVariant))]
+    public partial bool IsSelected { get; set; } = isSelected;
+
+    public ButtonVariant ButtonVariant => IsSelected ? ButtonVariant.Primary : ButtonVariant.Ghost;
 
     [RelayCommand]
     private void Toggle()
@@ -110,10 +201,23 @@ public sealed partial class ManagedModelRowViewModel : ObservableObject
     }
 }
 
-/// <summary>One visual card in the 2-column provider grid (Settings Scheme B).</summary>
+/// <summary>One protocol group of provider cards in Settings → Model Providers.</summary>
+public sealed class ProviderCardGroupViewModel(
+    ProviderProtocol protocol,
+    string title,
+    IReadOnlyList<ProviderCardViewModel> cards)
+{
+    public ProviderProtocol Protocol { get; } = protocol;
+    public string Title { get; } = title;
+    public int Count => Cards.Count;
+    public string CountText => Count.ToString();
+    public IReadOnlyList<ProviderCardViewModel> Cards { get; } = cards;
+}
+
+/// <summary>One visual card in the 2-column provider grid.</summary>
 public sealed partial class ProviderCardViewModel : ObservableObject
 {
-    private readonly Action<ProviderCardViewModel> _configure;
+    private readonly Func<ProviderCardViewModel, Task> _configure;
     private readonly Func<ProviderCardViewModel, Task> _test;
     private readonly Action<ProviderCardViewModel, bool> _setEnabled;
 
@@ -121,7 +225,7 @@ public sealed partial class ProviderCardViewModel : ObservableObject
         ModelProviderRecord record,
         IReadOnlyList<string> compatibleAgentNames,
         bool hasSecret,
-        Action<ProviderCardViewModel> configure,
+        Func<ProviderCardViewModel, Task> configure,
         Func<ProviderCardViewModel, Task> test,
         Action<ProviderCardViewModel, bool> setEnabled)
     {
@@ -155,24 +259,36 @@ public sealed partial class ProviderCardViewModel : ObservableObject
     [ObservableProperty] private bool _isEnabled;
     [ObservableProperty] public partial string? TestBadgeText { get; set; }
     [ObservableProperty] public partial bool HasTestBadge { get; set; }
-    [ObservableProperty] public partial bool TestSucceeded { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TestBadgeTone))]
+    public partial bool TestSucceeded { get; set; }
+
     [ObservableProperty] public partial bool IsTesting { get; set; }
+
+    public BadgeTone TestBadgeTone => TestSucceeded ? BadgeTone.Success : BadgeTone.Danger;
 
     partial void OnIsEnabledChanged(bool value) => _setEnabled(this, value);
 
     [RelayCommand]
-    private void Configure() => _configure(this);
+    private Task ConfigureAsync() => _configure(this);
 
     [RelayCommand]
     private Task TestAsync() => _test(this);
 }
 
-/// <summary>Modal editor for one managed model provider (connection, keychain secret, models, remote tunnel, materialize preview).</summary>
+/// <summary>Step 2 wizard / inline editor for one managed model provider.</summary>
 public sealed partial class ProviderEditorViewModel : ObservableObject
 {
     private readonly IModelProviderService _providers;
     private readonly IAgentCatalog _catalog;
     private readonly Action _onClosed;
+    private readonly Action? _onChangeTemplate;
+    private readonly IFileOpener? _opener;
+    private readonly Dictionary<string, string> _headers;
+    private readonly DateTimeOffset? _modelsSyncedAt;
+    private readonly bool _initialized;
+    private string? _firstCompatibleAgentId;
 
     public ProviderEditorViewModel(
         ModelProviderRecord record,
@@ -180,22 +296,44 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         bool hasSavedSecret,
         IModelProviderService providers,
         IAgentCatalog catalog,
-        Action onClosed)
+        Action onClosed,
+        ProviderPreset? preset = null,
+        Action? onChangeTemplate = null,
+        IFileOpener? opener = null)
     {
         _providers = providers;
         _catalog = catalog;
         _onClosed = onClosed;
+        _onChangeTemplate = onChangeTemplate;
+        _opener = opener;
+        _headers = new Dictionary<string, string>(record.Headers, StringComparer.Ordinal);
+        _modelsSyncedAt = record.ModelsSyncedAt;
         Id = record.Id;
         IsNew = isNew;
         HasSavedSecret = hasSavedSecret;
+        Preset = preset;
 
-        Name = record.Name;
+        var isZh = ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
+        TemplateBadge = string.IsNullOrWhiteSpace(preset?.Badge) ? "AI" : preset.Badge;
+        (TemplateBrandBackground, TemplateBrandBorder, TemplateBrandForeground) = ProviderBrandPalette.CreateBrushes(preset?.AccentHex);
+        TemplateTitle = preset is not null
+            ? (isZh ? preset.NameZh : preset.Name)
+            : (isZh ? "自定义提供商" : "Custom Provider");
+        TemplateDescription = preset is not null
+            ? (isZh ? (string.IsNullOrWhiteSpace(preset.DescriptionZh) ? preset.Description : preset.DescriptionZh) : preset.Description)
+            : (isZh ? "自由配置协议格式、Base URL、密钥与托管模型目录。" : "Configure wire protocol, base URL, API key, and managed model catalog.");
+        RequiresApiKey = preset?.RequiresApiKey ?? true;
+        KeyPlaceholder = preset?.KeyPlaceholder ?? "sk-...";
+        DocsUrl = preset?.DocsUrl;
+
+        Name = record.Name ?? "";
         SelectedProtocol = record.Protocol.ToString();
-        BaseUrl = record.BaseUrl;
+        BaseUrl = record.BaseUrl ?? "";
         AuthEnvPreference = string.IsNullOrWhiteSpace(record.AuthEnvPreference) ? "ANTHROPIC_AUTH_TOKEN" : record.AuthEnvPreference;
         IsEnabled = record.Enabled;
         IsolateConfigDir = record.IsolateConfigDir;
         AllowRemoteTunnel = record.AllowRemoteTunnel;
+        PinToLauncher = isNew;
 
         ProtocolOptions =
         [
@@ -218,15 +356,32 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
             Models.Add(new ManagedModelRowViewModel(model, isAnthropic, RemoveModelRow, RefreshDerived));
         }
 
+        _initialized = true;
         RefreshDerived();
     }
 
     public string Id { get; }
     public bool IsNew { get; }
+    public ProviderPreset? Preset { get; }
+    public bool IsWizardMode => IsNew && _onChangeTemplate is not null;
+    public bool CanChangeTemplate => IsNew && _onChangeTemplate is not null;
     public bool CanDelete => !IsNew && !string.IsNullOrWhiteSpace(Id);
+    public string TemplateBadge { get; }
+    public IBrush TemplateBrandBackground { get; }
+    public IBrush TemplateBrandBorder { get; }
+    public IBrush TemplateBrandForeground { get; }
+    public string TemplateTitle { get; }
+    public string TemplateDescription { get; }
+    public bool RequiresApiKey { get; }
+    public bool NoKeyRequired => !RequiresApiKey;
+    public string KeyPlaceholder { get; }
+    public string? DocsUrl { get; }
+    public bool HasDocsUrl => !string.IsNullOrWhiteSpace(DocsUrl);
+
     public IReadOnlyList<SelectOption> ProtocolOptions { get; }
     public IReadOnlyList<SelectOption> AuthEnvOptions { get; }
     public ObservableCollection<ManagedModelRowViewModel> Models { get; } = [];
+    public ObservableCollection<string> CompatibleAgents { get; } = [];
 
     [ObservableProperty] public partial string Name { get; set; }
     [ObservableProperty] public partial string SelectedProtocol { get; set; }
@@ -237,15 +392,21 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     [ObservableProperty] public partial bool IsEnabled { get; set; }
     [ObservableProperty] public partial bool IsolateConfigDir { get; set; }
     [ObservableProperty] public partial bool AllowRemoteTunnel { get; set; }
+    [ObservableProperty] public partial bool PinToLauncher { get; set; }
+    [ObservableProperty] public partial bool IsAdvancedExpanded { get; set; }
     [ObservableProperty] public partial string NewModelId { get; set; } = "";
-    [ObservableProperty] public partial bool ShowPreview { get; set; }
+    [ObservableProperty] public partial bool ShowPreview { get; set; } = true;
     [ObservableProperty] public partial string PreviewText { get; set; } = "";
     [ObservableProperty] public partial string CompatibleSummary { get; set; } = "";
+    [ObservableProperty] public partial string AdvancedSummaryText { get; set; } = "";
+    [ObservableProperty] public partial string EnabledModelsCountText { get; set; } = "";
     [ObservableProperty] public partial bool IsBusy { get; set; }
     [ObservableProperty] public partial string? StatusMessage { get; set; }
     [ObservableProperty] public partial bool StatusIsError { get; set; }
+    [ObservableProperty] public partial bool StatusIsSuccess { get; set; }
 
     public bool HasStatus => !string.IsNullOrWhiteSpace(StatusMessage);
+    public AlertTone StatusTone => StatusIsError ? AlertTone.Danger : StatusIsSuccess ? AlertTone.Success : AlertTone.Info;
     public bool IsAnthropicProtocol => SelectedProtocol == nameof(ProviderProtocol.Anthropic);
     public bool IsBaseUrlEditable => SelectedProtocol != nameof(ProviderProtocol.GeminiOfficialKey);
 
@@ -255,9 +416,12 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     partial void OnIsolateConfigDirChanged(bool value) => RefreshDerived();
     partial void OnAllowRemoteTunnelChanged(bool value) => RefreshDerived();
     partial void OnStatusMessageChanged(string? value) => OnPropertyChanged(nameof(HasStatus));
+    partial void OnStatusIsErrorChanged(bool value) => OnPropertyChanged(nameof(StatusTone));
+    partial void OnStatusIsSuccessChanged(bool value) => OnPropertyChanged(nameof(StatusTone));
 
     partial void OnSelectedProtocolChanged(string value)
     {
+        if (!_initialized) return;
         OnPropertyChanged(nameof(IsAnthropicProtocol));
         OnPropertyChanged(nameof(IsBaseUrlEditable));
         var specs = Models.Select(m => m.ToSpec()).ToList();
@@ -276,11 +440,26 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void ToggleAdvanced() => IsAdvancedExpanded = !IsAdvancedExpanded;
+
+    [RelayCommand]
     private void TogglePreview()
     {
         ShowPreview = !ShowPreview;
         if (ShowPreview) RefreshDerived();
     }
+
+    [RelayCommand]
+    private void OpenDocs()
+    {
+        if (!string.IsNullOrWhiteSpace(DocsUrl))
+        {
+            _opener?.OpenUrl(DocsUrl);
+        }
+    }
+
+    [RelayCommand]
+    private void ChangeTemplate() => _onChangeTemplate?.Invoke();
 
     [RelayCommand]
     private void AddModel()
@@ -289,6 +468,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         if (id.Length == 0) return;
         if (Models.Any(m => string.Equals(m.Id, id, StringComparison.Ordinal)))
         {
+            StatusIsSuccess = false;
             StatusIsError = true;
             StatusMessage = $"Model '{id}' is already in the list.";
             return;
@@ -299,6 +479,8 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
             RemoveModelRow,
             RefreshDerived));
         NewModelId = "";
+        StatusIsError = false;
+        StatusIsSuccess = false;
         StatusMessage = null;
         RefreshDerived();
     }
@@ -308,6 +490,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     {
         IsBusy = true;
         StatusIsError = false;
+        StatusIsSuccess = false;
         StatusMessage = "Testing connection...";
         try
         {
@@ -315,6 +498,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
             var overrideKey = string.IsNullOrWhiteSpace(ApiKeyInput) ? null : ApiKeyInput.Trim();
             var result = await _providers.TestConnectionAsync(draft, overrideKey);
             StatusIsError = !result.Succeeded;
+            StatusIsSuccess = result.Succeeded;
             StatusMessage = result.Succeeded
                 ? $"Connected ({result.LatencyMs} ms{(result.DiscoveredModelCount is > 0 ? $" · {result.DiscoveredModelCount} models" : "")})"
                 : $"Failed: {result.ErrorMessage}";
@@ -330,6 +514,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     {
         IsBusy = true;
         StatusIsError = false;
+        StatusIsSuccess = false;
         StatusMessage = "Fetching remote models...";
         try
         {
@@ -344,6 +529,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
                 added++;
             }
             StatusIsError = remote.Count == 0;
+            StatusIsSuccess = remote.Count > 0;
             StatusMessage = remote.Count == 0
                 ? "No models returned by endpoint."
                 : $"Fetched {remote.Count} models ({added} added).";
@@ -351,6 +537,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            StatusIsSuccess = false;
             StatusIsError = true;
             StatusMessage = ex.Message;
         }
@@ -365,6 +552,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(Name))
         {
+            StatusIsSuccess = false;
             StatusIsError = true;
             StatusMessage = "Provider name is required.";
             return;
@@ -374,11 +562,22 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         {
             var record = BuildRecord();
             var keyToWrite = string.IsNullOrWhiteSpace(ApiKeyInput) ? null : ApiKeyInput.Trim();
-            await _providers.SaveAsync(record, keyToWrite);
+            var saved = await _providers.SaveAsync(record, keyToWrite);
+            if (IsNew && PinToLauncher && !string.IsNullOrWhiteSpace(_firstCompatibleAgentId))
+            {
+                var defaultModel = saved.Models.FirstOrDefault(m => m.Enabled)?.Id;
+                _providers.PinPreset(new PinnedLaunchPreset
+                {
+                    AgentId = _firstCompatibleAgentId,
+                    BackendRef = AgentBackendRefs.Provider(saved.Id),
+                    ModelId = defaultModel,
+                });
+            }
             _onClosed();
         }
         catch (Exception ex)
         {
+            StatusIsSuccess = false;
             StatusIsError = true;
             StatusMessage = ex.Message;
         }
@@ -413,38 +612,67 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         return new ModelProviderRecord
         {
             Id = Id,
-            Name = Name.Trim(),
+            Name = (Name ?? "").Trim(),
             Protocol = protocol,
-            BaseUrl = BaseUrl.Trim().TrimEnd('/'),
+            BaseUrl = (BaseUrl ?? "").Trim().TrimEnd('/'),
             AuthEnvPreference = protocol == ProviderProtocol.Anthropic ? AuthEnvPreference : null,
+            Headers = new Dictionary<string, string>(_headers, StringComparer.Ordinal),
             Enabled = IsEnabled,
             IsolateConfigDir = IsolateConfigDir,
             AllowRemoteTunnel = AllowRemoteTunnel,
             Models = Models.Select(m => m.ToSpec()).ToList(),
+            ModelsSyncedAt = _modelsSyncedAt,
         };
     }
 
     private void RefreshDerived()
     {
+        if (!_initialized) return;
         var draft = BuildRecord();
-        var compat = _catalog.Definitions
+        var compatDefs = _catalog.Definitions
             .Where(d => d.ProviderSupport?.SupportsProtocol(draft.Protocol) == true)
-            .Select(d => d.Name)
             .ToList();
-        CompatibleSummary = compat.Count > 0 ? string.Join(" · ", compat) : "—";
+        _firstCompatibleAgentId = compatDefs.FirstOrDefault()?.Id;
+
+        CompatibleAgents.Clear();
+        foreach (var def in compatDefs)
+        {
+            CompatibleAgents.Add(def.Name);
+        }
+
+        CompatibleSummary = compatDefs.Count > 0
+            ? string.Join(" · ", compatDefs.Select(d => d.Name))
+            : "—";
+
+        var enabledCount = Models.Count(m => m.IsEnabled);
+        EnabledModelsCountText = $"{enabledCount} / {Models.Count}";
+
+        var isZh = ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
+        var isoPart = IsolateConfigDir ? (isZh ? "目录隔离" : "Isolated dir") : (isZh ? "共享目录" : "Shared dir");
+        var tunnelPart = AllowRemoteTunnel ? (isZh ? "⚡ 隧道已开" : "⚡ Tunnel on") : (isZh ? "仅本机" : "Local only");
+        AdvancedSummaryText = $"{isoPart} · {tunnelPart}";
+
         PreviewText = ProviderMaterializer.BuildPreviewText(draft);
     }
 }
 
-/// <summary>Settings → AI Capabilities → Model Providers page (Scheme B: quick preset bar + 2-column card grid + modal editor).</summary>
+/// <summary>Settings → AI Capabilities → Model Providers page (Scheme B: clean card grid + 2-step template gallery wizard).</summary>
 public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisposable
 {
+    private const string CategoryAll = "all";
+    private const string CategoryFeatured = "featured";
+    private const string AgentAll = "all";
+
+    private static readonly string[] FeaturedAgentFilterIds = ["claude", "codex", "opencode", "gemini"];
+
     private readonly IModelProviderService _providers;
     private readonly IAgentCatalog _catalog;
     private readonly IAgentScanner _scanner;
     private readonly CoWorkIntegrationService? _cowork;
     private readonly IFileOpener? _opener;
     private bool _suppressTeamSelect;
+    private string _selectedCategory = CategoryAll;
+    private string _selectedAgentFilter = AgentAll;
 
     public ProvidersSettingsViewModel(
         IModelProviderService providers,
@@ -459,10 +687,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         _cowork = cowork;
         _opener = opener;
 
-        foreach (var preset in ProviderPresets.All)
-        {
-            Presets.Add(new ProviderPresetChipViewModel(preset, CreateFromPreset));
-        }
+        RebuildPresetCollections();
 
         _providers.Changed += OnProvidersChanged;
         _scanner.Changed += OnScannerChanged;
@@ -478,12 +703,29 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     }
 
     public ObservableCollection<ProviderPresetChipViewModel> Presets { get; } = [];
+    public ObservableCollection<ProviderTemplateFilterChipViewModel> CategoryChips { get; } = [];
+    public ObservableCollection<ProviderTemplateFilterChipViewModel> AgentFilterChips { get; } = [];
+    public ObservableCollection<ProviderTemplateCardViewModel> FilteredTemplates { get; } = [];
     public ObservableCollection<ProviderCardViewModel> Cards { get; } = [];
+    public ObservableCollection<ProviderCardGroupViewModel> CardGroups { get; } = [];
     public ObservableCollection<SelectOption> CoWorkTeamOptions { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsEditing))]
+    [NotifyPropertyChangedFor(nameof(ShowMainList))]
+    [NotifyPropertyChangedFor(nameof(ShowTemplateGallery))]
+    [NotifyPropertyChangedFor(nameof(ShowEditor))]
     public partial ProviderEditorViewModel? Editor { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowMainList))]
+    [NotifyPropertyChangedFor(nameof(ShowTemplateGallery))]
+    [NotifyPropertyChangedFor(nameof(ShowEditor))]
+    public partial bool IsPickingTemplate { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveTemplateFilters))]
+    public partial string TemplateSearchQuery { get; set; } = "";
 
     [ObservableProperty] public partial bool ShowCoWorkCard { get; private set; }
     [ObservableProperty] public partial bool IsCoWorkBound { get; private set; }
@@ -496,10 +738,48 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     [ObservableProperty] public partial bool HasCoWorkMessage { get; private set; }
     [ObservableProperty] public partial string? SelectedCoWorkTeamId { get; set; }
 
+    public bool IsEditing => Editor is not null;
+    public bool ShowMainList => !IsPickingTemplate && !IsEditing;
+    public bool ShowTemplateGallery => IsPickingTemplate && !IsEditing;
+    public bool ShowEditor => IsEditing;
+    public bool IsEmpty => Cards.Count == 0;
+    public bool HasFilteredTemplates => FilteredTemplates.Count > 0;
+    public bool HasActiveTemplateFilters =>
+        !string.IsNullOrWhiteSpace(TemplateSearchQuery)
+        || _selectedCategory != CategoryAll
+        || _selectedAgentFilter != AgentAll;
+
+    partial void OnTemplateSearchQueryChanged(string value) => RefreshFilteredTemplates();
+
     partial void OnSelectedCoWorkTeamIdChanged(string? value)
     {
         if (_suppressTeamSelect || string.IsNullOrWhiteSpace(value) || _cowork is null) return;
         _ = SwitchCoWorkTeamAsync(value);
+    }
+
+    [RelayCommand]
+    private void StartAddWizard()
+    {
+        Editor = null;
+        IsPickingTemplate = true;
+        RefreshFilteredTemplates();
+    }
+
+    [RelayCommand]
+    private void CancelWizard()
+    {
+        IsPickingTemplate = false;
+        Editor = null;
+    }
+
+    [RelayCommand]
+    private void ResetTemplateFilters()
+    {
+        _selectedCategory = CategoryAll;
+        _selectedAgentFilter = AgentAll;
+        TemplateSearchQuery = "";
+        UpdateFilterChipSelection();
+        RefreshFilteredTemplates();
     }
 
     [RelayCommand]
@@ -641,7 +921,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         var identity = status.CoWorkDisplayName ?? status.CoWorkEmail ?? status.CoWorkUserId ?? "CoWork";
         var teamPart = string.IsNullOrWhiteSpace(status.SelectedTeamName)
             ? ""
-            : (isZh ? $" · Team: {status.SelectedTeamName}" : $" · Team: {status.SelectedTeamName}");
+            : $" · Team: {status.SelectedTeamName}";
         var walletPart = status.Wallet is { } wallet
             ? (isZh
                 ? $" · 可用 ${wallet.AvailableBalance:F2}（现金 ${wallet.CashBalance:F2} / 赠送 ${wallet.GiftBalance:F2}）"
@@ -671,9 +951,6 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
     private static bool IsZh() => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
 
-    public bool IsEditing => Editor is not null;
-    public bool IsEmpty => Cards.Count == 0;
-
     [RelayCommand]
     private void AddCustom()
     {
@@ -687,27 +964,181 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
             IsolateConfigDir = true,
             AllowRemoteTunnel = true,
         };
-        Editor = new ProviderEditorViewModel(blank, isNew: true, hasSavedSecret: false, _providers, _catalog, CloseEditor);
+        IsPickingTemplate = false;
+        Editor = new ProviderEditorViewModel(
+            blank,
+            isNew: true,
+            hasSavedSecret: false,
+            _providers,
+            _catalog,
+            CloseEditor,
+            preset: null,
+            onChangeTemplate: ReturnToTemplateGallery,
+            opener: _opener);
     }
 
     private void CreateFromPreset(ProviderPreset preset)
     {
-        var isZh = ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
-        var record = ProviderPresets.CreateRecord(preset, preferChinese: isZh);
-        Editor = new ProviderEditorViewModel(record, isNew: true, hasSavedSecret: false, _providers, _catalog, CloseEditor);
+        var record = ProviderPresets.CreateRecord(preset, preferChinese: IsZh());
+        IsPickingTemplate = false;
+        Editor = new ProviderEditorViewModel(
+            record,
+            isNew: true,
+            hasSavedSecret: false,
+            _providers,
+            _catalog,
+            CloseEditor,
+            preset: preset,
+            onChangeTemplate: ReturnToTemplateGallery,
+            opener: _opener);
     }
 
-    private async void OpenEditor(ProviderCardViewModel card)
+    private void ReturnToTemplateGallery()
+    {
+        Editor = null;
+        IsPickingTemplate = true;
+    }
+
+    private async Task OpenEditorAsync(ProviderCardViewModel card)
     {
         var fresh = _providers.Find(card.Id) ?? card.Record;
         var hasSecret = await _providers.HasSecretAsync(fresh.Id);
-        UiContext.PostToUi(() =>
+        UiContext.Run(() =>
         {
-            Editor = new ProviderEditorViewModel(fresh, isNew: false, hasSavedSecret: hasSecret, _providers, _catalog, CloseEditor);
+            IsPickingTemplate = false;
+            Editor = new ProviderEditorViewModel(
+                fresh,
+                isNew: false,
+                hasSavedSecret: hasSecret,
+                _providers,
+                _catalog,
+                CloseEditor,
+                preset: null,
+                onChangeTemplate: null,
+                opener: _opener);
         });
     }
 
-    private void CloseEditor() => Editor = null;
+    private void CloseEditor()
+    {
+        IsPickingTemplate = false;
+        Editor = null;
+    }
+
+    private void SelectCategory(string categoryId)
+    {
+        _selectedCategory = categoryId;
+        UpdateFilterChipSelection();
+        RefreshFilteredTemplates();
+    }
+
+    private void SelectAgentFilter(string agentId)
+    {
+        _selectedAgentFilter = agentId;
+        UpdateFilterChipSelection();
+        RefreshFilteredTemplates();
+    }
+
+    private void UpdateFilterChipSelection()
+    {
+        foreach (var chip in CategoryChips)
+        {
+            chip.IsSelected = chip.Id == _selectedCategory;
+        }
+        foreach (var chip in AgentFilterChips)
+        {
+            chip.IsSelected = chip.Id == _selectedAgentFilter;
+        }
+        OnPropertyChanged(nameof(HasActiveTemplateFilters));
+    }
+
+    private void RebuildPresetCollections()
+    {
+        var isZh = IsZh();
+
+        Presets.Clear();
+        foreach (var preset in ProviderPresets.All)
+        {
+            Presets.Add(new ProviderPresetChipViewModel(preset, CreateFromPreset));
+        }
+
+        CategoryChips.Clear();
+        CategoryChips.Add(new ProviderTemplateFilterChipViewModel(CategoryAll, isZh ? "全部模版" : "All", ProviderPresets.All.Count, _selectedCategory == CategoryAll, SelectCategory));
+        CategoryChips.Add(new ProviderTemplateFilterChipViewModel(CategoryFeatured, isZh ? "常用推荐" : "Popular", ProviderPresets.All.Count(p => p.IsFeatured), _selectedCategory == CategoryFeatured, SelectCategory));
+        CategoryChips.Add(new ProviderTemplateFilterChipViewModel(nameof(ProviderPresetCategory.Domestic), isZh ? "国产主力" : "China", ProviderPresets.All.Count(p => p.Category == ProviderPresetCategory.Domestic), _selectedCategory == nameof(ProviderPresetCategory.Domestic), SelectCategory));
+        CategoryChips.Add(new ProviderTemplateFilterChipViewModel(nameof(ProviderPresetCategory.Official), isZh ? "国际官方" : "Official", ProviderPresets.All.Count(p => p.Category == ProviderPresetCategory.Official), _selectedCategory == nameof(ProviderPresetCategory.Official), SelectCategory));
+        CategoryChips.Add(new ProviderTemplateFilterChipViewModel(nameof(ProviderPresetCategory.Gateway), isZh ? "聚合 / 中转" : "Gateways", ProviderPresets.All.Count(p => p.Category == ProviderPresetCategory.Gateway), _selectedCategory == nameof(ProviderPresetCategory.Gateway), SelectCategory));
+        CategoryChips.Add(new ProviderTemplateFilterChipViewModel(nameof(ProviderPresetCategory.Local), isZh ? "本地运行" : "Local", ProviderPresets.All.Count(p => p.Category == ProviderPresetCategory.Local), _selectedCategory == nameof(ProviderPresetCategory.Local), SelectCategory));
+        CategoryChips.Add(new ProviderTemplateFilterChipViewModel(nameof(ProviderPresetCategory.Custom), isZh ? "自定义协议" : "Custom", ProviderPresets.All.Count(p => p.Category == ProviderPresetCategory.Custom), _selectedCategory == nameof(ProviderPresetCategory.Custom), SelectCategory));
+
+        AgentFilterChips.Clear();
+        AgentFilterChips.Add(new ProviderTemplateFilterChipViewModel(AgentAll, isZh ? "全部" : "All", 0, _selectedAgentFilter == AgentAll, SelectAgentFilter));
+        foreach (var agentId in FeaturedAgentFilterIds)
+        {
+            var def = _catalog.Definitions.FirstOrDefault(d => string.Equals(d.Id, agentId, StringComparison.OrdinalIgnoreCase));
+            if (def?.ProviderSupport is null) continue;
+            AgentFilterChips.Add(new ProviderTemplateFilterChipViewModel(
+                def.Id,
+                def.Name,
+                0,
+                string.Equals(_selectedAgentFilter, def.Id, StringComparison.OrdinalIgnoreCase),
+                SelectAgentFilter));
+        }
+
+        RefreshFilteredTemplates();
+    }
+
+    private void RefreshFilteredTemplates()
+    {
+        var isZh = IsZh();
+        var query = (TemplateSearchQuery ?? "").Trim();
+        var selectedAgentDef = _selectedAgentFilter == AgentAll
+            ? null
+            : _catalog.Definitions.FirstOrDefault(d => string.Equals(d.Id, _selectedAgentFilter, StringComparison.OrdinalIgnoreCase));
+
+        FilteredTemplates.Clear();
+        foreach (var preset in ProviderPresets.All)
+        {
+            if (_selectedCategory == CategoryFeatured && !preset.IsFeatured) continue;
+            if (_selectedCategory != CategoryAll && _selectedCategory != CategoryFeatured
+                && !string.Equals(preset.Category.ToString(), _selectedCategory, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (selectedAgentDef?.ProviderSupport is { } cap && !cap.SupportsProtocol(preset.Protocol))
+            {
+                continue;
+            }
+
+            if (query.Length > 0 && !MatchesTemplateQuery(preset, query))
+            {
+                continue;
+            }
+
+            var compatNames = _catalog.Definitions
+                .Where(d => d.ProviderSupport?.SupportsProtocol(preset.Protocol) == true)
+                .Select(d => d.Name)
+                .ToList();
+
+            FilteredTemplates.Add(new ProviderTemplateCardViewModel(preset, compatNames, isZh, CreateFromPreset));
+        }
+
+        OnPropertyChanged(nameof(HasFilteredTemplates));
+        OnPropertyChanged(nameof(HasActiveTemplateFilters));
+    }
+
+    private static bool MatchesTemplateQuery(ProviderPreset preset, string query)
+    {
+        return preset.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || preset.NameZh.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || preset.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || preset.DescriptionZh.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || preset.BaseUrl.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || ProviderProtocolNames.DisplayLabel(preset.Protocol).Contains(query, StringComparison.OrdinalIgnoreCase)
+            || preset.DefaultModels.Any(m => m.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (m.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false));
+    }
 
     private async Task TestCardAsync(ProviderCardViewModel card)
     {
@@ -750,6 +1181,8 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         UiContext.PostToUi(() =>
         {
             Cards.Clear();
+            CardGroups.Clear();
+            var grouped = new Dictionary<ProviderProtocol, List<ProviderCardViewModel>>();
             foreach (var p in list)
             {
                 var compat = _catalog.Definitions
@@ -757,13 +1190,39 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
                         && (installedIds.Count == 0 || installedIds.Contains(d.Id)))
                     .Select(d => d.Name)
                     .ToList();
-                Cards.Add(new ProviderCardViewModel(
+                var card = new ProviderCardViewModel(
                     p,
                     compat,
                     secretFlags.GetValueOrDefault(p.Id),
-                    OpenEditor,
+                    OpenEditorAsync,
                     TestCardAsync,
-                    SetCardEnabled));
+                    SetCardEnabled);
+                Cards.Add(card);
+                if (!grouped.TryGetValue(p.Protocol, out var bucket))
+                {
+                    bucket = [];
+                    grouped[p.Protocol] = bucket;
+                }
+                bucket.Add(card);
+            }
+
+            ProviderProtocol[] order =
+            [
+                ProviderProtocol.Anthropic,
+                ProviderProtocol.OpenAIResponses,
+                ProviderProtocol.OpenAIChat,
+                ProviderProtocol.Gemini,
+                ProviderProtocol.GeminiOfficialKey,
+            ];
+            foreach (var proto in order)
+            {
+                if (grouped.TryGetValue(proto, out var bucket) && bucket.Count > 0)
+                {
+                    CardGroups.Add(new ProviderCardGroupViewModel(
+                        proto,
+                        ProviderProtocolNames.DisplayLabel(proto),
+                        bucket));
+                }
             }
             OnPropertyChanged(nameof(IsEmpty));
         });
@@ -774,11 +1233,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.PostToUi(() =>
     {
-        Presets.Clear();
-        foreach (var preset in ProviderPresets.All)
-        {
-            Presets.Add(new ProviderPresetChipViewModel(preset, CreateFromPreset));
-        }
+        RebuildPresetCollections();
         UpdateCoWorkUi();
     });
 

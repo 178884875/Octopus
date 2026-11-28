@@ -481,8 +481,27 @@
                                         <arc:Markdown Text="{Binding NoteText}" />
                                     </arc:ScrollArea>
 
-                                    <!-- Plan step pure-text checklist -->
-                                    <StackPanel IsVisible="{Binding IsPlan}" Spacing="3">
+                                    <!-- Plan step pure-text checklist & zoomable Markdown document (#38) -->
+                                    <StackPanel IsVisible="{Binding IsPlan}" Spacing="4">
+                                        <StackPanel IsVisible="{Binding HasPlanContent}"
+                                                    Orientation="Horizontal"
+                                                    Spacing="10">
+                                            <Button Classes="textLink accent"
+                                                    Click="OnExpandPlanStepClick"
+                                                    VerticalAlignment="Center"
+                                                    AutomationProperties.Name="{x:Static gui:AgentGuiLabels.ExpandPlan}"
+                                                    arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.ExpandPlanTip}">
+                                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                                    <lucide:LucideIcon Kind="Maximize2" Size="11" VerticalAlignment="Center" />
+                                                    <TextBlock FontSize="11" Text="{x:Static gui:AgentGuiLabels.ExpandPlan}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <arc:CopyButton IsIconOnly="True"
+                                                            VerticalAlignment="Center"
+                                                            Value="{Binding CopyablePlanMarkdown}"
+                                                            AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
+                                                            arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
+                                        </StackPanel>
                                         <ItemsControl ItemsSource="{Binding PlanEntries}" IsVisible="{Binding HasPlanEntries}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
@@ -500,7 +519,9 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
-                                        <arc:Markdown IsVisible="{Binding HasPlanMarkdown}" Text="{Binding PlanMarkdown}" />
+                                        <arc:ScrollArea IsVisible="{Binding HasPlanMarkdown}" MaxHeight="260" Orientation="Vertical" FadeLength="0">
+                                            <arc:Markdown Text="{Binding PlanMarkdown}" />
+                                        </arc:ScrollArea>
                                     </StackPanel>
 
                                     <!-- Tool step pure-text detail (lazy-bound via ToolCallItemViewModel DataTemplate) -->
@@ -524,8 +545,27 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold"
                                    FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="#16A34A"
-                                   Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <TextBlock FontSize="11.5" Foreground="#16A34A"
+                                       Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
+                            <Button Classes="textLink accent"
+                                    IsVisible="{Binding HasPlanMarkdown}"
+                                    Click="OnExpandPlanCardClick"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.Name="{x:Static gui:AgentGuiLabels.ExpandPlan}"
+                                    arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.ExpandPlanTip}">
+                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <lucide:LucideIcon Kind="Maximize2" Size="11" VerticalAlignment="Center" />
+                                    <TextBlock FontSize="11" Text="{x:Static gui:AgentGuiLabels.ExpandPlan}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <arc:CopyButton IsIconOnly="True"
+                                            IsVisible="{Binding HasPlanMarkdown}"
+                                            VerticalAlignment="Center"
+                                            Value="{Binding PlanMarkdown}"
+                                            AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
+                                            arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
+                        </StackPanel>
                     </Grid>
                     <arc:ScrollArea IsVisible="{Binding HasPlanMarkdown}" MaxHeight="220" Orientation="Vertical" FadeLength="0">
                         <arc:Markdown Text="{Binding PlanMarkdown}" />
@@ -615,7 +655,7 @@
                                                    IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                    MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                    LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
-                                <SelectableTextBlock Text="{Binding DisplayText}"
+                                <SelectableTextBlock Text="{Binding VisibleText}"
                                                      TextWrapping="Wrap"
                                                      FontSize="{arc:ArcDesignTokenResource TypeSM}"
                                                      LineHeight="19"
@@ -676,7 +716,7 @@
                                                IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
-                            <SelectableTextBlock Text="{Binding DisplayText}"
+                            <SelectableTextBlock Text="{Binding VisibleText}"
                                                  TextWrapping="Wrap"
                                                  FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                  LineHeight="18"
@@ -722,113 +762,113 @@
             </StackPanel>
         </DataTemplate>
 
-        <!-- Single Markdown response block (frozen paragraphs + active streaming tail) -->
+        <!-- Single Markdown response block backed natively by StreamMark MarkdownStream (streaming) or static Text -->
         <DataTemplate DataType="gui:MarkdownBlockViewModel">
-            <StackPanel Spacing="6">
-                <ItemsControl ItemsSource="{Binding FrozenChunks}" IsVisible="{Binding HasFrozenChunks}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Spacing="6" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <arc:Markdown Text="{Binding}" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <arc:Markdown IsVisible="{Binding HasLiveText}" Text="{Binding LiveText}" />
+            <gui:BoundMarkdown Block="{Binding}" />
+        </DataTemplate>
+
+        <!-- Scheme A: Interleaved Work Cluster segment (active 5-line sliding ticker, collapses to 1-line summary) -->
+        <DataTemplate DataType="gui:WorkClusterSegment">
+            <StackPanel Spacing="2">
+                <Button Classes="workHeader"
+                        Command="{Binding ToggleExpandedCommand}"
+                        IsHitTestVisible="{Binding CanExpand}">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+                        <lucide:LucideIcon Grid.Column="0"
+                                           Classes="chevron"
+                                           Classes.open="{Binding IsExpanded}"
+                                           Kind="ChevronRight"
+                                           Size="11"
+                                           IsVisible="{Binding CanExpand}"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                           VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Classes="workTitle"
+                                   Text="{Binding HeaderTitle}"
+                                   FontSize="12.5"
+                                   FontWeight="Medium"
+                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2"
+                                   Classes="workCounts"
+                                   IsVisible="{Binding HasHeaderCounts}"
+                                   Text="{Binding HeaderCounts}"
+                                   FontSize="12"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="3"
+                                   IsVisible="{Binding HasFailures}"
+                                   Text="{Binding HeaderFailedText}"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="#DC2626"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="4"
+                                   IsVisible="{Binding ShowWaitingBadge}"
+                                   Text="{l:AppLangResource AgentGuiWorkWaiting}"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="{arc:ArcDesignTokenResource Warning}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="5"
+                                   IsVisible="{Binding HasHeaderDuration}"
+                                   Text="{Binding HeaderDurationText}"
+                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   FontSize="11.5"
+                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                   Opacity="0.78"
+                                   VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
+
+                <!-- Fixed 5-line sliding pure-text ticker (null & unmounted once sealed or expanded) -->
+                <ContentControl Content="{Binding LiveTicker}" />
+
+                <!-- Lazy-mounted full pure-text step log (null & unmounted when collapsed) -->
+                <Border IsVisible="{Binding IsExpanded}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1.5,0,0,0"
+                        Margin="5,2,0,2"
+                        Padding="12,1,0,1">
+                    <ItemsControl ItemsSource="{Binding ExpandedSteps}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="1" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                </Border>
             </StackPanel>
         </DataTemplate>
 
-        <!-- Assistant turn (Scheme C): One unified zero-card pure-text Work Area + clean Markdown response -->
+        <!-- Scheme A: Interleaved Markdown prose segment staying in-place -->
+        <DataTemplate DataType="gui:MarkdownSegment">
+            <gui:BoundMarkdown Block="{Binding Block}" />
+        </DataTemplate>
+
+        <!-- Scheme A: Interleaved generated image group staying in-place -->
+        <DataTemplate DataType="gui:ImageSegment">
+            <ItemsControl ItemsSource="{Binding Images}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+            </ItemsControl>
+        </DataTemplate>
+
+        <!-- Assistant turn (Scheme A): Chronological Interleaved Block Stream -->
         <DataTemplate DataType="gui:AssistantTurnItem">
             <StackPanel Margin="0,2,0,8" Spacing="8">
-                <!-- Single Unified Pure-Text Work Area (collapsed to 1 line on finish; fixed 5-line sliding ticker while running) -->
-                <StackPanel IsVisible="{Binding HasWorkArea}" Spacing="2">
-                    <Button Classes="workHeader"
-                            Command="{Binding ToggleWorkExpandedCommand}"
-                            IsHitTestVisible="{Binding CanExpandWork}">
-                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
-                            <lucide:LucideIcon Grid.Column="0"
-                                               Classes="chevron"
-                                               Classes.open="{Binding IsWorkExpanded}"
-                                               Kind="ChevronRight"
-                                               Size="11"
-                                               IsVisible="{Binding CanExpandWork}"
-                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                               VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1"
-                                       Classes="workTitle"
-                                       Text="{Binding WorkHeaderTitle}"
-                                       FontSize="12.5"
-                                       FontWeight="Medium"
-                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2"
-                                       Classes="workCounts"
-                                       IsVisible="{Binding HasWorkHeaderCounts}"
-                                       Text="{Binding WorkHeaderCounts}"
-                                       FontSize="12"
-                                       MaxLines="1"
-                                       TextTrimming="CharacterEllipsis"
-                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="3"
-                                       IsVisible="{Binding HasWorkFailures}"
-                                       Text="{Binding WorkHeaderFailedText}"
-                                       FontSize="12"
-                                       FontWeight="Medium"
-                                       Foreground="#DC2626"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="4"
-                                       IsVisible="{Binding ShowWaitingBadge}"
-                                       Text="{l:AppLangResource AgentGuiWorkWaiting}"
-                                       FontSize="12"
-                                       FontWeight="Medium"
-                                       Foreground="{arc:ArcDesignTokenResource Warning}"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="5"
-                                       IsVisible="{Binding HasWorkHeaderDuration}"
-                                       Text="{Binding WorkHeaderDurationText}"
-                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11.5"
-                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                       Opacity="0.78"
-                                       VerticalAlignment="Center" />
-                        </Grid>
-                    </Button>
-
-                    <!-- Scheme C fixed 5-line sliding pure-text ticker (null & unmounted once finished or expanded) -->
-                    <ContentControl Content="{Binding LiveTicker}" />
-
-                    <!-- Lazy-mounted full pure-text step log (null & unmounted when collapsed) -->
-                    <Border IsVisible="{Binding IsWorkExpanded}"
-                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                            BorderThickness="1.5,0,0,0"
-                            Margin="5,2,0,2"
-                            Padding="12,1,0,1">
-                        <ItemsControl ItemsSource="{Binding ExpandedWorkSteps}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Spacing="1" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                        </ItemsControl>
-                    </Border>
-                </StackPanel>
-
-                <!-- Inline generated images rendered via TKCode.Arc ImageReveal -->
-                <ItemsControl ItemsSource="{Binding GeneratedImages}" IsVisible="{Binding HasGeneratedImages}">
+                <ItemsControl ItemsSource="{Binding Segments}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="10" />
+                            <StackPanel Spacing="8" />
                         </ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
-
-                <!-- Clean Final Markdown Response directly below the unified work area -->
-                <ContentControl Content="{Binding ResponseMarkdown}" IsVisible="{Binding HasMarkdown}" />
 
                 <!-- Unobtrusive copy action once response finishes -->
                 <StackPanel IsVisible="{Binding CanCopyReply}"

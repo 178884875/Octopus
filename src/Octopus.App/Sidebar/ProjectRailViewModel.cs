@@ -463,24 +463,33 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         if (isRemoteHost)
         {
             if (_providers is null) return [];
+            var isCloudHost = Composition.AppHost.Get<Remote.CloudAutoStartService>().IsCloudHost(project.RemoteHost);
             var remoteMenus = new List<ProjectAgentAccountMenu>();
             foreach (var remoteAgent in Composition.AppHost.Get<Remote.RemoteClientRuntime>().AgentsOf(project.RemoteHost!))
             {
                 var def = _catalog.Find(remoteAgent.Id);
                 if (def is null || !def.SupportsManagedProviders) continue;
                 var tunnelProviders = _providers.ListCompatibleProviders(def, requireRemoteTunnel: true);
+                if (isCloudHost)
+                {
+                    tunnelProviders = tunnelProviders.Where(p => CoWorkProviderIds.IsCoWorkProvider(p.Id)).ToList();
+                }
                 if (tunnelProviders.Count == 0) continue;
 
                 string? currentRef = null;
                 project.AgentBackends?.TryGetValue(def.Id, out currentRef);
-                var options = new List<ProjectAgentAccountOption>
+                var options = new List<ProjectAgentAccountOption>();
+                if (!isCloudHost)
                 {
-                    new(null, AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal), string.IsNullOrEmpty(currentRef)),
-                };
+                    options.Add(new(null, AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal), string.IsNullOrEmpty(currentRef)));
+                }
                 foreach (var prov in tunnelProviders)
                 {
                     var refVal = AgentBackendRefs.Tunnel(prov.Id);
-                    options.Add(new ProjectAgentAccountOption(refVal, $"⚡ {prov.Name}", refVal == currentRef));
+                    var selected = isCloudHost
+                        ? (refVal == currentRef || (string.IsNullOrEmpty(currentRef) && prov == tunnelProviders[0]))
+                        : refVal == currentRef;
+                    options.Add(new ProjectAgentAccountOption(refVal, $"⚡ {prov.Name}", selected));
                 }
                 remoteMenus.Add(new ProjectAgentAccountMenu(def.Id, remoteAgent.Name, options));
             }
@@ -556,10 +565,16 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
                 var optValue = compatProviders.Count == 0 ? account.Id : accRef;
                 options.Add(new ProjectAgentAccountOption(optValue, DisplayAccountLabel(account), isChecked));
             }
+            var firstProvider = true;
             foreach (var prov in compatProviders)
             {
                 var provRef = AgentBackendRefs.Provider(prov.Id);
-                options.Add(new ProjectAgentAccountOption(provRef, $"{prov.Name} ({ProviderProtocolNames.DisplayLabel(prov.Protocol)})", projectBackendOverride == provRef));
+                options.Add(new ProjectAgentAccountOption(
+                    provRef,
+                    $"{prov.Name} ({ProviderProtocolNames.DisplayLabel(prov.Protocol)})",
+                    projectBackendOverride == provRef,
+                    SeparatorBefore: firstProvider && accounts.Count > 0));
+                firstProvider = false;
             }
             menus.Add(new ProjectAgentAccountMenu(definition.Id, definition.Name, options));
         }

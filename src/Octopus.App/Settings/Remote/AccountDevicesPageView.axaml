@@ -29,6 +29,102 @@
         <arc:Alert Tone="Info" Content="{l:AppLangResource AccountDevicesSignInHint}" IsVisible="{Binding !IsSignedIn}" />
         <arc:Alert Tone="Warning" Content="{l:AppLangResource AccountDevicesRelayOff}" IsVisible="{Binding ShowRelayOffHint}" />
 
+        <!-- Octopus Cloud managed remote computer (design/cloud/01 §15). -->
+        <StackPanel Spacing="10" Margin="0,8,0,0" IsVisible="{Binding ShowCloudSection}">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+                <TextBlock Classes="group" Text="{l:AppLangResource AccountCloudSectionTitle}" VerticalAlignment="Center" />
+                <settings:SettingHelpTip Tip="{l:AppLangResource AccountCloudSectionHint}" />
+            </StackPanel>
+            <arc:Alert Tone="Danger" Content="{Binding CloudErrorText}" IsVisible="{Binding HasCloudError}" />
+
+            <!-- Free cloud computer not yet provisioned. -->
+            <arc:SettingsGroup Appearance="Plain" IsVisible="{Binding ShowCloudProvision}">
+                <arc:SettingsRow Header="{l:AppLangResource AccountCloudFreeTitle}"
+                                 Description="{l:AppLangResource AccountCloudFreeSpec}">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" IsVisible="{Binding IsCloudBusy}" />
+                        <arc:Button x:Name="ProvisionCloudButton" Variant="Primary" Size="Small"
+                                    IsEnabled="{Binding !IsCloudBusy}"
+                                    Content="{l:AppLangResource AccountCloudProvision}"
+                                    Command="{Binding ProvisionCloudCommand}" />
+                    </StackPanel>
+                </arc:SettingsRow>
+            </arc:SettingsGroup>
+
+            <!-- Provisioned cloud computer card. -->
+            <Border x:Name="CloudMachineCard"
+                    IsVisible="{Binding HasCloudMachine}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Padding="14,12">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <lucide:LucideIcon Kind="Cloud" Size="18" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Classes="name" Text="{Binding CloudMachineName}" />
+                                <arc:Badge Size="Small" Tone="Success" Content="{Binding CloudStateText}" IsVisible="{Binding IsCloudRunning}" VerticalAlignment="Center" />
+                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding CloudStateText}" IsVisible="{Binding IsCloudHibernated}" VerticalAlignment="Center" />
+                                <arc:Badge Size="Small" Tone="Info" Content="{Binding CloudStateText}" IsVisible="{Binding IsCloudTransitioning}" VerticalAlignment="Center" />
+                                <arc:Badge Size="Small" Tone="Warning" Content="{l:AppLangResource AccountCloudThrottled}" IsVisible="{Binding IsCloudThrottled}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Classes="hint" Text="{Binding CloudSpecText}" />
+                            <TextBlock Classes="hint" Text="{Binding CloudStageHint}" IsVisible="{Binding HasCloudStageHint}" />
+                            <TextBlock Classes="hint" Text="{Binding CloudUsageText}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" IsVisible="{Binding IsCloudTransitioning}" />
+                            <arc:Button Variant="Primary" Size="Small"
+                                        IsVisible="{Binding CanOpenCloudWorkspace}"
+                                        Content="{l:AppLangResource AccountCloudOpenWorkspace}"
+                                        Command="{Binding OpenCloudWorkspaceCommand}" />
+                            <arc:Button x:Name="StartCloudButton" Variant="Primary" Size="Small"
+                                        IsVisible="{Binding CanStartCloud}"
+                                        Content="{l:AppLangResource AccountCloudStart}"
+                                        Command="{Binding StartCloudCommand}" />
+                            <arc:Button x:Name="StopCloudButton" Variant="Secondary" Size="Small"
+                                        IsVisible="{Binding CanStopCloud}"
+                                        Content="{l:AppLangResource AccountCloudStop}"
+                                        Command="{Binding StopCloudCommand}" />
+                            <arc:Button Variant="Ghost" Size="Small"
+                                        IsEnabled="{Binding CanResetOrDeleteCloud}"
+                                        Content="{l:AppLangResource AccountCloudReset}"
+                                        Command="{Binding RequestResetCloudCommand}" />
+                            <arc:Button Variant="Ghost" Size="Small"
+                                        IsEnabled="{Binding CanResetOrDeleteCloud}"
+                                        Content="{l:AppLangResource AccountCloudDelete}"
+                                        Command="{Binding RequestDeleteCloudCommand}" />
+                        </StackPanel>
+                    </Grid>
+                    <Border IsVisible="{Binding HasPendingCloudConfirm}"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="12,10">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                            <TextBlock Classes="hint" Text="{Binding CloudConfirmPrompt}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <arc:Button Variant="Primary" Size="Small"
+                                            Content="{l:AppLangResource AccountCloudConfirmAction}"
+                                            Command="{Binding ConfirmCloudActionCommand}" />
+                                <arc:Button Variant="Ghost" Size="Small"
+                                            Content="{l:AppLangResource SettingsRemoteRelayCancel}"
+                                            Command="{Binding CancelCloudConfirmCommand}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <arc:SettingsGroup Appearance="Plain">
+                <arc:SettingsRow Header="{l:AppLangResource AccountCloudAutoStart}"
+                                 settings:SettingHelp.Tip="{l:AppLangResource AccountCloudAutoStartHint}">
+                    <arc:Switch x:Name="AutoStartCloudSwitch" IsChecked="{Binding AutoStartCloud, Mode=TwoWay}" />
+                </arc:SettingsRow>
+            </arc:SettingsGroup>
+        </StackPanel>
+
         <!-- This computer's access password. -->
         <StackPanel Orientation="Horizontal" Spacing="5" Margin="0,8,0,0">
             <TextBlock Classes="group" Text="{l:AppLangResource AccountDevicesPasswordGroup}" VerticalAlignment="Center" />
@@ -126,14 +222,17 @@
                             <StackPanel Spacing="10">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Opacity="{Binding RowOpacity}">
                                     <Panel VerticalAlignment="Center">
-                                        <lucide:LucideIcon Kind="Monitor" Size="16" IsVisible="{Binding !IsPhone}"
+                                        <lucide:LucideIcon Kind="Monitor" Size="16" IsVisible="{Binding IsDesktop}"
                                                            Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                         <lucide:LucideIcon Kind="Smartphone" Size="16" IsVisible="{Binding IsPhone}"
+                                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                                        <lucide:LucideIcon Kind="Cloud" Size="16" IsVisible="{Binding IsCloud}"
                                                            Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                     </Panel>
                                     <StackPanel Grid.Column="1" Spacing="2">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
+                                            <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource AccountCloudDeviceBadge}" IsVisible="{Binding IsCloud}" VerticalAlignment="Center" />
                                             <arc:Badge Size="Small" Tone="Neutral" Content="{l:AppLangResource AccountDevicesThisComputer}" IsVisible="{Binding IsSelf}" VerticalAlignment="Center" />
                                             <arc:Badge Size="Small" Tone="Success" Content="{l:AppLangResource AccountDevicesOnline}" IsVisible="{Binding IsOnline}" VerticalAlignment="Center" />
                                             <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource AccountDevicesAuthorized}" IsVisible="{Binding IsAuthorized}" VerticalAlignment="Center" />
@@ -141,6 +240,14 @@
                                         <TextBlock Classes="hint" Text="{Binding Details}" IsVisible="{Binding HasDetails}" />
                                     </StackPanel>
                                     <Panel Grid.Column="2" VerticalAlignment="Center">
+                                        <arc:Button Variant="Primary" Size="Small"
+                                                    IsVisible="{Binding CanConnectCloud}"
+                                                    Content="{l:AppLangResource AccountCloudConnectDevice}"
+                                                    Command="{Binding ConnectCloudCommand}" />
+                                        <arc:Button Variant="Secondary" Size="Small"
+                                                    IsVisible="{Binding CanWakeCloud}"
+                                                    Content="{l:AppLangResource AccountCloudWakeDevice}"
+                                                    Command="{Binding WakeCommand}" />
                                         <arc:Button Variant="Primary" Size="Small"
                                                     IsVisible="{Binding ShowEnterButton}"
                                                     Content="{l:AppLangResource AccountDevicesEnterPassword}"

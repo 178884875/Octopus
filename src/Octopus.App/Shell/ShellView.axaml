@@ -14,13 +14,15 @@
              xmlns:account="using:Octopus.App.Account"
              xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:star="using:Octopus.App.StarPrompt"
+             xmlns:cowork="using:Octopus.App.CoWorkPrompt"
              xmlns:updates="using:Octopus.App.Updates"
              xmlns:vm="using:Octopus.App.Shell"
              x:Class="Octopus.App.Shell.ShellView"
              x:DataType="vm:ShellViewModel">
     <Grid x:Name="Root" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
         <appearance:ThemeAmbientGridOverlay />
-        <Grid x:Name="Main">
+        <Grid x:Name="ShellFrame" RowDefinitions="*,Auto">
+        <Grid x:Name="Main" Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="0" />
                 <ColumnDefinition Width="Auto" />
@@ -70,10 +72,10 @@
                 <workspace:WorkspaceView x:Name="WorkspaceHost" DataContext="{Binding Workspace}" />
 
                 <!-- Collapsed sidebar: the traffic-light room, the name and the toggle join the first tab strip. -->
-                <!-- Always laid out (the workspace needs its width while the sidebar slides); shown by code once collapsed. -->
+                <!-- Hidden while expanded; kept in layout during slides and shown once collapsed (ShellView.axaml.cs). -->
                 <StackPanel x:Name="CollapsedLead" Orientation="Horizontal" Height="{DynamicResource OctopusTopRowHeight}"
                             HorizontalAlignment="Left" VerticalAlignment="Top"
-                            Opacity="0" IsHitTestVisible="False">
+                            IsVisible="False" Opacity="0" IsHitTestVisible="False">
                     <Border Width="{Binding LeftInset}" />
                     <Image Width="{DynamicResource OctopusLogoSize}" Height="{DynamicResource OctopusLogoSize}" Margin="10,0,0,0" Source="avares://Octopus/Assets/Icon/logo.png"
                            RenderOptions.BitmapInterpolationMode="HighQuality" />
@@ -118,6 +120,65 @@
                     </Panel>
                 </Grid>
             </Border>
+        </Grid>
+
+        <!-- Minimal 24px bottom status bar: quiet context on the left, mode/panel/settings controls on the right. -->
+        <Border x:Name="StatusBar" Grid.Row="1" Height="24"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="0,1,0,0"
+                Padding="6,0">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="status-bar-btn" Classes.active="{Binding IsSidebarVisible}"
+                            Command="{Binding ToggleSidebarCommand}"
+                            AutomationProperties.Name="{l:AppLangResource ToggleSidebar}"
+                            arc:Tooltip.Tip="{l:AppLangResource ToggleSidebar}" arc:Tooltip.Side="Top">
+                        <Panel>
+                            <lucide:LucideIcon Kind="PanelLeftClose" Size="12" IsVisible="{Binding IsSidebarVisible}" />
+                            <lucide:LucideIcon Kind="PanelLeftOpen" Size="12" IsVisible="{Binding IsSidebarCollapsed}" />
+                        </Panel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Laptop" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" FontSize="11" Text="{Binding StatusDeviceName}"
+                                   MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Classes="hint" FontSize="11" Text="·" IsVisible="{Binding HasStatusContext}" VerticalAlignment="Center" />
+                    <TextBlock Classes="hint" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                               IsVisible="{Binding HasStatusContext}" Text="{Binding StatusContextName}"
+                               MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center"
+                                IsVisible="{Binding HasCurrentWorkspaceBranch}">
+                        <TextBlock Classes="hint" FontSize="11" Text="·" Margin="0,0,3,0" VerticalAlignment="Center" />
+                        <lucide:LucideIcon Kind="GitBranch" Size="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" FontSize="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                   Text="{Binding CurrentWorkspaceBranch}"
+                                   MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Classes="hint" FontSize="11" Text="{Binding StatusModeText}"
+                               Margin="0,0,4,0" VerticalAlignment="Center" />
+                    <Button Classes="status-bar-btn" Classes.active="{Binding IsRightPanelOpen}"
+                            Command="{Binding ToggleRightPanelCommand}"
+                            AutomationProperties.Name="{l:AppLangResource ToggleRightPanel}"
+                            arc:Tooltip.Tip="{l:AppLangResource ToggleRightPanel}" arc:Tooltip.Side="Top">
+                        <lucide:LucideIcon Kind="PanelRight" Size="12" />
+                    </Button>
+                    <Button Classes="status-bar-btn"
+                            Command="{Binding OpenSettingsPageCommand}"
+                            AutomationProperties.Name="{l:AppLangResource Settings}"
+                            arc:Tooltip.Tip="{l:AppLangResource Settings}" arc:Tooltip.Side="Top">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Settings" Size="11" VerticalAlignment="Center" />
+                            <TextBlock FontSize="11" Text="{l:AppLangResource Settings}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
         </Grid>
 
         <!-- Top right corner, always: the account capsule (Scheme B), the right panel switch, and caption buttons. -->
@@ -186,6 +247,10 @@
         <!-- Non-intrusive GitHub Star floating pill at the bottom right (Scheme C); yields to UpdateCard and Settings. -->
         <star:StarPromptView x:Name="StarPrompt" DataContext="{Binding StarPrompt}"
                              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,24" />
+
+        <!-- Non-intrusive CoWork binding reminder pill at the bottom right; yields to UpdateCard, StarPrompt, and Settings. -->
+        <cowork:CoWorkPromptView x:Name="CoWorkPrompt" DataContext="{Binding CoWorkPrompt}"
+                                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,24" />
 
         <!-- The settings page covers the whole window. -->
         <Grid x:Name="Overlay" />

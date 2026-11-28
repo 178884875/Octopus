@@ -45,11 +45,14 @@ internal static class ShellModule
         // Device side: the hosts this computer is paired with and the connections to them.
         services.AddSingleton<Octopus.App.Remote.RelayAccess>();
         services.AddSingleton<Octopus.App.Remote.CoWorkIntegrationService>();
+        services.AddSingleton<Octopus.App.Remote.ICoWorkIntegrationState>(p => p.GetRequiredService<Octopus.App.Remote.CoWorkIntegrationService>());
         services.AddSingleton<Octopus.Agents.Providers.ICoWorkProviderBridge>(p => p.GetRequiredService<Octopus.App.Remote.CoWorkIntegrationService>());
         services.AddSingleton<Octopus.App.Remote.RemoteClientRuntime>();
         services.AddSingleton<Octopus.App.Remote.RemoteProjects>();
         services.AddSingleton<Octopus.App.Remote.RemoteProjectAccess>();
         services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>();
+        services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
+        services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
         services.AddSingleton<CloseConfirmation>();
 
         // View models
@@ -63,6 +66,8 @@ internal static class ShellModule
         services.AddSingleton<LauncherViewModel>();
         services.AddSingleton<Octopus.App.StarPrompt.StarPromptOptions>();
         services.AddSingleton<Octopus.App.StarPrompt.StarPromptViewModel>();
+        services.AddSingleton<Octopus.App.CoWorkPrompt.CoWorkPromptOptions>();
+        services.AddSingleton<Octopus.App.CoWorkPrompt.CoWorkPromptViewModel>();
         services.AddSingleton<ShellViewModel>();
     }
 }

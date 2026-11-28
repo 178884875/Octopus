@@ -12,14 +12,17 @@ public sealed partial class ModelOptionViewModel(
     Action<ModelOptionViewModel>? select = null,
     string? iconKey = null,
     string? switchBackendRef = null,
-    string? sourceBadge = null) : ObservableObject
+    string? sourceBadge = null,
+    bool isGroupHeader = false) : ObservableObject
 {
-    /// <summary>The model id passed to the agent; null is "the agent's default".</summary>
+    /// <summary>The model id passed to the agent; null is "the agent's default" (or a non-selectable group header).</summary>
     public string? Id { get; } = id;
     public string Label { get; } = label;
     public string? Note { get; } = note;
     public bool IsCustom { get; } = isCustom;
     public string? IconKey { get; } = iconKey;
+    public bool IsGroupHeader { get; } = isGroupHeader;
+    public bool IsSelectable => !IsGroupHeader;
 
     /// <summary>When non-null, clicking this row also switches the active provider/source to this backend ref.</summary>
     public string? SwitchBackendRef { get; } = switchBackendRef;

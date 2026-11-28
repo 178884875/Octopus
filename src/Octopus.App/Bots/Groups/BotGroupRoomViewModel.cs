@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
 using TKCode.Arc;
@@ -72,6 +73,97 @@ public sealed partial class BotGroupMentionChoiceViewModel(
 
     [RelayCommand]
     private void Insert() => insert(InsertToken);
+}
+
+/// <summary>Choice inside the composer's Work / Permission Mode popover.</summary>
+public sealed partial class BotGroupPermissionModeChoiceViewModel(
+    string? mode,
+    string label,
+    string description,
+    LucideIconKind icon,
+    bool isSelected,
+    Func<string?, Task> pick) : ObservableObject
+{
+    public string? Mode { get; } = mode;
+    public string Label { get; } = label;
+    public string Description { get; } = description;
+    public LucideIconKind Icon { get; } = icon;
+    public bool IsSelected { get; } = isSelected;
+
+    [RelayCommand]
+    private Task SelectAsync() => pick(Mode);
+}
+
+/// <summary>One modified / created file aggregated across member bots in the active Bot Group room.</summary>
+public sealed partial class BotGroupImpactedFileItemViewModel : ObservableObject
+{
+    private readonly Action<string, string> _inspectSession;
+
+    public BotGroupImpactedFileItemViewModel(
+        BotGroupImpactedFile file,
+        Action<string, string> inspectSession)
+    {
+        Path = file.Path;
+        var normalized = file.Path.Replace('\\', '/');
+        var slashIdx = normalized.LastIndexOf('/');
+        FileName = slashIdx >= 0 && slashIdx < normalized.Length - 1
+            ? normalized[(slashIdx + 1)..]
+            : normalized;
+        DirectoryHint = slashIdx > 0 ? normalized[..slashIdx] : "";
+        HasDirectoryHint = !string.IsNullOrEmpty(DirectoryHint);
+        Kind = file.Kind;
+        KindBadge = file.Kind switch
+        {
+            "create" => PluginText.Get("新建", "New"),
+            "delete" => PluginText.Get("删除", "Deleted"),
+            "move" => PluginText.Get("移动", "Moved"),
+            _ => PluginText.Get("修改", "Modified"),
+        };
+        KindIcon = file.Kind switch
+        {
+            "create" => LucideIconKind.FileCode,
+            "delete" => LucideIconKind.CircleAlert,
+            "move" => LucideIconKind.CornerDownRight,
+            _ => LucideIconKind.FilePen,
+        };
+        BotId = file.BotId;
+        BotName = file.BotName;
+        BotBrush = BotGroupUiHelpers.ParseBrush(file.BotColor);
+        ChatId = file.ChatId;
+        AddedLines = file.AddedLines;
+        RemovedLines = file.RemovedLines;
+        CanInspect = !string.IsNullOrWhiteSpace(file.ChatId);
+        _inspectSession = inspectSession;
+    }
+
+    public string Path { get; }
+    public string FileName { get; }
+    public string DirectoryHint { get; }
+    public bool HasDirectoryHint { get; }
+    public string Kind { get; }
+    public string KindBadge { get; }
+    public LucideIconKind KindIcon { get; }
+    public string BotId { get; }
+    public string BotName { get; }
+    public IBrush BotBrush { get; }
+    public string ChatId { get; }
+    public int AddedLines { get; }
+    public int RemovedLines { get; }
+    public bool HasAddedLines => AddedLines > 0;
+    public bool HasRemovedLines => RemovedLines > 0;
+    public bool HasLineStats => AddedLines > 0 || RemovedLines > 0;
+    public string AddedText => $"+{AddedLines}";
+    public string RemovedText => $"-{RemovedLines}";
+    public bool CanInspect { get; }
+
+    [RelayCommand]
+    private void Inspect()
+    {
+        if (CanInspect)
+        {
+            _inspectSession(BotId, ChatId);
+        }
+    }
 }
 
 /// <summary>One clickable permission option button inside <see cref="BotGroupApprovalItemViewModel"/>.</summary>
@@ -150,9 +242,26 @@ public sealed class BotGroupApprovalItemViewModel
 /// <summary>One Bot Turn card nested under a <see cref="BotGroupMessageItemViewModel"/>.</summary>
 public sealed partial class BotGroupTurnItemViewModel : ObservableObject
 {
+    /// <summary>
+    /// While a turn is actively streaming beyond this length, render plain selectable text instead of
+    /// repeatedly re-parsing the entire Markdown tree on every flush; switches to full Markdown on completion.
+    /// </summary>
+    public const int PlainStreamingThresholdChars = 2048;
+
     private readonly Func<string, Task> _stopBot;
     private readonly Action<string> _replyBot;
     private readonly Action<string, string> _inspectSession;
+
+    private BotGroupTurnStatus _status;
+    private string _statusLabel = "";
+    private string? _errorText;
+    private bool _lastHasBody;
+    private bool _lastCanCopy;
+    private bool _lastUsePlain;
+    private bool _lastUseMarkdown;
+    private string _lastRenderedMarkdown = "";
+    private string _lastStreamingPlain = "";
+    private string _lastCopyableText = "";
 
     public BotGroupTurnItemViewModel(
         BotGroupTurn turn,
@@ -170,30 +279,18 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
         Avatar = avatar;
         AgentName = agentName;
         AgentAccent = NewBotDialogViewModel.AgentAccent(turn.AgentId);
-        Status = turn.Status;
-        IsQueued = turn.Status == BotGroupTurnStatus.Queued;
-        IsRunning = turn.Status == BotGroupTurnStatus.Running;
-        IsCompleted = turn.Status == BotGroupTurnStatus.Completed;
-        IsStopped = turn.Status == BotGroupTurnStatus.Stopped;
-        IsFailed = turn.Status == BotGroupTurnStatus.Failed;
-        IsActive = IsQueued || IsRunning;
-        StatusLabel = turn.Status switch
-        {
-            BotGroupTurnStatus.Queued => AppLangResources.Get(AppLangResourceKind.BotGroupTurnQueued),
-            BotGroupTurnStatus.Running => AppLangResources.Get(AppLangResourceKind.BotGroupTurnRunning),
-            BotGroupTurnStatus.Completed => AppLangResources.Get(AppLangResourceKind.BotGroupTurnCompleted),
-            BotGroupTurnStatus.Stopped => AppLangResources.Get(AppLangResourceKind.BotGroupTurnStopped),
-            _ => AppLangResources.Get(AppLangResourceKind.BotGroupTurnFailed),
-        };
-        BodyMarkdown = IsRunning && !string.IsNullOrWhiteSpace(streamingPreview)
-            ? streamingPreview!
-            : (turn.Reply ?? "");
-        ErrorText = turn.Error;
-        HasError = !string.IsNullOrWhiteSpace(turn.Error);
         CanInspect = !string.IsNullOrWhiteSpace(turn.ChatId);
         _stopBot = stopBot;
         _replyBot = replyBot;
         _inspectSession = inspectSession;
+
+        _status = turn.Status;
+        _statusLabel = FormatStatusLabel(turn.Status);
+        _errorText = turn.Error;
+        BodyMarkdown = IsRunning && !string.IsNullOrWhiteSpace(streamingPreview)
+            ? streamingPreview!
+            : (turn.Reply ?? "");
+        SyncBodyProjection(forceNotify: false);
     }
 
     public string OperationId { get; }
@@ -203,23 +300,170 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
     public BotGroupAvatarTile Avatar { get; }
     public string AgentName { get; }
     public IBrush AgentAccent { get; }
-    public BotGroupTurnStatus Status { get; }
-    public bool IsQueued { get; }
-    public bool IsRunning { get; }
-    public bool IsCompleted { get; }
-    public bool IsStopped { get; }
-    public bool IsFailed { get; }
-    public bool IsActive { get; }
-    public string StatusLabel { get; }
-    public string? ErrorText { get; }
-    public bool HasError { get; }
     public bool CanInspect { get; }
 
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasBody))]
-    public partial string BodyMarkdown { get; set; } = "";
+    public BotGroupTurnStatus Status => _status;
+    public bool IsQueued => _status == BotGroupTurnStatus.Queued;
+    public bool IsRunning => _status == BotGroupTurnStatus.Running;
+    public bool IsCompleted => _status == BotGroupTurnStatus.Completed;
+    public bool IsStopped => _status == BotGroupTurnStatus.Stopped;
+    public bool IsFailed => _status == BotGroupTurnStatus.Failed;
+    public bool IsActive => IsQueued || IsRunning;
+    public string StatusLabel => _statusLabel;
+    public string? ErrorText => _errorText;
+    public bool HasError => !string.IsNullOrWhiteSpace(_errorText);
+
+    [ObservableProperty] public partial string BodyMarkdown { get; set; } = "";
 
     public bool HasBody => !string.IsNullOrWhiteSpace(BodyMarkdown);
+    public bool CanCopy => HasBody || HasError;
+    public string CopyableText => !string.IsNullOrWhiteSpace(BodyMarkdown) ? BodyMarkdown : (_errorText ?? "");
+    public bool UsePlainStreamingBody => IsRunning && HasBody && BodyMarkdown.Length > PlainStreamingThresholdChars;
+    public bool UseMarkdownBody => HasBody && !UsePlainStreamingBody;
+    public string RenderedMarkdown => UseMarkdownBody ? BodyMarkdown : "";
+    public string StreamingPlainText => UsePlainStreamingBody ? BodyMarkdown : "";
+
+    partial void OnBodyMarkdownChanged(string value) => SyncBodyProjection(forceNotify: true);
+
+    /// <summary>Applies a throttled streaming preview in-place while the turn is running.</summary>
+    public void ApplyStreamingPreview(string previewText)
+    {
+        if (!IsRunning)
+        {
+            return;
+        }
+        if (!string.Equals(BodyMarkdown, previewText, StringComparison.Ordinal))
+        {
+            BodyMarkdown = previewText;
+        }
+    }
+
+    /// <summary>Updates status, reply, and error fields in-place without destroying the card's visual tree.</summary>
+    public void UpdateFrom(BotGroupTurn turn, string? streamingPreview)
+    {
+        var statusChanged = _status != turn.Status;
+        var nextStatusLabel = FormatStatusLabel(turn.Status);
+        var labelChanged = !string.Equals(_statusLabel, nextStatusLabel, StringComparison.Ordinal);
+        if (statusChanged || labelChanged)
+        {
+            _status = turn.Status;
+            _statusLabel = nextStatusLabel;
+            if (statusChanged)
+            {
+                OnPropertyChanged(nameof(Status));
+                OnPropertyChanged(nameof(IsQueued));
+                OnPropertyChanged(nameof(IsRunning));
+                OnPropertyChanged(nameof(IsCompleted));
+                OnPropertyChanged(nameof(IsStopped));
+                OnPropertyChanged(nameof(IsFailed));
+                OnPropertyChanged(nameof(IsActive));
+            }
+            if (labelChanged)
+            {
+                OnPropertyChanged(nameof(StatusLabel));
+            }
+        }
+
+        if (!string.Equals(_errorText, turn.Error, StringComparison.Ordinal))
+        {
+            var hadError = HasError;
+            _errorText = turn.Error;
+            OnPropertyChanged(nameof(ErrorText));
+            if (hadError != HasError)
+            {
+                OnPropertyChanged(nameof(HasError));
+            }
+        }
+
+        string nextBody;
+        if (turn.Status == BotGroupTurnStatus.Running)
+        {
+            nextBody = !string.IsNullOrWhiteSpace(streamingPreview)
+                ? streamingPreview!
+                : (!string.IsNullOrWhiteSpace(BodyMarkdown) ? BodyMarkdown : (turn.Reply ?? ""));
+        }
+        else
+        {
+            nextBody = turn.Reply ?? "";
+        }
+
+        if (!string.Equals(BodyMarkdown, nextBody, StringComparison.Ordinal))
+        {
+            BodyMarkdown = nextBody;
+        }
+        else
+        {
+            SyncBodyProjection(forceNotify: true);
+        }
+    }
+
+    private void SyncBodyProjection(bool forceNotify)
+    {
+        var hasBody = HasBody;
+        var canCopy = CanCopy;
+        var usePlain = UsePlainStreamingBody;
+        var useMarkdown = UseMarkdownBody;
+        var renderedMd = RenderedMarkdown;
+        var streamingPlain = StreamingPlainText;
+        var copyable = CopyableText;
+
+        if (!forceNotify)
+        {
+            _lastHasBody = hasBody;
+            _lastCanCopy = canCopy;
+            _lastUsePlain = usePlain;
+            _lastUseMarkdown = useMarkdown;
+            _lastRenderedMarkdown = renderedMd;
+            _lastStreamingPlain = streamingPlain;
+            _lastCopyableText = copyable;
+            return;
+        }
+
+        if (_lastHasBody != hasBody)
+        {
+            _lastHasBody = hasBody;
+            OnPropertyChanged(nameof(HasBody));
+        }
+        if (_lastCanCopy != canCopy)
+        {
+            _lastCanCopy = canCopy;
+            OnPropertyChanged(nameof(CanCopy));
+        }
+        if (_lastUsePlain != usePlain)
+        {
+            _lastUsePlain = usePlain;
+            OnPropertyChanged(nameof(UsePlainStreamingBody));
+        }
+        if (_lastUseMarkdown != useMarkdown)
+        {
+            _lastUseMarkdown = useMarkdown;
+            OnPropertyChanged(nameof(UseMarkdownBody));
+        }
+        if (!string.Equals(_lastRenderedMarkdown, renderedMd, StringComparison.Ordinal))
+        {
+            _lastRenderedMarkdown = renderedMd;
+            OnPropertyChanged(nameof(RenderedMarkdown));
+        }
+        if (!string.Equals(_lastStreamingPlain, streamingPlain, StringComparison.Ordinal))
+        {
+            _lastStreamingPlain = streamingPlain;
+            OnPropertyChanged(nameof(StreamingPlainText));
+        }
+        if (!string.Equals(_lastCopyableText, copyable, StringComparison.Ordinal))
+        {
+            _lastCopyableText = copyable;
+            OnPropertyChanged(nameof(CopyableText));
+        }
+    }
+
+    private static string FormatStatusLabel(BotGroupTurnStatus status) => status switch
+    {
+        BotGroupTurnStatus.Queued => AppLangResources.Get(AppLangResourceKind.BotGroupTurnQueued),
+        BotGroupTurnStatus.Running => AppLangResources.Get(AppLangResourceKind.BotGroupTurnRunning),
+        BotGroupTurnStatus.Completed => AppLangResources.Get(AppLangResourceKind.BotGroupTurnCompleted),
+        BotGroupTurnStatus.Stopped => AppLangResources.Get(AppLangResourceKind.BotGroupTurnStopped),
+        _ => AppLangResources.Get(AppLangResourceKind.BotGroupTurnFailed),
+    };
 
     [RelayCommand]
     private Task StopAsync() => _stopBot(BotId);
@@ -241,6 +485,8 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
 public sealed partial class BotGroupMessageItemViewModel : ObservableObject
 {
     private readonly Func<string, Task> _continueHandoff;
+    private bool _isHopLimitPaused;
+    private string? _pausedTargetsText;
 
     public BotGroupMessageItemViewModel(
         BotGroupMessage message,
@@ -253,16 +499,14 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
         MessageId = message.Id;
         Sequence = message.Sequence;
         IsOwner = message.IsOwner;
-        IsHopLimitPaused = !message.IsOwner && message.PausedByHopLimit;
+        _isHopLimitPaused = !message.IsOwner && message.PausedByHopLimit;
         IsHandoffLine = !message.IsOwner && !message.PausedByHopLimit && message.IsMentionHandoff;
         Text = message.Text;
         MentionSegments = mentionSegments;
         HandoffText = handoffText ?? message.Text;
-        PausedTargetsText = pausedTargetsText;
-        HasPausedTargets = !string.IsNullOrWhiteSpace(pausedTargetsText);
+        _pausedTargetsText = pausedTargetsText;
         TimeText = message.CreatedAt.ToLocalTime().ToString("HH:mm");
-        Turns = turns;
-        HasTurns = turns.Count > 0;
+        Turns = new ObservableCollection<BotGroupTurnItemViewModel>(turns);
         _continueHandoff = continueHandoff;
     }
 
@@ -270,17 +514,49 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
     public long Sequence { get; }
     public bool IsOwner { get; }
     public bool IsHandoffLine { get; }
-    public bool IsHopLimitPaused { get; }
+    public bool IsHopLimitPaused => _isHopLimitPaused;
     public string Text { get; }
+    public string CopyableText => Text;
+    public bool CanCopy => !string.IsNullOrWhiteSpace(Text);
     public IReadOnlyList<BotGroupMentionSegment> MentionSegments { get; }
     public string HandoffText { get; }
-    public string? PausedTargetsText { get; }
-    public bool HasPausedTargets { get; }
+    public string? PausedTargetsText => _pausedTargetsText;
+    public bool HasPausedTargets => !string.IsNullOrWhiteSpace(_pausedTargetsText);
     public string TimeText { get; }
-    public IReadOnlyList<BotGroupTurnItemViewModel> Turns { get; }
-    public bool HasTurns { get; }
+    public ObservableCollection<BotGroupTurnItemViewModel> Turns { get; }
+    public bool HasTurns => Turns.Count > 0;
 
     [ObservableProperty] public partial bool IsResuming { get; private set; }
+
+    public void UpdateFrom(BotGroupMessage message, string? pausedTargetsText)
+    {
+        var nextPaused = !message.IsOwner && message.PausedByHopLimit;
+        if (_isHopLimitPaused != nextPaused)
+        {
+            _isHopLimitPaused = nextPaused;
+            OnPropertyChanged(nameof(IsHopLimitPaused));
+        }
+        if (!string.Equals(_pausedTargetsText, pausedTargetsText, StringComparison.Ordinal))
+        {
+            var hadTargets = HasPausedTargets;
+            _pausedTargetsText = pausedTargetsText;
+            OnPropertyChanged(nameof(PausedTargetsText));
+            if (hadTargets != HasPausedTargets)
+            {
+                OnPropertyChanged(nameof(HasPausedTargets));
+            }
+        }
+    }
+
+    public void AppendTurn(BotGroupTurnItemViewModel turn)
+    {
+        var hadTurns = HasTurns;
+        Turns.Add(turn);
+        if (!hadTurns)
+        {
+            OnPropertyChanged(nameof(HasTurns));
+        }
+    }
 
     [RelayCommand]
     private async Task ContinueHandoffAsync()
@@ -312,9 +588,16 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     private readonly IAgentCatalog _catalog;
     private readonly IProjectIconStore? _icons;
     private readonly Dictionary<string, BotGroupTurnItemViewModel> _turnsByOp = new(StringComparer.Ordinal);
+    private readonly EventHandler<BotChangedEventArgs> _onBotsChanged;
 
-    private string? _activeGroupId;
-    private string? _activeThreadId;
+    private readonly object _streamGate = new();
+    private readonly Dictionary<string, string> _pendingStreamPreviews = new(StringComparer.Ordinal);
+    private Timer? _streamFlushTimer;
+    private bool _streamFlushScheduled;
+    private bool _disposed;
+
+    private volatile string? _activeGroupId;
+    private volatile string? _activeThreadId;
     private int _loadedLimit = PageStep;
     private long _lastMessageSequence;
 
@@ -330,19 +613,58 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         _dialogs = dialogs;
         _catalog = catalog;
         _icons = icons;
+        _onBotsChanged = (_, _) => UiContext.Run(() =>
+        {
+            if (!_disposed && _activeGroupId is not null)
+            {
+                Refresh(scrollToBottomIfNew: false);
+            }
+        });
 
         _groups.Changed += OnGroupsChanged;
         _groups.StreamingUpdated += OnStreamingUpdated;
-        _bots.Changed += (_, _) => UiContext.Run(() => Refresh(scrollToBottomIfNew: false));
+        _bots.Changed += _onBotsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
         Refresh(scrollToBottomIfNew: true);
     }
 
-    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) =>
-        UiContext.Run(() => Refresh(scrollToBottomIfNew: false));
+    /// <summary>Coalescing window for live streaming deltas to keep Markdown/text layout smooth at 60fps.</summary>
+    internal TimeSpan StreamingThrottleInterval { get; set; } = TimeSpan.FromMilliseconds(100);
 
-    public void Dispose() => ArcLanguage.Changed -= OnLanguageChanged;
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) =>
+        UiContext.Run(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+            Refresh(scrollToBottomIfNew: false);
+            OnPropertyChanged(nameof(ImpactedFilesSummaryText));
+            OnPropertyChanged(nameof(ImpactedFilesHeading));
+            OnPropertyChanged(nameof(ImpactedFilesSubheading));
+        });
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        _groups.Changed -= OnGroupsChanged;
+        _groups.StreamingUpdated -= OnStreamingUpdated;
+        _bots.Changed -= _onBotsChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
+
+        lock (_streamGate)
+        {
+            _pendingStreamPreviews.Clear();
+            _streamFlushScheduled = false;
+            _streamFlushTimer?.Dispose();
+            _streamFlushTimer = null;
+        }
+    }
 
     public ObservableCollection<BotGroupAvatarTile> GroupAvatars { get; } = [];
     public ObservableCollection<BotGroupRoomTabViewModel> RoomTabs { get; } = [];
@@ -351,6 +673,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     public ObservableCollection<SelectOption> ApprovalSelectorOptions { get; } = [];
     public ObservableCollection<BotGroupReplyModeChoiceViewModel> ReplyModeChoices { get; } = [];
     public ObservableCollection<BotGroupMentionChoiceViewModel> MentionChoices { get; } = [];
+    public ObservableCollection<BotGroupPermissionModeChoiceViewModel> PermissionModeChoices { get; } = [];
+    public ObservableCollection<BotGroupImpactedFileItemViewModel> ImpactedFiles { get; } = [];
 
     public event EventHandler<bool>? ScrollToBottomRequested;
     public event EventHandler? FocusComposerRequested;
@@ -364,6 +688,12 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     [ObservableProperty] public partial bool IsWorking { get; private set; }
     [ObservableProperty] public partial bool HasEarlier { get; private set; }
     [ObservableProperty] public partial bool IsTranscriptEmpty { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasImpactedFiles), nameof(ImpactedFilesSummaryText))]
+    public partial int ImpactedFileCount { get; private set; }
+
+    [ObservableProperty] public partial bool IsImpactedFilesOpen { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasMultipleApprovals), nameof(ApprovalCountText))]
@@ -392,10 +722,50 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     [ObservableProperty] public partial bool HasSendError { get; private set; }
     [ObservableProperty] public partial bool IsReplyPickerOpen { get; set; }
     [ObservableProperty] public partial bool IsMentionPickerOpen { get; set; }
+    [ObservableProperty] public partial bool IsPermissionPickerOpen { get; set; }
+    [ObservableProperty] public partial string PermissionModePrefix { get; private set; } = "";
+    [ObservableProperty] public partial string PermissionModeHeading { get; private set; } = "";
+    [ObservableProperty] public partial string PermissionModeLabel { get; private set; } = "";
+    [ObservableProperty] public partial LucideIconKind PermissionModeIcon { get; private set; } = LucideIconKind.Shield;
+    [ObservableProperty] public partial bool IsAutoApproveMode { get; private set; }
+    [ObservableProperty] public partial bool IsReadOnlyMode { get; private set; }
 
     public bool HasMultipleApprovals => ApprovalCount > 1;
     public string ApprovalCountText => AppLangResources.Format(AppLangResourceKind.BotGroupApprovalCount, ApprovalCount);
     public bool CanSend => HasGroup && !IsSending && !HasAudienceError && !string.IsNullOrWhiteSpace(ComposerText);
+    public bool HasImpactedFiles => ImpactedFileCount > 0;
+    public string ImpactedFilesSummaryText => PluginText.Get(
+        $"{ImpactedFileCount} 个文件变更",
+        ImpactedFileCount == 1 ? "1 file changed" : $"{ImpactedFileCount} files changed");
+    public string ImpactedFilesHeading => PluginText.Get("团队变更文件", "Team impacted files");
+    public string ImpactedFilesSubheading => PluginText.Get("点击查看对应 Bot 会话", "Click to inspect bot session");
+
+    partial void OnIsReplyPickerOpenChanged(bool value)
+    {
+        if (value)
+        {
+            IsMentionPickerOpen = false;
+            IsPermissionPickerOpen = false;
+        }
+    }
+
+    partial void OnIsMentionPickerOpenChanged(bool value)
+    {
+        if (value)
+        {
+            IsReplyPickerOpen = false;
+            IsPermissionPickerOpen = false;
+        }
+    }
+
+    partial void OnIsPermissionPickerOpenChanged(bool value)
+    {
+        if (value)
+        {
+            IsReplyPickerOpen = false;
+            IsMentionPickerOpen = false;
+        }
+    }
 
     partial void OnComposerTextChanged(string value)
     {
@@ -417,6 +787,10 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     {
         UiContext.Run(() =>
         {
+            if (_disposed)
+            {
+                return;
+            }
             var group = _groups.CurrentGroup;
             var switchedRoom = group is not null
                 && (!string.Equals(_activeGroupId, group.Id, StringComparison.Ordinal)
@@ -426,24 +800,116 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
                 _loadedLimit = PageStep;
                 _lastMessageSequence = 0;
             }
+            else if (e.GroupId is not null
+                && !string.Equals(e.GroupId, _activeGroupId, StringComparison.Ordinal))
+            {
+                // Change belongs to a background group that is not currently displayed.
+                return;
+            }
+            else if (e.Kind == BotGroupChangeKind.Approvals && group is not null)
+            {
+                RebuildRoomTabs(group, _activeThreadId);
+                RebuildApprovals(_groups.GetPendingApprovals(group.Id, _activeThreadId));
+                return;
+            }
+
             Refresh(scrollToBottomIfNew: switchedRoom || e.Kind == BotGroupChangeKind.Messages);
         });
     }
 
     private void OnStreamingUpdated(object? sender, BotGroupStreamingEventArgs e)
     {
-        UiContext.Run(() =>
+        if (_disposed)
         {
-            if (!string.Equals(e.GroupId, _activeGroupId, StringComparison.Ordinal)
-                || !string.Equals(e.ThreadId, _activeThreadId, StringComparison.Ordinal))
+            return;
+        }
+        if (!string.Equals(e.GroupId, _activeGroupId, StringComparison.Ordinal)
+            || !string.Equals(e.ThreadId, _activeThreadId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var immediate = false;
+        lock (_streamGate)
+        {
+            if (_disposed)
             {
                 return;
             }
-            if (_turnsByOp.TryGetValue(e.OperationId, out var turnVm))
+            _pendingStreamPreviews[e.OperationId] = e.PreviewText;
+            if (!_streamFlushScheduled)
             {
-                turnVm.BodyMarkdown = e.PreviewText;
+                _streamFlushScheduled = true;
+                if (StreamingThrottleInterval <= TimeSpan.Zero)
+                {
+                    immediate = true;
+                }
+                else
+                {
+                    _streamFlushTimer ??= new Timer(OnStreamFlushTimerTick, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                    _streamFlushTimer.Change(StreamingThrottleInterval, Timeout.InfiniteTimeSpan);
+                }
             }
-        });
+        }
+
+        if (immediate)
+        {
+            UiContext.Run(FlushPendingStreamingUpdates);
+        }
+    }
+
+    private void OnStreamFlushTimerTick(object? state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        UiContext.Run(FlushPendingStreamingUpdates);
+    }
+
+    /// <summary>Applies all coalesced streaming previews in-place without rebuilding <see cref="Messages"/>.</summary>
+    internal void FlushPendingStreamingUpdates()
+    {
+        List<KeyValuePair<string, string>>? batch = null;
+        lock (_streamGate)
+        {
+            _streamFlushScheduled = false;
+            if (_pendingStreamPreviews.Count > 0)
+            {
+                batch = [.. _pendingStreamPreviews];
+                _pendingStreamPreviews.Clear();
+            }
+        }
+
+        if (_disposed || batch is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var (opId, preview) = batch[i];
+            if (_turnsByOp.TryGetValue(opId, out var turnVm))
+            {
+                turnVm.ApplyStreamingPreview(preview);
+            }
+        }
+    }
+
+    private void ClearPendingStreamingUpdates(string? operationId = null)
+    {
+        lock (_streamGate)
+        {
+            if (operationId is null)
+            {
+                _pendingStreamPreviews.Clear();
+                _streamFlushScheduled = false;
+            }
+            else
+            {
+                _pendingStreamPreviews.Remove(operationId);
+            }
+        }
     }
 
     public void Refresh(bool scrollToBottomIfNew = false)
@@ -451,6 +917,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         var group = _groups.CurrentGroup;
         if (group is null)
         {
+            ClearPendingStreamingUpdates();
             HasGroup = false;
             _activeGroupId = null;
             _activeThreadId = null;
@@ -462,6 +929,10 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
             _turnsByOp.Clear();
             Approvals.Clear();
             ApprovalSelectorOptions.Clear();
+            PermissionModeChoices.Clear();
+            ImpactedFiles.Clear();
+            ImpactedFileCount = 0;
+            IsImpactedFilesOpen = false;
             SelectedApproval = null;
             SelectedApprovalId = null;
             HasApprovals = false;
@@ -475,6 +946,11 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         var threadId = _groups.CurrentThreadId;
         var switchedRoom = !string.Equals(_activeGroupId, group.Id, StringComparison.Ordinal)
             || !string.Equals(_activeThreadId, threadId, StringComparison.Ordinal);
+        if (switchedRoom)
+        {
+            ClearPendingStreamingUpdates();
+            IsImpactedFilesOpen = false;
+        }
         _activeGroupId = group.Id;
         _activeThreadId = threadId;
 
@@ -494,6 +970,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
 
         RebuildRoomTabs(group, threadId);
         RebuildComposerPickers(group, threadId);
+        RebuildPermissionModePicker(group);
 
         var page = _groups.ReadRoom(group.Id, threadId, beforeSequence: null, limit: _loadedLimit);
         HasEarlier = page.HasEarlier;
@@ -505,86 +982,13 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
             .Cast<string>()
             .ToList();
 
-        _turnsByOp.Clear();
-        Messages.Clear();
-        var anyActiveTurn = false;
-        long maxSeq = 0;
-
-        foreach (var msg in page.Messages)
-        {
-            if (msg.Sequence > maxSeq)
-            {
-                maxSeq = msg.Sequence;
-            }
-
-            var turnVms = new List<BotGroupTurnItemViewModel>(msg.Turns.Count);
-            foreach (var turn in msg.Turns)
-            {
-                if (turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
-                {
-                    anyActiveTurn = true;
-                }
-                var botDef = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, turn.BotId, StringComparison.Ordinal));
-                var avatar = BotGroupUiHelpers.BuildBotAvatar(
-                    turn.BotId,
-                    turn.BotName,
-                    botDef?.Color ?? turn.BotColor,
-                    botDef?.Icon ?? turn.BotIcon,
-                    botDef?.Image,
-                    _icons);
-                var agentName = _catalog.Find(turn.AgentId)?.Name ?? turn.AgentId;
-                var preview = turn.Status == BotGroupTurnStatus.Running
-                    ? _groups.GetStreamingPreview(turn.OperationId)
-                    : null;
-
-                var turnVm = new BotGroupTurnItemViewModel(
-                    turn,
-                    avatar,
-                    agentName,
-                    preview,
-                    StopSingleBotAsync,
-                    ReplyToBot,
-                    InspectMemberSession);
-                _turnsByOp[turn.OperationId] = turnVm;
-                turnVms.Add(turnVm);
-            }
-
-            var segments = msg.IsOwner
-                ? BotGroupMentionParser.SplitDisplaySegments(msg.Text, memberNames, includeEveryone: true)
-                : [];
-
-            string? handoffText = null;
-            if (!msg.IsOwner && msg.IsMentionHandoff && !msg.PausedByHopLimit)
-            {
-                var fromName = string.IsNullOrWhiteSpace(msg.RequesterBotName) ? "Bot" : msg.RequesterBotName!;
-                var toNames = msg.Turns.Count > 0
-                    ? string.Join(", ", msg.Turns.Select(t => t.BotName).Distinct(StringComparer.Ordinal))
-                    : msg.Text;
-                handoffText = AppLangResources.Format(AppLangResourceKind.BotGroupHandoffLine, fromName, toNames);
-            }
-
-            string? pausedTargetsText = null;
-            if (msg.PausedByHopLimit && msg.PausedTargetBotIds is { Count: > 0 })
-            {
-                var targetNames = msg.PausedTargetBotIds
-                    .Select(id => _bots.Bots.FirstOrDefault(b => b.Id == id)?.Name ?? id)
-                    .ToList();
-                pausedTargetsText = string.Join(", ", targetNames.Select(n => "@" + n));
-            }
-
-            Messages.Add(new BotGroupMessageItemViewModel(
-                msg,
-                segments,
-                handoffText,
-                pausedTargetsText,
-                turnVms,
-                ContinueHandoffAsync));
-        }
+        var (anyActiveTurn, maxSeq) = SyncMessages(page.Messages, memberNames, forceRebuild: switchedRoom);
 
         IsTranscriptEmpty = Messages.Count == 0;
         IsWorking = anyActiveTurn || _groups.IsGroupWorking(group.Id);
 
         RebuildApprovals(page.Approvals);
+        RebuildImpactedFiles(group.Id, threadId);
         UpdateDraftAudiencePreview();
 
         var hasNewMessage = maxSeq > _lastMessageSequence;
@@ -593,6 +997,170 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             ScrollToBottomRequested?.Invoke(this, switchedRoom);
         }
+    }
+
+    private (bool AnyActiveTurn, long MaxSeq) SyncMessages(
+        IReadOnlyList<BotGroupMessage> incoming,
+        IReadOnlyList<string> memberNames,
+        bool forceRebuild)
+    {
+        var canDiffInPlace = !forceRebuild
+            && Messages.Count > 0
+            && Messages.Count <= incoming.Count;
+
+        if (canDiffInPlace)
+        {
+            for (var i = 0; i < Messages.Count; i++)
+            {
+                if (!string.Equals(Messages[i].MessageId, incoming[i].Id, StringComparison.Ordinal))
+                {
+                    canDiffInPlace = false;
+                    break;
+                }
+            }
+        }
+
+        var anyActiveTurn = false;
+        long maxSeq = 0;
+
+        if (!canDiffInPlace)
+        {
+            _turnsByOp.Clear();
+            Messages.Clear();
+            foreach (var msg in incoming)
+            {
+                if (msg.Sequence > maxSeq) maxSeq = msg.Sequence;
+                var msgVm = CreateMessageViewModel(msg, memberNames, ref anyActiveTurn);
+                Messages.Add(msgVm);
+            }
+            return (anyActiveTurn, maxSeq);
+        }
+
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            var msg = incoming[i];
+            if (msg.Sequence > maxSeq) maxSeq = msg.Sequence;
+
+            if (i < Messages.Count)
+            {
+                var existingMsg = Messages[i];
+                existingMsg.UpdateFrom(msg, FormatPausedTargets(msg));
+                foreach (var turn in msg.Turns)
+                {
+                    if (turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
+                    {
+                        anyActiveTurn = true;
+                    }
+                    else
+                    {
+                        ClearPendingStreamingUpdates(turn.OperationId);
+                    }
+
+                    var preview = turn.Status == BotGroupTurnStatus.Running
+                        ? _groups.GetStreamingPreview(turn.OperationId)
+                        : null;
+
+                    if (_turnsByOp.TryGetValue(turn.OperationId, out var existingTurn))
+                    {
+                        existingTurn.UpdateFrom(turn, preview);
+                    }
+                    else
+                    {
+                        var createdTurn = CreateTurnViewModel(turn, preview);
+                        _turnsByOp[turn.OperationId] = createdTurn;
+                        existingMsg.AppendTurn(createdTurn);
+                    }
+                }
+            }
+            else
+            {
+                var msgVm = CreateMessageViewModel(msg, memberNames, ref anyActiveTurn);
+                Messages.Add(msgVm);
+            }
+        }
+
+        return (anyActiveTurn, maxSeq);
+    }
+
+    private BotGroupMessageItemViewModel CreateMessageViewModel(
+        BotGroupMessage msg,
+        IReadOnlyList<string> memberNames,
+        ref bool anyActiveTurn)
+    {
+        var turnVms = new List<BotGroupTurnItemViewModel>(msg.Turns.Count);
+        foreach (var turn in msg.Turns)
+        {
+            if (turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
+            {
+                anyActiveTurn = true;
+            }
+            else
+            {
+                ClearPendingStreamingUpdates(turn.OperationId);
+            }
+
+            var preview = turn.Status == BotGroupTurnStatus.Running
+                ? _groups.GetStreamingPreview(turn.OperationId)
+                : null;
+            var turnVm = CreateTurnViewModel(turn, preview);
+            _turnsByOp[turn.OperationId] = turnVm;
+            turnVms.Add(turnVm);
+        }
+
+        var segments = msg.IsOwner
+            ? BotGroupMentionParser.SplitDisplaySegments(msg.Text, memberNames, includeEveryone: true)
+            : [];
+
+        string? handoffText = null;
+        if (!msg.IsOwner && msg.IsMentionHandoff && !msg.PausedByHopLimit)
+        {
+            var fromName = string.IsNullOrWhiteSpace(msg.RequesterBotName) ? "Bot" : msg.RequesterBotName!;
+            var toNames = msg.Turns.Count > 0
+                ? string.Join(", ", msg.Turns.Select(t => t.BotName).Distinct(StringComparer.Ordinal))
+                : msg.Text;
+            handoffText = AppLangResources.Format(AppLangResourceKind.BotGroupHandoffLine, fromName, toNames);
+        }
+
+        return new BotGroupMessageItemViewModel(
+            msg,
+            segments,
+            handoffText,
+            FormatPausedTargets(msg),
+            turnVms,
+            ContinueHandoffAsync);
+    }
+
+    private BotGroupTurnItemViewModel CreateTurnViewModel(BotGroupTurn turn, string? preview)
+    {
+        var botDef = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, turn.BotId, StringComparison.Ordinal));
+        var avatar = BotGroupUiHelpers.BuildBotAvatar(
+            turn.BotId,
+            turn.BotName,
+            botDef?.Color ?? turn.BotColor,
+            botDef?.Icon ?? turn.BotIcon,
+            botDef?.Image,
+            _icons);
+        var agentName = _catalog.Find(turn.AgentId)?.Name ?? turn.AgentId;
+        return new BotGroupTurnItemViewModel(
+            turn,
+            avatar,
+            agentName,
+            preview,
+            StopSingleBotAsync,
+            ReplyToBot,
+            InspectMemberSession);
+    }
+
+    private string? FormatPausedTargets(BotGroupMessage msg)
+    {
+        if (!msg.PausedByHopLimit || msg.PausedTargetBotIds is not { Count: > 0 })
+        {
+            return null;
+        }
+        var targetNames = msg.PausedTargetBotIds
+            .Select(id => _bots.Bots.FirstOrDefault(b => b.Id == id)?.Name ?? id)
+            .ToList();
+        return string.Join(", ", targetNames.Select(n => "@" + n));
     }
 
     private void RebuildRoomTabs(BotGroupDefinition group, string? activeThreadId)
@@ -673,6 +1241,94 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
                 avatar: avatar,
                 insert: InsertMentionToken));
         }
+    }
+
+    private void RebuildPermissionModePicker(BotGroupDefinition group)
+    {
+        var current = BotGroupPermissionModes.Normalize(group.PermissionMode);
+        PermissionModePrefix = PluginText.Get("模式:", "Mode:");
+        PermissionModeHeading = PluginText.Get("群组工作 / 权限模式", "Group work / permission mode");
+        PermissionModeLabel = current switch
+        {
+            BotGroupPermissionModes.Auto => PluginText.Get("自动批准", "Auto-approve"),
+            BotGroupPermissionModes.AcceptEdits => PluginText.Get("自动接受编辑", "Accept edits"),
+            BotGroupPermissionModes.Ask => PluginText.Get("每次询问", "Ask every time"),
+            BotGroupPermissionModes.ReadOnly => PluginText.Get("只读规划", "Read-only / Plan"),
+            _ => PluginText.Get("默认", "Default"),
+        };
+        PermissionModeIcon = current switch
+        {
+            BotGroupPermissionModes.Auto => LucideIconKind.ShieldCheck,
+            BotGroupPermissionModes.AcceptEdits => LucideIconKind.FilePen,
+            BotGroupPermissionModes.Ask => LucideIconKind.ShieldAlert,
+            BotGroupPermissionModes.ReadOnly => LucideIconKind.Eye,
+            _ => LucideIconKind.Shield,
+        };
+        IsAutoApproveMode = string.Equals(current, BotGroupPermissionModes.Auto, StringComparison.Ordinal);
+        IsReadOnlyMode = string.Equals(current, BotGroupPermissionModes.ReadOnly, StringComparison.Ordinal);
+
+        PermissionModeChoices.Clear();
+        PermissionModeChoices.Add(new BotGroupPermissionModeChoiceViewModel(
+            mode: null,
+            label: PluginText.Get("默认（跟随各 Bot）", "Default (per bot)"),
+            description: PluginText.Get("使用每个 Bot 各自的权限设置", "Follow each bot's own permission setting"),
+            icon: LucideIconKind.Shield,
+            isSelected: current is null,
+            pick: SetPermissionModeAsync));
+        PermissionModeChoices.Add(new BotGroupPermissionModeChoiceViewModel(
+            mode: BotGroupPermissionModes.Auto,
+            label: PluginText.Get("自动批准", "Auto-approve"),
+            description: PluginText.Get("自动放行工具与编辑，无需反复点击允许", "Auto-approve tools and edits without repeated prompts"),
+            icon: LucideIconKind.ShieldCheck,
+            isSelected: string.Equals(current, BotGroupPermissionModes.Auto, StringComparison.Ordinal),
+            pick: SetPermissionModeAsync));
+        PermissionModeChoices.Add(new BotGroupPermissionModeChoiceViewModel(
+            mode: BotGroupPermissionModes.AcceptEdits,
+            label: PluginText.Get("自动接受编辑", "Accept edits"),
+            description: PluginText.Get("自动放行读写与代码编辑，命令仍询问", "Auto-approve file edits; ask before shell commands"),
+            icon: LucideIconKind.FilePen,
+            isSelected: string.Equals(current, BotGroupPermissionModes.AcceptEdits, StringComparison.Ordinal),
+            pick: SetPermissionModeAsync));
+        PermissionModeChoices.Add(new BotGroupPermissionModeChoiceViewModel(
+            mode: BotGroupPermissionModes.Ask,
+            label: PluginText.Get("每次询问", "Ask every time"),
+            description: PluginText.Get("执行工具操作前都请求你的确认", "Ask before every tool action"),
+            icon: LucideIconKind.ShieldAlert,
+            isSelected: string.Equals(current, BotGroupPermissionModes.Ask, StringComparison.Ordinal),
+            pick: SetPermissionModeAsync));
+        PermissionModeChoices.Add(new BotGroupPermissionModeChoiceViewModel(
+            mode: BotGroupPermissionModes.ReadOnly,
+            label: PluginText.Get("只读规划", "Read-only / Plan"),
+            description: PluginText.Get("仅分析和规划方案，不修改文件", "Analyze and plan without editing files"),
+            icon: LucideIconKind.Eye,
+            isSelected: string.Equals(current, BotGroupPermissionModes.ReadOnly, StringComparison.Ordinal),
+            pick: SetPermissionModeAsync));
+    }
+
+    private void RebuildImpactedFiles(string groupId, string? threadId)
+    {
+        var files = _groups.GetImpactedFiles(groupId, threadId);
+        ImpactedFiles.Clear();
+        foreach (var file in files)
+        {
+            ImpactedFiles.Add(new BotGroupImpactedFileItemViewModel(file, InspectMemberSession));
+        }
+        ImpactedFileCount = ImpactedFiles.Count;
+        if (ImpactedFileCount == 0 && IsImpactedFilesOpen)
+        {
+            IsImpactedFilesOpen = false;
+        }
+    }
+
+    private async Task SetPermissionModeAsync(string? mode)
+    {
+        IsPermissionPickerOpen = false;
+        var group = _groups.CurrentGroup;
+        if (group is null)
+        {
+            return;
+        }
+        await _groups.SetPermissionModeAsync(group.Id, mode);
     }
 
     private void RebuildApprovals(IReadOnlyList<BotGroupPendingApproval> pending)

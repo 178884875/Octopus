@@ -213,9 +213,15 @@ public sealed class DialogService(
         // ~/.ssh/config may have changed since the last look: the hosts offered are the ones it has now.
         sshHosts.Refresh();
         var hosts = sshHosts.Current.Hosts;
-        // The Octopus hosts this computer is paired with. Looked up here, not injected: the hosts need the window too.
+        // The Octopus hosts this computer is paired with, plus the account's Cloud computer (even before first pairing).
         var remoteRuntime = Composition.AppHost.Get<RemoteClientRuntime>();
+        var cloudService = Composition.AppHost.Get<CloudAutoStartService>();
         var remoteHosts = remoteRuntime.Hosts.Peers.Select(peer => (peer.Id, peer.Name)).ToList();
+        if (cloudService.Machine is { DeviceId: { Length: > 0 } cloudDeviceId } cloudMachine
+            && !remoteHosts.Any(h => string.Equals(h.Id, cloudDeviceId, StringComparison.Ordinal)))
+        {
+            remoteHosts.Insert(0, (cloudDeviceId, cloudMachine.Name));
+        }
         var sshFiles = remoteFiles ?? Composition.AppHost.Get<RemoteFiles>();
         var localProjects = projects ?? Composition.AppHost.Get<IProjectService>();
         var comparer = pathComparer ?? Composition.AppHost.Get<PathComparer>();
@@ -225,7 +231,8 @@ public sealed class DialogService(
             if (target.RemoteHost is { } hostId)
             {
                 return new HostFolderBrowser(remoteRuntime, hostId, target.DisplayName,
-                    AppLangResources.Get(AppLangResourceKind.FolderBrowserUnsupportedHost));
+                    AppLangResources.Get(AppLangResourceKind.FolderBrowserUnsupportedHost),
+                    isCloud: cloudService.IsCloudHost(hostId));
             }
             if (target.SshHost is { } alias)
             {

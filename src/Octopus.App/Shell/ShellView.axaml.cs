@@ -4,6 +4,7 @@ using Octopus.App.Explorer.Subagent;
 using Octopus.App.Launcher;
 using Octopus.App.Settings;
 using Octopus.App.Sidebar;
+using Octopus.App.Workspace;
 using TKCode.Arc;
 
 namespace Octopus.App.Shell;
@@ -52,6 +53,7 @@ public partial class ShellView : UserControl
             _model.Account.MenuRequested -= OnAccountMenuRequested;
             _model.Account.MenuCloseRequested -= OnAccountMenuCloseRequested;
             _model.PropertyChanged -= OnModelPropertyChanged;
+            _model.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         }
         _model = DataContext as ShellViewModel;
         if (_model is not null)
@@ -64,6 +66,7 @@ public partial class ShellView : UserControl
             _model.Account.MenuRequested += OnAccountMenuRequested;
             _model.Account.MenuCloseRequested += OnAccountMenuCloseRequested;
             _model.PropertyChanged += OnModelPropertyChanged;
+            _model.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
             // The saved state is shown as it is, without a slide.
             _leftCollapsed = _model.IsSidebarCollapsed;
             _rightOpen = _model.IsRightPanelOpen;
@@ -78,6 +81,17 @@ public partial class ShellView : UserControl
 
     private void OnSubagentOpenRequested(object? sender, OpenSubagentPanelRequested request) => RightPanel.Model.ShowSubagent(request);
 
+    private void OnWorkspacePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(WorkspaceViewModel.ShowDockLayout)
+            or nameof(WorkspaceViewModel.IsGroupRoomActive)
+            or nameof(WorkspaceViewModel.IsBotMode)
+            or nameof(WorkspaceViewModel.HasProject))
+        {
+            UpdateInsets();
+        }
+    }
+
     private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ShellViewModel.IsSidebarCollapsed) or nameof(ShellViewModel.LeftColumnWidth))
@@ -88,9 +102,14 @@ public partial class ShellView : UserControl
         {
             SyncRight();
         }
-        if (e.PropertyName == nameof(ShellViewModel.IsBotMode))
+        if (e.PropertyName is nameof(ShellViewModel.IsBotMode) or nameof(ShellViewModel.IsBotGroupActive))
         {
             SyncRightPanelActive();
+            UpdateInsets();
+        }
+        if (e.PropertyName == nameof(ShellViewModel.LeftInset))
+        {
+            UpdateInsets();
         }
         if (e.PropertyName is nameof(ShellViewModel.CurrentProjectPath) or nameof(ShellViewModel.CurrentProjectRootPath) or nameof(ShellViewModel.CurrentWorkspaceBranch)
             or nameof(ShellViewModel.CurrentProjectName) or nameof(ShellViewModel.CurrentProjectSshHost) or nameof(ShellViewModel.CurrentProjectRemoteHost))
@@ -163,7 +182,9 @@ public partial class ShellView : UserControl
         LeftArea.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
         LeftClip.IsVisible = true;
         LeftSplitter.IsVisible = false;
-        // The lead of the first tab strip appears when the sidebar is gone, never while it is still on its way.
+        // Keep CollapsedLead in layout while sliding so its measured width drives UpdateLeftInset(),
+        // then OnLeftArrived hides it (IsVisible = false) when expanded or reveals it when collapsed.
+        CollapsedLead.IsVisible = true;
         CollapsedLead.Opacity = 0;
         CollapsedLead.IsHitTestVisible = false;
     }
@@ -181,6 +202,7 @@ public partial class ShellView : UserControl
         var visible = !_leftCollapsed;
         LeftClip.IsVisible = visible;
         LeftSplitter.IsVisible = visible;
+        CollapsedLead.IsVisible = !visible;
         CollapsedLead.Opacity = visible ? 0 : 1;
         CollapsedLead.IsHitTestVisible = !visible;
         ThawWorkspace();
@@ -267,6 +289,11 @@ public partial class ShellView : UserControl
     private void UpdateLeftInset()
     {
         var lead = CollapsedLead.Bounds.Width;
+        if (lead <= 0 && CollapsedLead.IsVisible)
+        {
+            CollapsedLead.Measure(Size.Infinity);
+            lead = CollapsedLead.DesiredSize.Width;
+        }
         // The strip must not start inside the lead's room (the system's window buttons are there): when the workspace's
         // left edge is nearer to the window's edge than the lead is wide, the strip gives way by the difference, so the
         // tabs stand still while the last part of the slide runs.
@@ -279,6 +306,7 @@ public partial class ShellView : UserControl
     private void UpdateInsets()
     {
         UpdateLeftInset();
+        WorkspaceHost.HasRightChromeOverlay = !_rightOpen;
         if (!_right.IsSliding)
         {
             // Panel closed: the toolbar sits left of the corner switch. Panel open: the switch is over the panel's own top row.
@@ -310,7 +338,12 @@ public partial class ShellView : UserControl
     {
         if (_model is { IsRightPanelOpen: true })
         {
-            _model.CommitRightPanelWidth(Main.ColumnDefinitions[4].ActualWidth);
+            var width = Main.ColumnDefinitions[4].ActualWidth;
+            if (width > 0)
+            {
+                _model.CommitRightPanelWidth(width);
+            }
+            UpdateInsets();
         }
     }
 
@@ -392,11 +425,13 @@ public partial class ShellView : UserControl
         }
         var view = _settings = new SettingsView { InitialSection = section };
         _model?.StarPrompt.SetSettingsOpen(true);
+        _model?.CoWorkPrompt.SetSettingsOpen(true);
         view.CloseRequested += (_, _) =>
         {
             Overlay.Children.Remove(view);
             _settings = null;
             _model?.StarPrompt.SetSettingsOpen(false);
+            _model?.CoWorkPrompt.SetSettingsOpen(false);
             _model?.Workspace.FocusActive();
         };
         Overlay.Children.Add(view);

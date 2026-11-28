@@ -63,19 +63,36 @@ public class MainWindow : ArcWindow
         AddHandler(PointerPressedEvent, OnAnyPointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // A press in the top row that no tab, button or field took moves the window.
         AddHandler(PointerPressedEvent, OnTopRowPressed, Avalonia.Interactivity.RoutingStrategies.Bubble);
-        Activated += (_, _) => _shell.StarPrompt.SetWindowState(true, Bounds.Width);
-        Deactivated += (_, _) => _shell.StarPrompt.SetWindowState(false, Bounds.Width);
-        SizeChanged += (_, e) => _shell.StarPrompt.SetWindowState(IsActive, e.NewSize.Width);
+        Activated += (_, _) =>
+        {
+            _shell.StarPrompt.SetWindowState(true, Bounds.Width);
+            _shell.CoWorkPrompt.SetWindowState(true, Bounds.Width);
+        };
+        Deactivated += (_, _) =>
+        {
+            _shell.StarPrompt.SetWindowState(false, Bounds.Width);
+            _shell.CoWorkPrompt.SetWindowState(false, Bounds.Width);
+        };
+        SizeChanged += (_, e) =>
+        {
+            _shell.StarPrompt.SetWindowState(IsActive, e.NewSize.Width);
+            _shell.CoWorkPrompt.SetWindowState(IsActive, e.NewSize.Width);
+        };
         PropertyChanged += OnWindowPropertyChanged;
         WindowPlacementTracker.Track(this, AppHost.Get<ISettingsStore>());
+        _shell.SetFullScreen(WindowState == WindowState.FullScreen);
         WindowsImeGuard.Attach(this);
     }
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized)
+        if (e.Property == WindowStateProperty)
         {
-            TrimGraphicsCaches();
+            _shell.SetFullScreen(WindowState == WindowState.FullScreen);
+            if (WindowState == WindowState.Minimized)
+            {
+                TrimGraphicsCaches();
+            }
         }
     }
 

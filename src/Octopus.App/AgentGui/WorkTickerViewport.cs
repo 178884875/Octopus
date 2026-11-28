@@ -125,6 +125,7 @@ public sealed class WorkTickerViewport : Panel
     private int _scrollGeneration;
     private int _heightGeneration;
     private double _rowHeight;
+    private double _lastMeasuredViewportHeight = -1.0;
     private bool _viewportRefreshPending;
     private double _nextViewportRefreshAt;
 
@@ -237,6 +238,7 @@ public sealed class WorkTickerViewport : Panel
         _visibleRows = null;
 
         _exitActiveCount = 0;
+        _rowHeight = 0;
         _viewportRefreshPending = false;
         base.OnDetachedFromVisualTree(e);
     }
@@ -247,6 +249,7 @@ public sealed class WorkTickerViewport : Panel
 
         SubscribeSource(false);
         _source = next;
+        _rowHeight = 0;
 
         if (_source is not null)
         {
@@ -400,8 +403,15 @@ public sealed class WorkTickerViewport : Panel
     private void OnVisibleRowsValueChanged(double value)
     {
         _visibleRowsValue = value;
-        InvalidateMeasure();
         ApplyVisuals();
+        var nextHeight = _rowHeight > 0
+            ? value * _rowHeight + Math.Max(0.0, value - 1.0) * Spacing
+            : -1.0;
+        if (nextHeight < 0 || _lastMeasuredViewportHeight < 0 || Math.Abs(nextHeight - _lastMeasuredViewportHeight) >= 0.5)
+        {
+            _lastMeasuredViewportHeight = nextHeight;
+            InvalidateMeasure();
+        }
     }
 
     private void ApplyVisuals()
@@ -420,7 +430,7 @@ public sealed class WorkTickerViewport : Panel
             if (slot.IsVisible != show) slot.IsVisible = show;
             if (!show)
             {
-                slot.Opacity = 0.0;
+                if (slot.Opacity > Epsilon) slot.Opacity = 0.0;
                 continue;
             }
 
@@ -436,7 +446,7 @@ public sealed class WorkTickerViewport : Panel
             if (slot.IsVisible != show) slot.IsVisible = show;
             if (!show)
             {
-                slot.Opacity = 0.0;
+                if (slot.Opacity > Epsilon) slot.Opacity = 0.0;
                 continue;
             }
 
@@ -515,7 +525,9 @@ public sealed class WorkTickerViewport : Panel
             if (slot.DesiredSize.Width > maxWidth) maxWidth = slot.DesiredSize.Width;
         }
 
-        if (maxRowHeight > 0)
+        // Keep row height monotonic for the active ticker session so alternating sans-serif thought
+        // rows and monospace tool rows never jitter the viewport height up and down while running.
+        if (maxRowHeight > _rowHeight)
         {
             _rowHeight = maxRowHeight;
         }
@@ -586,7 +598,6 @@ public sealed class TickerTargetText : Control
         TextElement.ForegroundProperty.AddOwner<TickerTargetText>();
 
     private const double RollDistancePx = 5.5;
-    private const double RevealFeatherPx = 28.0;
     private const double ShimmerSweepSeconds = 2.0;
     private const double ShimmerPauseSeconds = 0.7;
     private const double ShimmerBandEm = 2.4;
@@ -601,6 +612,7 @@ public sealed class TickerTargetText : Control
     private TextLayout? _currentHighlightLayout;
     private TextLayout? _exitingLayout;
     private double _layoutWidth = double.NaN;
+    private double _measuredHeight;
     private bool _layoutDirty = true;
 
     private MotionValue<double>? _swapProgress;
@@ -711,6 +723,7 @@ public sealed class TickerTargetText : Control
         CancelTransitions();
         _shimmerLoop.Stop();
         DisposeLayouts();
+        _measuredHeight = 0;
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -753,6 +766,7 @@ public sealed class TickerTargetText : Control
                  || change.Property == FontWeightProperty)
         {
             _layoutDirty = true;
+            _measuredHeight = 0;
             InvalidateMeasure();
             InvalidateVisual();
         }
@@ -793,16 +807,17 @@ public sealed class TickerTargetText : Control
             CancelTransitions();
             _currentText = next;
             _layoutDirty = true;
-            InvalidateMeasure();
-            InvalidateVisual();
+            InvalidateForTextUpdate();
             return;
         }
 
         if (IsPrefixContinuation(previous, next))
         {
-            // Streaming continuation: keep existing prefix steady and softly reveal the newly appended suffix.
+            // Streaming continuation: reuse cached _currentLayout.Width instead of allocating a temporary TextLayout.
             var constraintWidth = ResolveConstraintWidth();
-            var prevWidth = MeasureSingleLineWidth(TrimTrailingEllipsis(previous), constraintWidth);
+            var prevWidth = _currentLayout is not null && !_layoutDirty
+                ? _currentLayout.Width
+                : MeasureSingleLineWidth(TrimTrailingEllipsis(previous), constraintWidth);
             _currentText = next;
             _exitingText = null;
             DisposeLayout(ref _exitingLayout);
@@ -823,8 +838,7 @@ public sealed class TickerTargetText : Control
                 _revealProgress?.Stop();
             }
 
-            InvalidateMeasure();
-            InvalidateVisual();
+            InvalidateForTextUpdate();
             return;
         }
 
@@ -841,7 +855,17 @@ public sealed class TickerTargetText : Control
         _currentText = next;
         _layoutDirty = true;
         StartSwapAnimation(fullMotion: level == ArcMotionLevel.Full);
-        InvalidateMeasure();
+        InvalidateForTextUpdate();
+    }
+
+    private void InvalidateForTextUpdate()
+    {
+        // Single-line text inside a stretched star column keeps constant height once measured;
+        // skipping redundant InvalidateMeasure() prevents full-timeline layout cascades on every streamed token.
+        if (_measuredHeight <= 0 || Bounds.Width <= 0)
+        {
+            InvalidateMeasure();
+        }
         InvalidateVisual();
     }
 
@@ -918,6 +942,12 @@ public sealed class TickerTargetText : Control
         InvalidateVisual();
     }
 
+    private double _shimmerPaintAccum;
+    private LinearGradientBrush? _shimmerMask;
+    private GradientStop? _shimmerStopLeft;
+    private GradientStop? _shimmerStopMid;
+    private GradientStop? _shimmerStopRight;
+
     private bool StepShimmer(double dt)
     {
         if (_shimmerPause > 0.0)
@@ -927,14 +957,25 @@ public sealed class TickerTargetText : Control
             dt = -_shimmerPause;
             _shimmerPause = 0.0;
             if (_shimmerSweep >= 1.0) _shimmerSweep = 0.0;
+            _shimmerPaintAccum = 1.0;
         }
 
         _shimmerSweep = Math.Min(1.0, _shimmerSweep + dt / ShimmerSweepSeconds);
         if (_shimmerSweep >= 1.0)
         {
             _shimmerPause = ShimmerPauseSeconds;
+            _shimmerPaintAccum = 0.0;
+            InvalidateVisual();
+            return true;
         }
-        InvalidateVisual();
+
+        // Cap shimmer repaints to ~30fps so subtle idle glow never burns 120fps Skia SaveLayer passes.
+        _shimmerPaintAccum += dt;
+        if (_shimmerPaintAccum >= (1.0 / 30.0))
+        {
+            _shimmerPaintAccum = 0.0;
+            InvalidateVisual();
+        }
         return true;
     }
 
@@ -1080,6 +1121,7 @@ public sealed class TickerTargetText : Control
         var maxWidth = double.IsInfinity(availableSize.Width) ? double.PositiveInfinity : Math.Max(0.0, availableSize.Width);
         EnsureLayouts(maxWidth);
         var h = Math.Max(_currentLayout?.Height ?? 0.0, FontSize * 1.25);
+        _measuredHeight = h;
         var w = Math.Min(_currentLayout?.Width ?? 0.0, availableSize.Width);
         return new Size(double.IsInfinity(w) ? 0.0 : w, h);
     }
@@ -1117,30 +1159,15 @@ public sealed class TickerTargetText : Control
             return;
         }
 
-        // 2. Streaming continuation: soft left-to-right feathered reveal on the newly appended tail.
+        // 2. Streaming continuation: zero-allocation clip reveal on the newly appended tail (no per-frame SaveLayer).
         if (_revealProgress is { IsAnimating: true })
         {
             var p = Math.Clamp(_revealProgress.Value, 0.0, 1.0);
             var textWidth = Math.Max(1.0, Math.Min(bounds.Width, _currentLayout.Width));
-            var edgeX = _revealFromX + (_revealToX + RevealFeatherPx - _revealFromX) * p;
-            var stopSolid = Math.Clamp((edgeX - RevealFeatherPx) / textWidth, 0.0, 1.0);
-            var stopFade = Math.Clamp(edgeX / textWidth, stopSolid, 1.0);
-
-            if (stopSolid < 0.999)
+            var clipWidth = Math.Clamp(_revealFromX + (_revealToX - _revealFromX) * p, 0.0, textWidth);
+            if (clipWidth < textWidth - 0.5)
             {
-                var mask = new LinearGradientBrush
-                {
-                    StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
-                    EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
-                    GradientStops =
-                    [
-                        new GradientStop(Colors.White, 0.0),
-                        new GradientStop(Colors.White, stopSolid),
-                        new GradientStop(Color.FromArgb(0, 255, 255, 255), stopFade),
-                        new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0),
-                    ],
-                };
-                using (context.PushOpacityMask(mask, new Rect(0, 0, textWidth, bounds.Height)))
+                using (context.PushClip(new Rect(0, 0, clipWidth, bounds.Height)))
                 {
                     DrawCurrentLine(context, bounds, yCenter);
                 }
@@ -1174,19 +1201,26 @@ public sealed class TickerTargetText : Control
         var right = Math.Clamp((center + bandHalf) / textWidth, 0.0, 1.0);
         if (right <= left + 0.001) return;
 
-        var shimmerMask = new LinearGradientBrush
+        if (_shimmerMask is null)
         {
-            StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
-            EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
-            GradientStops =
-            [
-                new GradientStop(Color.FromArgb(0, 255, 255, 255), left),
-                new GradientStop(Color.FromArgb(215, 255, 255, 255), mid),
-                new GradientStop(Color.FromArgb(0, 255, 255, 255), right),
-            ],
-        };
+            _shimmerStopLeft = new GradientStop(Color.FromArgb(0, 255, 255, 255), left);
+            _shimmerStopMid = new GradientStop(Color.FromArgb(215, 255, 255, 255), mid);
+            _shimmerStopRight = new GradientStop(Color.FromArgb(0, 255, 255, 255), right);
+            _shimmerMask = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
+                EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+                GradientStops = [_shimmerStopLeft, _shimmerStopMid, _shimmerStopRight],
+            };
+        }
+        else
+        {
+            _shimmerStopLeft!.Offset = left;
+            _shimmerStopMid!.Offset = mid;
+            _shimmerStopRight!.Offset = right;
+        }
 
-        using (context.PushOpacityMask(shimmerMask, new Rect(0, 0, textWidth, bounds.Height)))
+        using (context.PushOpacityMask(_shimmerMask, new Rect(0, 0, textWidth, bounds.Height)))
         {
             _currentHighlightLayout.Draw(context, new Point(0, y));
         }

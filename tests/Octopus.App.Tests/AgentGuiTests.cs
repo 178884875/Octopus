@@ -486,10 +486,18 @@ public class AgentGuiTests
             Assert.True(vm.HasContextUsage);
             Assert.Contains("12k", vm.ContextUsageText);
 
-            var assistantTurn = vm.Timeline.OfType<AssistantTurnItem>().Single();
-            Assert.Contains("Checking the repository", assistantTurn.ThoughtText);
-            Assert.Contains("App.cs", assistantTurn.MarkdownText);
-            var tool = Assert.Single(assistantTurn.ToolCalls);
+            var assistantTurns = vm.Timeline.OfType<AssistantTurnItem>().ToList();
+            Assert.Equal(2, assistantTurns.Count);
+            // Chronological order: pre-question work sits ABOVE the resolved QuestionCardItem,
+            // and post-question Markdown reply sits STRICTLY BELOW the resolved QuestionCardItem.
+            var preIndex = vm.Timeline.IndexOf(assistantTurns[0]);
+            var questionIndex = vm.Timeline.IndexOf(qCard);
+            var postIndex = vm.Timeline.IndexOf(assistantTurns[1]);
+            Assert.True(preIndex < questionIndex && questionIndex < postIndex);
+
+            Assert.Contains("Checking the repository", assistantTurns[0].ThoughtText);
+            Assert.Contains("App.cs", assistantTurns[1].MarkdownText);
+            var tool = Assert.Single(assistantTurns[0].ToolCalls);
             Assert.True(tool.HasDiff);
             Assert.Equal("+1 -1", tool.DiffStatsText);
 
@@ -739,7 +747,7 @@ public class AgentGuiTests
                 Diffs = [new AcpToolDiff { Path = "A.cs", OldText = "a", NewText = "b" }],
             });
             Assert.True(lastAssistant.HasWorkArea);
-            Assert.Equal(5, lastAssistant.WorkStepCount); // 1 folded prior text + 4 tool calls
+            Assert.Equal(4, lastAssistant.WorkStepCount); // Scheme A keeps prior text in-place as a MarkdownSegment; WorkSteps tracks only the 4 tool calls.
             Assert.Null(lastAssistant.ExpandedWorkSteps); // collapsed by default -> zero mounted step controls!
             var editTool = Assert.Single(lastAssistant.ToolCalls, t => t.ToolCallId == "e1");
             Assert.True(editTool.CanOpenDiff);
@@ -749,7 +757,7 @@ public class AgentGuiTests
             lastAssistant.ToggleWorkExpandedCommand.Execute(null);
             Assert.True(lastAssistant.IsWorkExpanded);
             Assert.NotNull(lastAssistant.ExpandedWorkSteps);
-            Assert.Equal(5, lastAssistant.ExpandedWorkSteps!.Count);
+            Assert.Equal(4, lastAssistant.ExpandedWorkSteps!.Count);
             lastAssistant.ToggleWorkExpandedCommand.Execute(null);
             Assert.False(lastAssistant.IsWorkExpanded);
             Assert.Null(lastAssistant.ExpandedWorkSteps);
@@ -833,8 +841,11 @@ public class AgentGuiTests
             Assert.True(turn.LiveTicker.Line1.RowOpacity < turn.LiveTicker.Line2.RowOpacity);
             Assert.True(turn.LiveTicker.Line2.RowOpacity < turn.LiveTicker.Line3.RowOpacity);
             Assert.True(turn.LiveTicker.Line3.RowOpacity < turn.LiveTicker.Line4.RowOpacity);
-            Assert.True(turn.LiveTicker.Line4.IsRunning);
-            Assert.Equal("dotnet test", turn.LiveTicker.Line4.Target);
+            // Strict chronological order in the 5-line ticker (no mid-flight reshuffling when a later tool finishes first):
+            // Line3 = cmd3 ("dotnet test", still running), Line4 = cmd4 ("bad-cmd", completed exit 1).
+            Assert.True(turn.LiveTicker.Line3.IsRunning);
+            Assert.Equal("dotnet test", turn.LiveTicker.Line3.Target);
+            Assert.Equal("bad-cmd", turn.LiveTicker.Line4.Target);
 
             // Reassuring bottom live loading status with rotating i18n whimsical phrases is visible while streaming.
             Assert.True(turn.ShowLiveStatus);
@@ -1112,66 +1123,82 @@ public class AgentGuiTests
     }
 
     [AvaloniaFact]
-    public void Assistant_turn_folds_intermediate_text_into_work_area_without_counting_text_and_keeps_only_final_text_outside()
+    public void Assistant_turn_keeps_interleaved_text_and_work_clusters_in_strict_chronological_order()
     {
         var turn = new AssistantTurnItem("codex", "Codex");
         try
         {
-            // Intermediate text 1 -> Tool 1 -> Intermediate text 2 -> Tool 2 -> Final output text
+            // Scheme A: Intermediate text 1 -> Tool 1 -> Intermediate text 2 -> Tool 2 -> Final output text
             turn.AppendMessage("Let me inspect the repository first.");
             Assert.Equal("Let me inspect the repository first.", turn.MarkdownText);
+            var seg0 = Assert.IsType<MarkdownSegment>(Assert.Single(turn.Segments));
+            Assert.Equal("Let me inspect the repository first.", seg0.Block.Text);
 
             turn.UpsertToolCall(new AcpToolCallUpdate { ToolCallId = "r1", Kind = "read", Title = "Read Program.cs", Status = "in_progress" });
-            Assert.False(turn.HasMarkdown);
-            Assert.Equal("", turn.MarkdownText);
-            Assert.Equal(2, turn.WorkSteps.Count);
-            Assert.True(turn.WorkSteps[0].IsText);
-            Assert.Equal("Let me inspect the repository first.", turn.WorkSteps[0].NoteText);
-            Assert.Equal("", turn.WorkSteps[0].Verb);
-            Assert.True(turn.WorkSteps[1].IsTool);
-            // Live ticker skips folded text steps and shows only actual work operations.
+            // Pre-tool prose stays visible in-place above the tool cluster (never yanked into WorkSteps).
+            Assert.True(turn.HasMarkdown);
+            Assert.Equal(2, turn.Segments.Count);
+            Assert.Same(seg0, turn.Segments[0]);
+            var cluster1 = Assert.IsType<WorkClusterSegment>(turn.Segments[1]);
+            Assert.Single(cluster1.Steps);
+            Assert.True(cluster1.Steps[0].IsTool);
+            Assert.Single(turn.WorkSteps);
             Assert.NotNull(turn.LiveTicker);
             Assert.True(turn.LiveTicker!.Line0.IsVisible);
             Assert.Equal("Read Program.cs", turn.LiveTicker.Line0.Target);
             Assert.False(turn.LiveTicker.Line1.IsVisible);
 
-            // In-place update of existing tool does not duplicate or alter folded text.
+            // In-place update of existing tool does not duplicate segments or move prose.
             turn.UpsertToolCall(new AcpToolCallUpdate { ToolCallId = "r1", Status = "completed" });
+            Assert.Equal(2, turn.Segments.Count);
 
             turn.AppendMessage("Found the issue, updating now.");
-            Assert.Equal("Found the issue, updating now.", turn.MarkdownText);
+            Assert.Equal(3, turn.Segments.Count);
+            var seg2 = Assert.IsType<MarkdownSegment>(turn.Segments[2]);
+            Assert.Equal("Found the issue, updating now.", seg2.Block.Text);
+            Assert.False(cluster1.ShowLiveTicker);
 
             turn.UpsertToolCall(new AcpToolCallUpdate { ToolCallId = "e1", Kind = "edit", Title = "Edit Program.cs", Status = "completed" });
-            Assert.False(turn.HasMarkdown);
-            Assert.Equal(4, turn.WorkSteps.Count);
-            Assert.True(turn.WorkSteps[2].IsText);
-            Assert.Equal("Found the issue, updating now.", turn.WorkSteps[2].NoteText);
-            Assert.True(turn.WorkSteps[3].IsTool);
+            Assert.Equal(4, turn.Segments.Count);
+            var cluster2 = Assert.IsType<WorkClusterSegment>(turn.Segments[3]);
+            Assert.Single(cluster2.Steps);
+            Assert.True(cluster2.Steps[0].IsTool);
 
             turn.AppendMessage("All fixed and verified.");
             turn.Complete();
 
-            // Final display: collapsed work area (counting ONLY the 2 tools, never text) + final output text underneath.
+            // Final display: 5 chronological segments [Text1, Cluster(r1), Text2, Cluster(e1), Final], both clusters collapsed.
+            Assert.Equal(5, turn.Segments.Count);
+            Assert.IsType<MarkdownSegment>(turn.Segments[0]);
+            Assert.IsType<WorkClusterSegment>(turn.Segments[1]);
+            Assert.IsType<MarkdownSegment>(turn.Segments[2]);
+            Assert.IsType<WorkClusterSegment>(turn.Segments[3]);
+            var seg4 = Assert.IsType<MarkdownSegment>(turn.Segments[4]);
+            Assert.Equal("All fixed and verified.", seg4.Block.Text);
+
             Assert.True(turn.HasWorkArea);
             Assert.False(turn.IsWorkExpanded);
-            Assert.Equal("All fixed and verified.", turn.MarkdownText);
-            Assert.Equal("All fixed and verified.", turn.CopyReplyValue);
+            Assert.False(cluster1.IsExpanded);
+            Assert.False(cluster2.IsExpanded);
+            Assert.Null(cluster1.ExpandedSteps);
+            Assert.Null(cluster2.ExpandedSteps);
+            Assert.Contains("All fixed and verified.", turn.MarkdownText);
+            Assert.Contains("Let me inspect the repository first.", turn.MarkdownText);
             Assert.Contains("2", turn.WorkHeaderTitle);
-            Assert.DoesNotContain("4", turn.WorkHeaderTitle);
-            Assert.Equal(4, turn.WorkSteps.Count);
+            Assert.Equal(2, turn.WorkSteps.Count);
 
-            // Expanding work area reveals folded text steps in chronological order with lazy detail expansion.
+            // Expanding work area lazily mounts per-cluster step lists in chronological order.
             turn.ToggleWorkExpandedCommand.Execute(null);
             Assert.NotNull(turn.ExpandedWorkSteps);
-            Assert.Equal([WorkStepKind.Text, WorkStepKind.Tool, WorkStepKind.Text, WorkStepKind.Tool],
-                turn.ExpandedWorkSteps!.Select(s => s.StepKind));
-            Assert.Null(turn.ExpandedWorkSteps[0].ExpandedDetail);
-            turn.ExpandedWorkSteps[0].ToggleExpandedCommand.Execute(null);
-            Assert.Same(turn.ExpandedWorkSteps[0], turn.ExpandedWorkSteps[0].ExpandedDetail);
+            Assert.NotNull(cluster1.ExpandedSteps);
+            Assert.NotNull(cluster2.ExpandedSteps);
+            Assert.Equal([WorkStepKind.Tool, WorkStepKind.Tool], turn.ExpandedWorkSteps!.Select(s => s.StepKind));
+            Assert.Null(cluster1.ExpandedSteps![0].ExpandedDetail);
         }
         finally
         {
             if (turn.IsStreaming) turn.Complete();
+            turn.Dispose();
         }
     }
 
@@ -1466,7 +1493,7 @@ public class AgentGuiTests
             Assert.False(bgShell.IsRunning);
 
             // Bash Style 2: multiline python script stays strictly single-line in header & opens full-script modal
-            var turn = vm.Timeline.OfType<AssistantTurnItem>().Single();
+            var turn = vm.Timeline.OfType<AssistantTurnItem>().Last();
             var bigBash = Assert.Single(turn.ToolCalls, t => t.ToolCallId == "bash-big-1");
             Assert.DoesNotContain('\n', bigBash.DisplayTitle);
             Assert.Equal("Check latest NuGet package versions", bigBash.DisplayTitle);
@@ -2281,20 +2308,27 @@ public class AgentGuiTests
         Assert.StartsWith("HEAD_MARKER", tool.Stdout);
         Assert.EndsWith("TAIL_MARKER", tool.Stdout);
 
-        // 3. MarkdownBlockViewModel freezes completed paragraphs without splitting open fenced code blocks.
-        var md = new MarkdownBlockViewModel("");
-        var para1 = "Paragraph one " + new string('a', 300);
-        var fenced = "```csharp\nvar x = 1;\n\nvar y = 2;\n```";
-        var para2 = "Final paragraph " + new string('b', 200);
-        md.Append(para1 + "\n\n" + fenced + "\n\n" + para2);
-        Assert.NotEmpty(md.FrozenChunks);
-        Assert.Equal(para1 + "\n\n" + fenced + "\n\n" + para2, md.Text);
-        // Open fence must not be split across frozen/live chunks.
-        var mdOpenFence = new MarkdownBlockViewModel("");
-        var openCode = "```python\n" + new string('z', 500) + "\n\nprint(1)";
-        mdOpenFence.Append(openCode);
-        Assert.Empty(mdOpenFence.FrozenChunks);
-        Assert.Equal(openCode, mdOpenFence.LiveText);
+        // 3. MarkdownBlockViewModel uses native StreamMark MarkdownStream for live streaming and static text for replays.
+        using (var md = new MarkdownBlockViewModel(""))
+        {
+            Assert.NotNull(md.Stream);
+            var para1 = "Paragraph one " + new string('a', 300);
+            var fenced = "```csharp\nvar x = 1;\n\nvar y = 2;\n```";
+            var para2 = "Final paragraph " + new string('b', 200);
+            var full = para1 + "\n\n" + fenced + "\n\n" + para2;
+            md.Append(para1 + "\n\n");
+            md.Append(fenced + "\n\n");
+            md.Append(para2);
+            Assert.Equal(full, md.Text);
+            md.Seal();
+            Assert.Equal(full, md.StaticText);
+        }
+        using (var mdStatic = new MarkdownBlockViewModel("Replayed static text", sealedInitial: true))
+        {
+            Assert.Null(mdStatic.Stream);
+            Assert.Equal("Replayed static text", mdStatic.StaticText);
+            Assert.Equal("Replayed static text", mdStatic.Text);
+        }
 
         // 4. SmoothCollapse lazy-template mode builds zero children when collapsed, mounts on expand,
         // and unmounts once the collapse transition finishes.
@@ -3194,11 +3228,16 @@ public class AgentGuiTests
             Assert.Equal(AcpElicitationAction.Decline, observedFormResponse!.Action);
             Assert.Equal(4200, vm.ContextUsed);
 
-            var turn = vm.Timeline.OfType<AssistantTurnItem>().Single();
-            Assert.Empty(turn.PlanEntries);
-            Assert.True(turn.HasCompactionNotice);
-            Assert.Contains("Context compacted", turn.CompactionNotice);
-            Assert.True(turn.HasStopReasonNotice);
+            var assistantTurns = vm.Timeline.OfType<AssistantTurnItem>().ToList();
+            Assert.Equal(2, assistantTurns.Count);
+            // Compaction notice stays chronologically above URL/Question elicitation; post-question output + stopReason sit below.
+            var preTurn = assistantTurns[0];
+            var postTurn = assistantTurns[1];
+            Assert.Empty(preTurn.PlanEntries);
+            Assert.True(preTurn.HasCompactionNotice);
+            Assert.Contains("Context compacted", preTurn.CompactionNotice);
+            Assert.True(postTurn.HasStopReasonNotice);
+            Assert.Contains("Partial output...", postTurn.MarkdownText);
 
             // 4. Session History (list + delete), Fork, and Logout.
             Assert.True(vm.CanListSessions);

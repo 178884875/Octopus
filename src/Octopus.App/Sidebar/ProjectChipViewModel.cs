@@ -11,8 +11,8 @@ namespace Octopus.App.Sidebar;
 /// <summary>A group a project can be moved into, as its menu lists it.</summary>
 public sealed record GroupChoice(string Id, string Name);
 
-/// <summary>One selectable subscription account for an agent in a project's right-click menu.</summary>
-public sealed record ProjectAgentAccountOption(string? AccountId, string Label, bool IsChecked);
+/// <summary>One selectable subscription account or managed provider for an agent in a project's right-click menu.</summary>
+public sealed record ProjectAgentAccountOption(string? AccountId, string Label, bool IsChecked, bool SeparatorBefore = false);
 
 /// <summary>An agent and its available subscription accounts for a project's right-click menu.</summary>
 public sealed record ProjectAgentAccountMenu(string AgentId, string AgentName, IReadOnlyList<ProjectAgentAccountOption> Options);

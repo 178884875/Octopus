@@ -18,6 +18,10 @@ public interface ITabContentRegistry
     Control GetOrCreateDiff(DiffTabRequest request);
     ITabContent? Find(string itemId);
     /// <summary>
+    /// Returns every already-open (or detached-but-running) GUI agent view model without creating any new tabs.
+    /// </summary>
+    IReadOnlyList<AgentGui.AgentGuiTabViewModel> GetOpenAgentGuis() => [];
+    /// <summary>
     /// The item's tab was closed but the item keeps running: lets go of what only draws it and keeps what runs it.
     /// <see cref="GetOrCreate"/> gives it a control again; <see cref="ReleaseAsync"/> still ends it.
     /// </summary>

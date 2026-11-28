@@ -44,19 +44,57 @@ public sealed partial class AccountDeviceRow : ObservableObject
     public string Id => Device.Id;
     public string Name => Device.Name;
     public bool IsPhone => Device.Kind == "phone";
+    public bool IsCloud => Device.Kind == "cloud";
+    public bool IsDesktop => !IsPhone && !IsCloud;
+    public bool CanWakeCloud => IsCloud && !IsOnline && Device.Cloud is { State: "hibernated" } && !IsWaking;
+    public bool CanConnectCloud => IsCloud && IsOnline && !IsAuthorized && !IsConnecting;
     public string Details { get; }
     public AccountDeviceState State { get; }
+
+    [ObservableProperty] public partial bool IsWaking { get; private set; }
+    partial void OnIsWakingChanged(bool value) => OnPropertyChanged(nameof(CanWakeCloud));
+
+    [RelayCommand]
+    private async Task WakeAsync()
+    {
+        if (!CanWakeCloud || Device.Cloud is not { MachineId.Length: > 0 } cloud) return;
+        IsWaking = true;
+        try
+        {
+            await _owner.WakeCloudMachineAsync(cloud.MachineId);
+        }
+        finally
+        {
+            IsWaking = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ConnectCloudAsync()
+    {
+        if (!CanConnectCloud) return;
+        IsConnecting = true;
+        ErrorText = null;
+        try
+        {
+            ErrorText = await _owner.ConnectCloudDeviceAsync(this);
+        }
+        finally
+        {
+            IsConnecting = false;
+        }
+    }
 
     public bool IsSelf => State == AccountDeviceState.Self;
     public bool IsOnline => Device.Online;
     public bool IsOffline => State == AccountDeviceState.Offline;
     public bool IsAuthorized => State == AccountDeviceState.Authorized;
     public bool NeedsPassword => State == AccountDeviceState.NeedsPassword;
-    public bool NeedsPairing => State == AccountDeviceState.NeedsPairing;
+    public bool NeedsPairing => State == AccountDeviceState.NeedsPairing && !IsCloud;
     public double RowOpacity => IsOffline ? 0.55 : 1;
     public bool HasDetails => Details.Length > 0;
     /// <summary>The button that opens the password entry, while it is closed.</summary>
-    public bool ShowEnterButton => NeedsPassword && !IsEntering;
+    public bool ShowEnterButton => NeedsPassword && !IsCloud && !IsEntering;
 
     partial void OnIsEnteringChanged(bool value) => OnPropertyChanged(nameof(ShowEnterButton));
 
@@ -76,7 +114,11 @@ public sealed partial class AccountDeviceRow : ObservableObject
         OnPropertyChanged(nameof(CanSubmit));
     }
 
-    partial void OnIsConnectingChanged(bool value) => OnPropertyChanged(nameof(CanSubmit));
+    partial void OnIsConnectingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSubmit));
+        OnPropertyChanged(nameof(CanConnectCloud));
+    }
     partial void OnErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasError));
 
     /// <summary>The attempt under way (or the last one), for tests to wait on.</summary>
@@ -126,15 +168,29 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     private readonly RemoteHostRuntime _host;
     private readonly RemoteClientRuntime _client;
     private readonly RelayAccess _relay;
+    private readonly CloudAutoStartService? _cloud;
+    private readonly Services.IProjectService? _projects;
+    private readonly RemoteProjects? _remoteProjects;
     private string? _password;
+    private CancellationTokenSource? _cloudPollCts;
     private bool _disposed;
 
-    public AccountDevicesSettingsViewModel(ISettingsStore settings, RemoteHostRuntime host, RemoteClientRuntime client, RelayAccess relay)
+    public AccountDevicesSettingsViewModel(
+        ISettingsStore settings,
+        RemoteHostRuntime host,
+        RemoteClientRuntime client,
+        RelayAccess relay,
+        CloudAutoStartService? cloud = null,
+        Services.IProjectService? projects = null,
+        RemoteProjects? remoteProjects = null)
     {
         _settings = settings;
         _host = host;
         _client = client;
         _relay = relay;
+        _cloud = cloud;
+        _projects = projects;
+        _remoteProjects = remoteProjects;
         host.Changed += OnChanged;
         relay.Changed += OnRelayChanged;
         client.Hosts.Changed += OnHostsChanged;
@@ -195,7 +251,11 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
 
     partial void OnPasswordErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasPasswordError));
     partial void OnIsPasswordRevealedChanged(bool value) => OnPropertyChanged(nameof(RevealText));
-    partial void OnIsSignedInChanged(bool value) => OnPropertyChanged(nameof(ShowRelayOffHint));
+    partial void OnIsSignedInChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowRelayOffHint));
+        NotifyCloudDerived();
+    }
     partial void OnNewPasswordChanged(string value) => PasswordErrorText = null;
 
     /// <summary>The last change of the setting or the password, for tests to wait on.</summary>
@@ -251,6 +311,335 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
         RefreshPassword();
     }
 
+    // ---- Octopus Cloud (design/cloud/01 §15) ----
+
+    public bool AutoStartCloud
+    {
+        get => _settings.Current.Remote.AutoStartCloud;
+        set
+        {
+            if (value == _settings.Current.Remote.AutoStartCloud) return;
+            _settings.Update(s => s.Remote.AutoStartCloud = value);
+            OnPropertyChanged();
+        }
+    }
+
+    [ObservableProperty] public partial bool CloudEnabled { get; private set; }
+    [ObservableProperty] public partial bool IsLoadingCloud { get; private set; }
+    [ObservableProperty] public partial bool IsCloudBusy { get; private set; }
+    [ObservableProperty] public partial CloudMachineInfo? CloudMachine { get; private set; }
+    [ObservableProperty] public partial string? CloudErrorText { get; private set; }
+    [ObservableProperty] public partial string? PendingCloudConfirm { get; private set; }
+
+    public bool ShowCloudSection => IsSignedIn && CloudEnabled;
+    public bool HasCloudMachine => CloudMachine is not null;
+    public bool ShowCloudProvision => ShowCloudSection && !HasCloudMachine;
+    public bool HasCloudError => !string.IsNullOrEmpty(CloudErrorText);
+    public bool IsCloudRunning => CloudMachine is { State: "running" };
+    public bool IsCloudHibernated => CloudMachine is { State: "hibernated" };
+    public bool IsCloudTransitioning => CloudMachine is { State: "provisioning" or "starting" or "stopping" };
+    public bool IsCloudThrottled => CloudMachine is { Throttled: true };
+    public bool CanStartCloud => !IsCloudBusy && CloudMachine is { State: "hibernated" };
+    public bool CanStopCloud => !IsCloudBusy && CloudMachine is { State: "running" };
+    public bool CanOpenCloudWorkspace => CloudMachine is { DeviceId.Length: > 0 } && _projects is not null;
+    public bool CanResetOrDeleteCloud => !IsCloudBusy && CloudMachine is not null && !IsCloudTransitioning;
+    public string CloudStageHint => IsCloudTransitioning && !string.IsNullOrWhiteSpace(CloudMachine?.Stage)
+        ? Sidebar.DeviceSwitcherViewModel.FormatCloudStage(CloudMachine!.Stage)
+        : "";
+    public bool HasCloudStageHint => CloudStageHint.Length > 0;
+    public bool HasPendingCloudConfirm => !string.IsNullOrEmpty(PendingCloudConfirm);
+    public string CloudConfirmPrompt => PendingCloudConfirm switch
+    {
+        "reset" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmReset),
+        "delete" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmDelete),
+        _ => "",
+    };
+
+    public string CloudMachineName => CloudMachine?.Name ?? AppLangResources.Get(AppLangResourceKind.AccountCloudFreeTitle);
+
+    public string CloudStateText => CloudMachine?.State switch
+    {
+        "running" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateRunning),
+        "hibernated" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateHibernated),
+        "starting" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateStarting),
+        "provisioning" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateProvisioning),
+        "stopping" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateStopping),
+        "suspended" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateSuspended),
+        "failed" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateFailed),
+        _ => CloudMachine?.State ?? "",
+    };
+
+    public string CloudSpecText => CloudMachine is { Plan: { } p }
+        ? $"{p.CpuMilli / 1000.0:0.#} vCPU · {p.MemoryMb / 1024.0:0.#} GB RAM · {p.DiskGb} GB · {p.TrafficGb} GB/mo"
+        : AppLangResources.Get(AppLangResourceKind.AccountCloudFreeSpec);
+
+    public string CloudUsageText => CloudMachine is { Usage: { } u }
+        ? string.Format(
+            AppLangResources.Get(AppLangResourceKind.AccountCloudUsageSummary),
+            FormatBytes(u.TotalTrafficBytes),
+            FormatBytes(u.TrafficLimitBytes),
+            FormatBytes(u.DiskPeakBytes),
+            FormatBytes(u.DiskLimitBytes))
+        : "";
+
+    partial void OnCloudEnabledChanged(bool value) => NotifyCloudDerived();
+    partial void OnCloudMachineChanged(CloudMachineInfo? value) => NotifyCloudDerived();
+    partial void OnIsCloudBusyChanged(bool value) => NotifyCloudDerived();
+    partial void OnCloudErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasCloudError));
+    partial void OnPendingCloudConfirmChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasPendingCloudConfirm));
+        OnPropertyChanged(nameof(CloudConfirmPrompt));
+    }
+
+    private void NotifyCloudDerived()
+    {
+        OnPropertyChanged(nameof(ShowCloudSection));
+        OnPropertyChanged(nameof(HasCloudMachine));
+        OnPropertyChanged(nameof(ShowCloudProvision));
+        OnPropertyChanged(nameof(IsCloudRunning));
+        OnPropertyChanged(nameof(IsCloudHibernated));
+        OnPropertyChanged(nameof(IsCloudTransitioning));
+        OnPropertyChanged(nameof(IsCloudThrottled));
+        OnPropertyChanged(nameof(CanStartCloud));
+        OnPropertyChanged(nameof(CanStopCloud));
+        OnPropertyChanged(nameof(CanOpenCloudWorkspace));
+        OnPropertyChanged(nameof(CanResetOrDeleteCloud));
+        OnPropertyChanged(nameof(CloudStageHint));
+        OnPropertyChanged(nameof(HasCloudStageHint));
+        OnPropertyChanged(nameof(CloudMachineName));
+        OnPropertyChanged(nameof(CloudStateText));
+        OnPropertyChanged(nameof(CloudSpecText));
+        OnPropertyChanged(nameof(CloudUsageText));
+    }
+
+    [RelayCommand]
+    private Task ProvisionCloudAsync() => RunCloudActionAsync(ep => RelayCloudClient.CreateMachineAsync(ep));
+
+    [RelayCommand]
+    private Task StartCloudAsync() => CloudMachine is { } m ? RunCloudActionAsync(ep => RelayCloudClient.StartMachineAsync(ep, m.Id)) : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task StopCloudAsync() => CloudMachine is { } m ? RunCloudActionAsync(ep => RelayCloudClient.StopMachineAsync(ep, m.Id)) : Task.CompletedTask;
+
+    [RelayCommand]
+    private async Task OpenCloudWorkspaceAsync()
+    {
+        if (CloudMachine is not { DeviceId: { Length: > 0 } deviceId } machine || _projects is null) return;
+        _projects.SetActiveDevice(Octopus.Core.Projects.DeviceKeys.Remote(deviceId));
+        if (_cloud is not null)
+        {
+            await _cloud.ConnectCloudHostAsync(deviceId);
+        }
+        else
+        {
+            try
+            {
+                await _client.ConnectCloudAsync(deviceId);
+                if (_remoteProjects is not null) await _remoteProjects.ImportHostProjectsAsync(deviceId);
+            }
+            catch (Exception e) when (e is IOException or HandshakeException or Octopus.Remote.Protocol.RemoteException)
+            {
+                CloudErrorText = string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudActionFailed), e.Message);
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void RequestResetCloud() => PendingCloudConfirm = "reset";
+
+    [RelayCommand]
+    private void RequestDeleteCloud() => PendingCloudConfirm = "delete";
+
+    [RelayCommand]
+    private void CancelCloudConfirm() => PendingCloudConfirm = null;
+
+    [RelayCommand]
+    private async Task ConfirmCloudActionAsync()
+    {
+        var action = PendingCloudConfirm;
+        PendingCloudConfirm = null;
+        if (CloudMachine is not { } m) return;
+        if (action == "reset")
+        {
+            await RunCloudActionAsync(ep => RelayCloudClient.ResetMachineAsync(ep, m.Id));
+        }
+        else if (action == "delete")
+        {
+            await RunCloudDeleteAsync(m.Id);
+        }
+    }
+
+    internal Task WakeCloudMachineAsync(string machineId) =>
+        RunCloudActionAsync(ep => RelayCloudClient.StartMachineAsync(ep, machineId));
+
+    private async Task LoadCloudAsync()
+    {
+        if (_relay.Account is null)
+        {
+            StopCloudPolling();
+            CloudEnabled = false;
+            CloudMachine = null;
+            CloudErrorText = null;
+            return;
+        }
+
+        IsLoadingCloud = true;
+        try
+        {
+            var result = await CallRelayAsync(ep => RelayCloudClient.ListMachinesAsync(ep));
+            if (result is null)
+            {
+                CloudEnabled = false;
+                CloudMachine = null;
+                CloudErrorText = null;
+                return;
+            }
+
+            CloudEnabled = result.Enabled;
+            CloudMachine = result.Machines.FirstOrDefault();
+            CloudErrorText = null;
+            _cloud?.AcceptSnapshot(CloudEnabled, CloudMachine);
+            EnsureCloudPolling();
+        }
+        catch (RelayException e)
+        {
+            CloudErrorText = e.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase)
+                ? "使用 Octopus Cloud 需要先绑定 CoWork 账号，请先在账号设置中完成 CoWork 绑定。"
+                : string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudActionFailed), e.Message);
+        }
+        finally
+        {
+            IsLoadingCloud = false;
+        }
+    }
+
+    private async Task RunCloudActionAsync(Func<RelayEndpoint, Task<CloudMachineInfo>> action)
+    {
+        if (IsCloudBusy) return;
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            CloudMachine = await CallRelayAsync(action);
+            _cloud?.AcceptSnapshot(true, CloudMachine);
+            EnsureCloudPolling();
+            Reloaded = LoadDevicesAsync();
+        }
+        catch (RelayException e)
+        {
+            CloudErrorText = e.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase)
+                ? "使用 Octopus Cloud 需要先绑定 CoWork 账号，请先在账号设置中完成 CoWork 绑定。"
+                : string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudActionFailed), e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    private async Task RunCloudDeleteAsync(string machineId)
+    {
+        if (IsCloudBusy) return;
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            await CallRelayAsync(async ep =>
+            {
+                await RelayCloudClient.DeleteMachineAsync(ep, machineId);
+                return true;
+            });
+            StopCloudPolling();
+            CloudMachine = null;
+            _cloud?.AcceptSnapshot(true, null);
+            Reloaded = LoadDevicesAsync();
+        }
+        catch (RelayException e)
+        {
+            CloudErrorText = e.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase)
+                ? "使用 Octopus Cloud 需要先绑定 CoWork 账号，请先在账号设置中完成 CoWork 绑定。"
+                : string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudActionFailed), e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    private async Task<T> CallRelayAsync<T>(Func<RelayEndpoint, Task<T>> call)
+    {
+        var endpoint = await _relay.GetAsync() ?? throw new RelayException(RelayFailure.Unauthorized, "signed out");
+        try { return await call(endpoint); }
+        catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
+        {
+            endpoint = await _relay.GetAsync(fresh: true) ?? throw new RelayException(RelayFailure.Unauthorized, e.Message, e);
+            return await call(endpoint);
+        }
+    }
+
+    private void EnsureCloudPolling()
+    {
+        if (!IsCloudTransitioning || CloudMachine is not { } machine)
+        {
+            StopCloudPolling();
+            return;
+        }
+
+        if (_cloudPollCts is not null) return;
+        var cts = new CancellationTokenSource();
+        _cloudPollCts = cts;
+        var machineId = machine.Id;
+        _ = PollCloudUntilSettledAsync(machineId, cts.Token);
+    }
+
+    private void StopCloudPolling()
+    {
+        var cts = Interlocked.Exchange(ref _cloudPollCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        finally { cts.Dispose(); }
+    }
+
+    private async Task PollCloudUntilSettledAsync(string machineId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(1500));
+            for (var i = 0; i < 60 && await timer.WaitForNextTickAsync(cancellationToken); i++)
+            {
+                var updated = await CallRelayAsync(ep => RelayCloudClient.GetMachineAsync(ep, machineId));
+                Post(() =>
+                {
+                    CloudMachine = updated;
+                    _cloud?.AcceptSnapshot(true, updated);
+                    if (!IsCloudTransitioning)
+                    {
+                        StopCloudPolling();
+                        Reloaded = LoadDevicesAsync();
+                    }
+                });
+                if (updated.State is not ("provisioning" or "starting" or "stopping")) break;
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or RelayException)
+        {
+        }
+        finally
+        {
+            Post(StopCloudPolling);
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024L * 1024) return $"{bytes / 1024.0:0.#} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):0.#} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):0.##} GB";
+    }
+
     // ---- the account's devices ----
 
     public ObservableCollection<AccountDeviceRow> Devices { get; } = [];
@@ -271,6 +660,36 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     /// Gets into a computer of the account with its password. Null when it worked (the computer is now among the remote
     /// hosts), otherwise what to tell the person.
     /// </summary>
+    internal async Task<string?> ConnectCloudDeviceAsync(AccountDeviceRow row)
+    {
+        try
+        {
+            await _client.ConnectCloudAsync(row.Id);
+            if (_remoteProjects is not null)
+            {
+                await _remoteProjects.ImportHostProjectsAsync(row.Id);
+            }
+            Reloaded = LoadDevicesAsync();
+            return null;
+        }
+        catch (HandshakeException e)
+        {
+            // Cloud host disabled auto-trust: fall back cleanly to password entry when supported.
+            if (row.Device.PasswordAccess)
+            {
+                row.IsEntering = true;
+                return null;
+            }
+            return AppLangResources.Get(e.Failure == HandshakeFailure.WrongPeer
+                ? AppLangResourceKind.AccountDevicesNotVerified
+                : AppLangResourceKind.AccountDevicesRefused);
+        }
+        catch (IOException e)
+        {
+            return string.Format(AppLangResources.Get(AppLangResourceKind.AccountDevicesUnreachable), e.Message);
+        }
+    }
+
     internal async Task<string?> AccessAsync(AccountDeviceRow row, string password)
     {
         try
@@ -303,6 +722,7 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     public void Dispose()
     {
         _disposed = true;
+        StopCloudPolling();
         _host.Changed -= OnChanged;
         _relay.Changed -= OnRelayChanged;
         _client.Hosts.Changed -= OnHostsChanged;
@@ -314,7 +734,7 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
         RefreshAccount();
         _password = await _host.GetAccessPasswordAsync();
         RefreshPassword();
-        await LoadDevicesAsync();
+        await Task.WhenAll(LoadDevicesAsync(), LoadCloudAsync());
     }
 
     private async Task ApplyAsync()
@@ -421,7 +841,11 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     {
         var was = IsSignedIn;
         RefreshAccount();
-        if (was != IsSignedIn) Reloaded = LoadDevicesAsync();
+        if (was != IsSignedIn)
+        {
+            Reloaded = LoadDevicesAsync();
+            _ = LoadCloudAsync();
+        }
     });
 
     private void OnHostsChanged() => Post(() =>

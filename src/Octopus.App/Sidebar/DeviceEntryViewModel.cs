@@ -48,7 +48,9 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
         bool isDone,
         Action<DeviceEntryViewModel> select,
         Func<DeviceEntryViewModel, Task> changeIcon,
-        Func<DeviceEntryViewModel, Task>? reconnect = null)
+        Func<DeviceEntryViewModel, Task>? reconnect = null,
+        bool isCloud = false,
+        string? cloudMachineId = null)
     {
         _select = select;
         _changeIcon = changeIcon;
@@ -61,6 +63,8 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
         Subtitle = subtitle;
         StatusText = statusText;
         Status = status;
+        IsCloud = isCloud;
+        CloudMachineId = cloudMachineId;
         IsCurrent = isCurrent;
         DefaultColor = defaultColor;
         DefaultIcon = defaultIcon;
@@ -120,11 +124,14 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
     public bool IsLocal => Kind == ProjectLocationKind.Local;
     public bool IsRemote => Kind == ProjectLocationKind.Remote;
     public bool IsSsh => Kind == ProjectLocationKind.Ssh;
+    public bool IsCloud { get; }
+    public string? CloudMachineId { get; }
     public bool IsOffline => Status == DeviceConnectionStatus.Offline;
     public bool IsConnecting => Status == DeviceConnectionStatus.Connecting;
     public bool IsOnlineStatus => Status is DeviceConnectionStatus.Local or DeviceConnectionStatus.Online;
     public bool IsSshStatus => Status == DeviceConnectionStatus.Ssh;
     public bool CanReconnect => IsRemote && IsOffline && _reconnect is not null;
+    public string ReconnectLabel => AppLangResources.Get(IsCloud ? AppLangResourceKind.DeviceCloudTapToWake : AppLangResourceKind.DeviceReconnect);
 
     public double BadgeOpacity => IsOffline ? 0.58 : 1.0;
 

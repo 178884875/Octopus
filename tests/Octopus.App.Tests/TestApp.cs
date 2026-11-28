@@ -57,8 +57,9 @@ public static class TestApp
             services.Replace(ServiceDescriptor.Singleton(p => new Octopus.App.Bots.BotRootOptions(((TempAppPaths)p.GetRequiredService<IAppPaths>()).Home)));
             // Scheduled automatic workspace cleanup stays off by default in tests unless explicitly started.
             services.Replace(ServiceDescriptor.Singleton(new Octopus.App.Services.Workspaces.WorkspaceCleanupOptions { AutoStart = false }));
-            // Star prompt background timer stays off by default in tests unless explicitly configured.
+            // Star prompt and CoWork prompt background timers stay off by default in tests unless explicitly configured.
             services.Replace(ServiceDescriptor.Singleton(new Octopus.App.StarPrompt.StarPromptOptions { AutoStart = false }));
+            services.Replace(ServiceDescriptor.Singleton(new Octopus.App.CoWorkPrompt.CoWorkPromptOptions { AutoStart = false }));
             // No real process, no scan of the machine, no system dialogs.
             services.Replace(ServiceDescriptor.Singleton<ITerminalConnectionFactory, FakeTerminalConnectionFactory>());
             services.AddSingleton(p => (FakeTerminalConnectionFactory)p.GetRequiredService<ITerminalConnectionFactory>());

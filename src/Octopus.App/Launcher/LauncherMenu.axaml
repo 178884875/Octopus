@@ -85,6 +85,10 @@
             <TextBlock Classes="hint" Margin="8,3" TextWrapping="Wrap" Text="{l:AppLangResource NoAgentsInSshProject}"
                        IsVisible="{Binding ShowRemoteNote}" />
 
+            <TextBlock Classes="hint" Margin="8,2,8,2" FontSize="11"
+                       Text="{l:AppLangResource SettingsNavAgents}"
+                       IsVisible="{Binding HasPinnedPresets}" />
+
             <ItemsControl ItemsSource="{Binding Agents}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>

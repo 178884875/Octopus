@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
+using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Collab;
+using Octopus.App.Common;
 using Octopus.App.Workspace;
+using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Storage;
 
@@ -41,6 +44,9 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
     /// <summary>Test hook replacing live ACP turn cancellation: (botId, chatId) -> completed.</summary>
     internal Func<string, string, Task>? StopOverride { get; set; }
+
+    /// <summary>Test hook observing permission mode propagation: (botId, chatId, effectiveAgentPermissionMode).</summary>
+    internal Action<string, string, string?>? PermissionModeAppliedOverride { get; set; }
 
     public IReadOnlyList<BotGroupDefinition> Groups
     {
@@ -197,10 +203,23 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                     target.ReplyMode = NormalizeReplyMode(target.ReplyMode, target.Members);
                 }
 
+                if (request.UpdatePermissionMode)
+                {
+                    target.PermissionMode = BotGroupPermissionModes.Normalize(request.PermissionMode);
+                }
+
                 target.Revision++;
             });
 
             var updated = FindGroup(request.GroupId)!;
+            if (request.UpdatePermissionMode)
+            {
+                PropagatePermissionModeToAllMembers(updated, resetToDefaultWhenNull: true);
+                if (string.Equals(updated.PermissionMode, BotGroupPermissionModes.Auto, StringComparison.Ordinal))
+                {
+                    AutoApprovePendingForGroup(updated.Id);
+                }
+            }
             Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, updated.Id));
             return updated;
         }
@@ -208,6 +227,49 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         {
             gate.Release();
         }
+    }
+
+    public async Task<BotGroupDefinition> SetPermissionModeAsync(
+        string groupId,
+        string? permissionMode,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureLoaded();
+        var normalized = BotGroupPermissionModes.Normalize(permissionMode);
+        BotGroupDefinition updated;
+        var gate = GateFor(groupId);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var existing = FindGroup(groupId)
+                ?? throw new InvalidOperationException("Bot group not found.");
+            if (string.Equals(existing.PermissionMode, normalized, StringComparison.Ordinal))
+            {
+                updated = existing;
+            }
+            else
+            {
+                _store.Update(d =>
+                {
+                    if (d.Groups.FirstOrDefault(g => g.Id == groupId) is not { } target) return;
+                    target.PermissionMode = normalized;
+                    target.Revision++;
+                });
+                updated = FindGroup(groupId)!;
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        PropagatePermissionModeToAllMembers(updated, resetToDefaultWhenNull: true);
+        if (string.Equals(updated.PermissionMode, BotGroupPermissionModes.Auto, StringComparison.Ordinal))
+        {
+            AutoApprovePendingForGroup(updated.Id);
+        }
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, updated.Id));
+        return updated;
     }
 
     public async Task DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default)
@@ -732,6 +794,194 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     public string? GetStreamingPreview(string operationId) =>
         _streamingPreviews.TryGetValue(operationId, out var text) ? text : null;
 
+    internal void PublishStreamingPreview(string groupId, string? threadId, string operationId, string previewText)
+    {
+        _streamingPreviews[operationId] = previewText;
+        StreamingUpdated?.Invoke(this, new BotGroupStreamingEventArgs(groupId, threadId, operationId, previewText));
+    }
+
+    public IReadOnlyList<BotGroupImpactedFile> GetImpactedFiles(string groupId, string? threadId = null)
+    {
+        EnsureLoaded();
+        var group = FindGroup(groupId);
+        if (group is null)
+        {
+            return [];
+        }
+
+        var normalizedThread = string.IsNullOrWhiteSpace(threadId) ? null : threadId;
+        var room = _store.ReadRoom(groupId);
+        var merged = new Dictionary<string, ImpactedFileAccumulator>(StringComparer.OrdinalIgnoreCase);
+        var persistedByChatPath = new Dictionary<(string ChatId, string Path), (int Added, int Removed)>(ChatPathComparer.Instance);
+
+        var roomMessages = room.Messages
+            .Where(m => string.Equals(m.ThreadId, normalizedThread, StringComparison.Ordinal))
+            .OrderBy(m => m.Sequence);
+
+        foreach (var msg in roomMessages)
+        {
+            foreach (var turn in msg.Turns)
+            {
+                if (turn.ImpactedFiles is not { Count: > 0 })
+                {
+                    continue;
+                }
+                var updatedAt = turn.CompletedAt ?? turn.CreatedAt;
+                var botDef = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, turn.BotId, StringComparison.Ordinal));
+                var botName = botDef?.Name ?? turn.BotName;
+                var botColor = botDef?.Color ?? turn.BotColor;
+
+                foreach (var change in turn.ImpactedFiles)
+                {
+                    if (string.IsNullOrWhiteSpace(change.Path))
+                    {
+                        continue;
+                    }
+                    var path = change.Path.Trim();
+                    var kind = NormalizeFileChangeKind(change.Kind);
+                    if (merged.TryGetValue(path, out var acc))
+                    {
+                        acc.Kind = kind;
+                        acc.BotId = turn.BotId;
+                        acc.BotName = botName;
+                        acc.BotColor = botColor;
+                        acc.ChatId = turn.ChatId;
+                        acc.AddedLines += change.AddedLines;
+                        acc.RemovedLines += change.RemovedLines;
+                        if (updatedAt > acc.UpdatedAt)
+                        {
+                            acc.UpdatedAt = updatedAt;
+                        }
+                    }
+                    else
+                    {
+                        merged[path] = new ImpactedFileAccumulator(
+                            path,
+                            kind,
+                            turn.BotId,
+                            botName,
+                            botColor,
+                            turn.ChatId,
+                            change.AddedLines,
+                            change.RemovedLines,
+                            updatedAt);
+                    }
+
+                    var key = (turn.ChatId, path);
+                    if (persistedByChatPath.TryGetValue(key, out var prev))
+                    {
+                        persistedByChatPath[key] = (prev.Added + change.AddedLines, prev.Removed + change.RemovedLines);
+                    }
+                    else
+                    {
+                        persistedByChatPath[key] = (change.AddedLines, change.RemovedLines);
+                    }
+                }
+            }
+        }
+
+        // Also scan any open live member sessions so edits appear immediately during active turns.
+        var roomMembers = group.GetRoomMembers(normalizedThread);
+        foreach (var member in roomMembers)
+        {
+            var liveVm = TryGetLiveAgentTab(member.ChatId);
+            if (liveVm is null)
+            {
+                continue;
+            }
+            var liveChanges = ExtractLiveFileChanges(liveVm, latestTurnOnly: false);
+            if (liveChanges.Count == 0)
+            {
+                continue;
+            }
+            var botDef = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
+            var botName = botDef?.Name ?? member.BotId;
+            var botColor = botDef?.Color ?? "#5b5bd6";
+            var now = DateTimeOffset.UtcNow;
+
+            foreach (var change in liveChanges)
+            {
+                var path = change.Path;
+                var kind = NormalizeFileChangeKind(change.Kind);
+                persistedByChatPath.TryGetValue((member.ChatId, path), out var persisted);
+                var deltaAdded = Math.Max(0, change.AddedLines - persisted.Added);
+                var deltaRemoved = Math.Max(0, change.RemovedLines - persisted.Removed);
+
+                if (merged.TryGetValue(path, out var acc))
+                {
+                    if (deltaAdded > 0 || deltaRemoved > 0)
+                    {
+                        acc.Kind = kind;
+                        acc.BotId = member.BotId;
+                        acc.BotName = botName;
+                        acc.BotColor = botColor;
+                        acc.ChatId = member.ChatId;
+                        acc.AddedLines += deltaAdded;
+                        acc.RemovedLines += deltaRemoved;
+                        acc.UpdatedAt = now;
+                    }
+                }
+                else
+                {
+                    merged[path] = new ImpactedFileAccumulator(
+                        path,
+                        kind,
+                        member.BotId,
+                        botName,
+                        botColor,
+                        member.ChatId,
+                        change.AddedLines,
+                        change.RemovedLines,
+                        now);
+                }
+            }
+        }
+
+        return merged.Values
+            .OrderByDescending(v => v.UpdatedAt)
+            .ThenBy(v => v.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(v => v.ToRecord())
+            .ToList();
+    }
+
+    internal void RecordTurnFileChanges(string groupId, string operationId, IReadOnlyList<BotGroupFileChange> changes)
+    {
+        if (string.IsNullOrWhiteSpace(groupId) || string.IsNullOrWhiteSpace(operationId) || changes.Count == 0)
+        {
+            return;
+        }
+        string? threadId = null;
+        var updated = false;
+        _store.UpdateRoom(groupId, doc =>
+        {
+            foreach (var msg in doc.Messages)
+            {
+                var turn = msg.Turns.FirstOrDefault(t => string.Equals(t.OperationId, operationId, StringComparison.Ordinal));
+                if (turn is null) continue;
+                threadId = msg.ThreadId;
+                turn.ImpactedFiles = NormalizeFileChanges(changes);
+                updated = true;
+                break;
+            }
+        });
+        if (updated)
+        {
+            Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId, threadId));
+        }
+    }
+
+    internal bool RegisterPendingApproval(BotGroupPendingApproval approval)
+    {
+        if (TryAutoApproveIfAllowed(approval.GroupId, approval.BotId, approval.WarningMessage, approval.Options, approval.Respond))
+        {
+            return false;
+        }
+        _approvals[approval.ApprovalId] = approval;
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Approvals, approval.GroupId, approval.ThreadId));
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, approval.GroupId, approval.ThreadId));
+        return true;
+    }
+
     public int TotalPendingApprovalCount() => _approvals.Count;
 
     public bool HasWorkingGroups() => Groups.Any(g => IsGroupWorking(g.Id));
@@ -759,7 +1009,8 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         string? operationId,
         string? finalMarkdown,
         bool cancelled,
-        string? error)
+        string? error,
+        IReadOnlyList<BotGroupFileChange>? impactedFiles = null)
     {
         var resolvedOpId = operationId;
         if (string.IsNullOrWhiteSpace(resolvedOpId))
@@ -772,6 +1023,10 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         if (!_activeOperations.TryRemove(resolvedOpId, out var meta)) return;
 
         _streamingPreviews.TryRemove(resolvedOpId, out _);
+
+        var resolvedFileChanges = impactedFiles is { Count: > 0 }
+            ? NormalizeFileChanges(impactedFiles)
+            : ExtractLiveFileChangesForChat(meta.ChatId, latestTurnOnly: true);
 
         var clippedReply = BotGroupContextBuilder.ClipReplyForHistory(finalMarkdown);
         BotGroupMessage? updatedMessage = null;
@@ -802,6 +1057,10 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                     turn.Status = BotGroupTurnStatus.Completed;
                     turn.Reply = clippedReply;
                     turn.Error = null;
+                }
+                if (resolvedFileChanges is { Count: > 0 })
+                {
+                    turn.ImpactedFiles = resolvedFileChanges;
                 }
                 turn.CompletedAt = DateTimeOffset.UtcNow;
                 updatedMessage = msg;
@@ -889,6 +1148,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
             _activeOperations[operationId] = (groupId, threadId, messageId, bot.Id, turn.ChatId);
             MarkTurnRunning(groupId, messageId, operationId);
+            ApplyPermissionModeToMember(group, bot, turn.ChatId, resetToDefaultWhenNull: false);
 
             bool delivered;
             if (DeliverOverride is { } over)
@@ -931,6 +1191,13 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     {
         var item = _bots.GetGroupMemberBackingItem(bot.Id, chatId);
         if (item is null) return false;
+        var group = FindGroup(groupId);
+        var effectiveAgentPerm = BotGroupPermissionModes.ToAgentPermissionMode(group?.PermissionMode, bot.PermissionMode);
+        if (!string.IsNullOrEmpty(effectiveAgentPerm))
+        {
+            item.Launch ??= new AgentLaunchOptions();
+            item.Launch.Permission = effectiveAgentPerm;
+        }
         var backing = _bots.GetBackingProject(bot);
         var registry = _tabs();
         if (registry is null) return false;
@@ -942,6 +1209,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
         if (control.DataContext is AgentGuiTabViewModel guiVm)
         {
+            ApplyEffectivePermissionToTab(group, bot, guiVm, resetToDefaultWhenNull: false);
             WireAgentTab(groupId, threadId, bot, chatId, guiVm);
         }
 
@@ -973,8 +1241,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                     ? opId
                     : _activeOperations.FirstOrDefault(kv => kv.Value.ChatId == itemId).Key;
                 if (string.IsNullOrWhiteSpace(targetOp) || !_activeOperations.TryGetValue(targetOp, out var meta)) return;
-                _streamingPreviews[targetOp] = markdown;
-                StreamingUpdated?.Invoke(this, new BotGroupStreamingEventArgs(meta.GroupId, meta.ThreadId, targetOp, markdown));
+                PublishStreamingPreview(meta.GroupId, meta.ThreadId, targetOp, markdown);
             };
             vm.TurnFinished += (itemId, opId, finalMarkdown, cancelled, error) =>
             {
@@ -996,9 +1263,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                     approval.WarningMessage,
                     approval.Options,
                     approval.TryRespond);
-                _approvals[approval.ApprovalId] = wrapped;
-                Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Approvals, groupId, threadId));
-                Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, groupId, threadId));
+                RegisterPendingApproval(wrapped);
             };
             vm.PermissionApprovalCleared += approvalId =>
             {
@@ -1017,6 +1282,10 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         foreach (var approval in vm.PendingApprovals)
         {
             if (approval.IsResolved || _approvals.ContainsKey(approval.ApprovalId)) continue;
+            if (TryAutoApproveIfAllowed(groupId, bot.Id, approval.WarningMessage, approval.Options, approval.TryRespond))
+            {
+                continue;
+            }
             _approvals[approval.ApprovalId] = new BotGroupPendingApproval(
                 approval.ApprovalId,
                 groupId,
@@ -1031,6 +1300,331 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 approval.Options,
                 approval.TryRespond);
         }
+    }
+
+    private void PropagatePermissionModeToAllMembers(BotGroupDefinition group, bool resetToDefaultWhenNull)
+    {
+        var allMembers = new List<BotGroupMember>(group.Members);
+        foreach (var thread in group.Threads)
+        {
+            allMembers.AddRange(thread.Members);
+        }
+
+        foreach (var member in allMembers)
+        {
+            var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
+            ApplyPermissionModeToMember(group, bot, member.ChatId, resetToDefaultWhenNull);
+        }
+    }
+
+    private void ApplyPermissionModeToMember(BotGroupDefinition? group, BotDefinition? bot, string chatId, bool resetToDefaultWhenNull)
+    {
+        var effectiveAgentPerm = BotGroupPermissionModes.ToAgentPermissionMode(group?.PermissionMode, bot?.PermissionMode);
+        if (bot is not null)
+        {
+            var item = _bots.GetGroupMemberBackingItem(bot.Id, chatId);
+            if (item is not null)
+            {
+                if (!string.IsNullOrEmpty(effectiveAgentPerm))
+                {
+                    item.Launch ??= new AgentLaunchOptions();
+                    item.Launch.Permission = effectiveAgentPerm;
+                }
+                else if (resetToDefaultWhenNull && item.Launch is not null)
+                {
+                    item.Launch.Permission = null;
+                }
+            }
+            PermissionModeAppliedOverride?.Invoke(bot.Id, chatId, effectiveAgentPerm);
+        }
+
+        var liveVm = TryGetLiveAgentTab(chatId);
+        if (liveVm is not null)
+        {
+            ApplyEffectivePermissionToTab(group, bot, liveVm, resetToDefaultWhenNull);
+        }
+    }
+
+    private static void ApplyEffectivePermissionToTab(
+        BotGroupDefinition? group,
+        BotDefinition? bot,
+        AgentGuiTabViewModel vm,
+        bool resetToDefaultWhenNull)
+    {
+        var effectiveAgentPerm = BotGroupPermissionModes.ToAgentPermissionMode(group?.PermissionMode, bot?.PermissionMode);
+        var targetPerm = !string.IsNullOrEmpty(effectiveAgentPerm)
+            ? effectiveAgentPerm
+            : (resetToDefaultWhenNull ? PermissionModes.Default : null);
+        if (string.IsNullOrEmpty(targetPerm))
+        {
+            return;
+        }
+        UiContext.Run(() =>
+        {
+            if (!string.Equals(vm.Composer.SelectedPermissionId, targetPerm, StringComparison.OrdinalIgnoreCase))
+            {
+                vm.Composer.SelectedPermissionId = targetPerm;
+            }
+        });
+    }
+
+    private bool TryAutoApproveIfAllowed(
+        string groupId,
+        string botId,
+        string? warningMessage,
+        IReadOnlyList<AcpPermissionOption> options,
+        Func<string?, bool> respond)
+    {
+        if (!string.IsNullOrWhiteSpace(warningMessage))
+        {
+            return false;
+        }
+        var group = FindGroup(groupId);
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var effectiveMode = BotGroupPermissionModes.Normalize(group?.PermissionMode)
+            ?? BotGroupPermissionModes.Normalize(bot?.PermissionMode);
+        if (!string.Equals(effectiveMode, BotGroupPermissionModes.Auto, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var allowOptionId = FindAutoApproveOptionId(options);
+        if (string.IsNullOrEmpty(allowOptionId))
+        {
+            return false;
+        }
+        return respond(allowOptionId);
+    }
+
+    private void AutoApprovePendingForGroup(string groupId)
+    {
+        var resolvedAny = false;
+        foreach (var kv in _approvals.Where(k => string.Equals(k.Value.GroupId, groupId, StringComparison.Ordinal)).ToList())
+        {
+            var approval = kv.Value;
+            if (!string.IsNullOrWhiteSpace(approval.WarningMessage))
+            {
+                continue;
+            }
+            var allowOptionId = FindAutoApproveOptionId(approval.Options);
+            if (string.IsNullOrEmpty(allowOptionId))
+            {
+                continue;
+            }
+            if (approval.Respond(allowOptionId))
+            {
+                _approvals.TryRemove(kv.Key, out _);
+                resolvedAny = true;
+            }
+        }
+        if (resolvedAny)
+        {
+            Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Approvals, groupId));
+        }
+    }
+
+    private static string? FindAutoApproveOptionId(IReadOnlyList<AcpPermissionOption> options) =>
+        options.FirstOrDefault(o => string.Equals(o.Kind, "allow_once", StringComparison.OrdinalIgnoreCase))?.OptionId
+        ?? options.FirstOrDefault(o => string.Equals(o.Kind, "allow_always", StringComparison.OrdinalIgnoreCase))?.OptionId
+        ?? options.FirstOrDefault(o => string.Equals(o.Kind, "allow", StringComparison.OrdinalIgnoreCase))?.OptionId;
+
+    private AgentGuiTabViewModel? TryGetLiveAgentTab(string chatId)
+    {
+        if (string.IsNullOrWhiteSpace(chatId))
+        {
+            return null;
+        }
+        if (_wiredTabs.TryGetValue(chatId, out var wired))
+        {
+            return wired;
+        }
+        var registry = _tabs();
+        if (registry is null)
+        {
+            return null;
+        }
+        if (registry.Find(chatId) is Avalonia.Controls.Control ctrl && ctrl.DataContext is AgentGuiTabViewModel found)
+        {
+            return found;
+        }
+        return registry.GetOpenAgentGuis()
+            .FirstOrDefault(vm => string.Equals(vm.Item.Id, chatId, StringComparison.Ordinal));
+    }
+
+    private List<BotGroupFileChange>? ExtractLiveFileChangesForChat(string chatId, bool latestTurnOnly)
+    {
+        var liveVm = TryGetLiveAgentTab(chatId);
+        if (liveVm is null)
+        {
+            return null;
+        }
+        var changes = ExtractLiveFileChanges(liveVm, latestTurnOnly);
+        return changes.Count > 0 ? changes : null;
+    }
+
+    private static List<BotGroupFileChange> ExtractLiveFileChanges(AgentGuiTabViewModel guiVm, bool latestTurnOnly)
+    {
+        var result = new List<BotGroupFileChange>();
+        try
+        {
+            var timelineSnapshot = guiVm.Timeline.ToArray();
+            var turns = timelineSnapshot.OfType<AssistantTurnItem>();
+            if (latestTurnOnly)
+            {
+                var last = turns.LastOrDefault();
+                turns = last is null ? [] : [last];
+            }
+
+            var byPath = new Dictionary<string, BotGroupFileChange>(StringComparer.OrdinalIgnoreCase);
+            foreach (var turn in turns)
+            {
+                var toolSnapshot = turn.ToolCalls.ToArray();
+                foreach (var tc in toolSnapshot)
+                {
+                    if (string.IsNullOrWhiteSpace(tc.PrimaryPath))
+                    {
+                        continue;
+                    }
+                    if (!tc.HasDiff && !IsFileMutatingToolKind(tc.Kind))
+                    {
+                        continue;
+                    }
+                    var path = tc.PrimaryPath.Trim();
+                    var kind = ClassifyFileChangeKind(tc);
+                    if (byPath.TryGetValue(path, out var existing))
+                    {
+                        existing.Kind = kind;
+                        existing.AddedLines += tc.AddedLines;
+                        existing.RemovedLines += tc.RemovedLines;
+                    }
+                    else
+                    {
+                        var item = new BotGroupFileChange
+                        {
+                            Path = path,
+                            Kind = kind,
+                            AddedLines = tc.AddedLines,
+                            RemovedLines = tc.RemovedLines,
+                        };
+                        byPath[path] = item;
+                        result.Add(item);
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Defensive: live timeline may mutate concurrently.
+        }
+        return result;
+    }
+
+    private static bool IsFileMutatingToolKind(string? kind) =>
+        kind is "edit" or "write" or "create" or "delete" or "move";
+
+    private static string ClassifyFileChangeKind(ToolCallItemViewModel tc)
+    {
+        if (tc.Kind is "delete" or "move" or "create")
+        {
+            return tc.Kind;
+        }
+        if (tc.Kind == "write"
+            || (tc.RemovedLines == 0 && tc.AddedLines > 0
+                && !string.IsNullOrWhiteSpace(tc.Title)
+                && (tc.Title.Contains("create", StringComparison.OrdinalIgnoreCase)
+                    || tc.Title.Contains("write", StringComparison.OrdinalIgnoreCase))))
+        {
+            return "create";
+        }
+        return "edit";
+    }
+
+    private static string NormalizeFileChangeKind(string? kind) => kind?.Trim().ToLowerInvariant() switch
+    {
+        "create" or "write" or "new" or "add" => "create",
+        "delete" or "remove" => "delete",
+        "move" or "rename" => "move",
+        _ => "edit",
+    };
+
+    private static List<BotGroupFileChange> NormalizeFileChanges(IReadOnlyList<BotGroupFileChange> source)
+    {
+        var byPath = new Dictionary<string, BotGroupFileChange>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<BotGroupFileChange>(source.Count);
+        foreach (var raw in source)
+        {
+            if (string.IsNullOrWhiteSpace(raw.Path))
+            {
+                continue;
+            }
+            var path = raw.Path.Trim();
+            var kind = NormalizeFileChangeKind(raw.Kind);
+            if (byPath.TryGetValue(path, out var existing))
+            {
+                existing.Kind = kind;
+                existing.AddedLines += raw.AddedLines;
+                existing.RemovedLines += raw.RemovedLines;
+            }
+            else
+            {
+                var item = new BotGroupFileChange
+                {
+                    Path = path,
+                    Kind = kind,
+                    AddedLines = raw.AddedLines,
+                    RemovedLines = raw.RemovedLines,
+                };
+                byPath[path] = item;
+                list.Add(item);
+            }
+        }
+        return list;
+    }
+
+    private sealed class ImpactedFileAccumulator(
+        string path,
+        string kind,
+        string botId,
+        string botName,
+        string botColor,
+        string chatId,
+        int addedLines,
+        int removedLines,
+        DateTimeOffset updatedAt)
+    {
+        public string Path { get; } = path;
+        public string Kind { get; set; } = kind;
+        public string BotId { get; set; } = botId;
+        public string BotName { get; set; } = botName;
+        public string BotColor { get; set; } = botColor;
+        public string ChatId { get; set; } = chatId;
+        public int AddedLines { get; set; } = addedLines;
+        public int RemovedLines { get; set; } = removedLines;
+        public DateTimeOffset UpdatedAt { get; set; } = updatedAt;
+
+        public BotGroupImpactedFile ToRecord() => new(
+            Path,
+            Kind,
+            BotId,
+            BotName,
+            BotColor,
+            ChatId,
+            AddedLines,
+            RemovedLines,
+            UpdatedAt);
+    }
+
+    private sealed class ChatPathComparer : IEqualityComparer<(string ChatId, string Path)>
+    {
+        public static ChatPathComparer Instance { get; } = new();
+
+        public bool Equals((string ChatId, string Path) x, (string ChatId, string Path) y) =>
+            string.Equals(x.ChatId, y.ChatId, StringComparison.Ordinal)
+            && string.Equals(x.Path, y.Path, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string ChatId, string Path) obj) =>
+            HashCode.Combine(
+                StringComparer.Ordinal.GetHashCode(obj.ChatId),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Path));
     }
 
     private async Task HandOffMentionsAsync(string groupId, string sourceMessageId, string sourceOperationId, string fullReply)

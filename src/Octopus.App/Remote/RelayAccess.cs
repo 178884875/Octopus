@@ -52,6 +52,7 @@ public sealed class RelayAccess : IRelayGate
     public Task<RelayDeviceLogin> BeginSignInAsync(string deviceName, CancellationToken cancellationToken = default) => _session.BeginSignInAsync(deviceName, cancellationToken);
     public Task<RelaySignInResult> CompleteSignInAsync(RelayDeviceLogin login, CancellationToken cancellationToken = default) => _session.CompleteSignInAsync(login, cancellationToken);
     public Task SignInWithKeyAsync(string accessKey, string deviceName, CancellationToken cancellationToken = default) => _session.SignInWithKeyAsync(accessKey, deviceName, cancellationToken);
+    public Task EnrollCloudAsync(string enrollToken, string? deviceName = null, CancellationToken cancellationToken = default) => _session.EnrollCloudAsync(enrollToken, deviceName, cancellationToken);
     public Task SignOutAsync() => _session.SignOutAsync();
     /// <summary>See <see cref="RelaySession.KeepFreshAsync"/>.</summary>
     public Task KeepFreshAsync(TimeSpan period, CancellationToken cancellationToken) => _session.KeepFreshAsync(period, cancellationToken);

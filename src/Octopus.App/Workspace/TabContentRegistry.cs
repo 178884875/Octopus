@@ -208,9 +208,10 @@ public sealed class TabContentRegistry(
             ProjectItemKind.File => new FileTabView { DataContext = new FileTabViewModel(item, files, settings, dialogs: dialogs) },
             // Resolved here, not injected: the plugin workbench needs the item opener, which needs this registry's peers.
             ProjectItemKind.Plugin => new PluginViewTab(project, item, services.GetRequiredService<PluginWorkbench>(), services.GetRequiredService<IProjectService>()),
-            // A project on another computer: the tab mirrors the terminal that computer runs, and owns nothing here.
+            // A project on another computer or Cloud: GUI conversations mirror via acp/*; terminals mirror via session/*.
             _ when ProjectLocation.IsOnRemoteHost(project) && remote is not null =>
-                new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(project, item), settings) { IsMirror = true } },
+                TryCreateRemoteAgentGui(project, item)
+                ?? new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(project, item), settings) { IsMirror = true } },
             // Local ACP-capable agent opened in GUI surface: structured Style A conversation view.
             ProjectItemKind.Agent when TryCreateAgentGui(project, item, out createdAgentModel) is { } guiTab => guiTab,
             _ => new TerminalTabView
@@ -231,6 +232,22 @@ public sealed class TabContentRegistry(
             _controls[item.Id] = new ControlEntry(control, createdAgentModel);
         }
         return control;
+    }
+
+    private Control? TryCreateRemoteAgentGui(Project project, ProjectItem item)
+    {
+        if (remote is null || item.Kind != ProjectItemKind.Agent || item.Surface != AgentSurface.Gui)
+        {
+            return null;
+        }
+        var vm = new RemoteAgentGuiTabViewModel(
+            project,
+            item,
+            remote.Runtime,
+            services.GetService<IItemOpener>(),
+            services.GetService<IPickerService>(),
+            isCloudHost: project.RemoteHost is { } hostId && remote.IsCloudHost(hostId));
+        return new RemoteAgentGuiTabView { DataContext = vm };
     }
 
     private Control? TryCreateAgentGui(Project project, ProjectItem item, out AgentGuiTabViewModel? createdModel)
@@ -314,6 +331,23 @@ public sealed class TabContentRegistry(
                 return entry.Control as ITabContent;
             }
             return _detached.TryGetValue(itemId, out var model) ? new DetachedAgent(model) : null;
+        }
+    }
+
+    public IReadOnlyList<AgentGuiTabViewModel> GetOpenAgentGuis()
+    {
+        lock (_gate)
+        {
+            var result = new List<AgentGuiTabViewModel>(_controls.Count + _detached.Count);
+            foreach (var entry in _controls.Values)
+            {
+                if (entry.Control is AgentGuiTabView { DataContext: AgentGuiTabViewModel vm }) result.Add(vm);
+            }
+            foreach (var detached in _detached.Values)
+            {
+                result.Add(detached);
+            }
+            return result;
         }
     }
 

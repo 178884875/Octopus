@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:vm="using:Octopus.App.Bots"
@@ -249,24 +250,24 @@
 
         <!-- Row 3: Two-column Computer (Host) + Agent selectors (matches Orca layout) -->
         <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-            <arc:Select x:Name="HostSelect" Size="Small" AutoScrollToSelectedItem="False"
-                        Label="{l:AppLangResource BotDialogHostLabel}"
-                        ItemsSource="{Binding HostOptions}"
-                        SelectedValue="{Binding SelectedHostKey, Mode=TwoWay}" />
-            <arc:Select x:Name="AgentSelect" Grid.Column="1" Size="Small" AutoScrollToSelectedItem="False"
-                        Label="{l:AppLangResource BotDialogAgentLabel}"
-                        Placeholder="{l:AppLangResource NoAgentsFound}"
-                        IsEnabled="{Binding HasAgents}"
-                        ItemsSource="{Binding AgentOptions}"
-                        SelectedValue="{Binding SelectedAgentId, Mode=TwoWay}" />
+            <common:SearchableSelect x:Name="HostSelect" EnableSearch="True"
+                                     Label="{l:AppLangResource BotDialogHostLabel}"
+                                     ItemsSource="{Binding HostOptions}"
+                                     SelectedValue="{Binding SelectedHostKey, Mode=TwoWay}" />
+            <common:SearchableSelect x:Name="AgentSelect" Grid.Column="1" EnableSearch="True"
+                                     Label="{l:AppLangResource BotDialogAgentLabel}"
+                                     Placeholder="{l:AppLangResource NoAgentsFound}"
+                                     IsEnabled="{Binding HasAgents}"
+                                     ItemsSource="{Binding AgentOptions}"
+                                     SelectedValue="{Binding SelectedAgentId, Mode=TwoWay}" />
         </Grid>
 
-        <!-- Row 3b: Optional Default Model selector (shown when the selected agent supports models) -->
-        <arc:Select x:Name="ModelSelect" Size="Small" AutoScrollToSelectedItem="False"
-                    IsVisible="{Binding HasModelOptions}"
-                    Label="{l:AppLangResource BotSettingsDefaultModel}"
-                    ItemsSource="{Binding ModelOptions}"
-                    SelectedValue="{Binding SelectedModelId, Mode=TwoWay}" />
+        <!-- Row 3b: Optional Default Model selector (searchable + provider-tag grouped + adaptive popup width) -->
+        <common:SearchableSelect x:Name="ModelSelect" EnableSearch="True" GroupByTag="True" ShowModelIcons="True"
+                                 IsVisible="{Binding HasModelOptions}"
+                                 Label="{l:AppLangResource BotSettingsDefaultModel}"
+                                 ItemsSource="{Binding ModelOptions}"
+                                 SelectedValue="{Binding SelectedModelId, Mode=TwoWay}" />
 
         <!-- Row 4: Compact starter templates -->
         <StackPanel Spacing="6">

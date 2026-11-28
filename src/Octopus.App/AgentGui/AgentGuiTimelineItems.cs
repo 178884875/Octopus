@@ -8,8 +8,11 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Protocol;
+using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.Ticker;
+using StreamMark.Avalonia;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 
@@ -47,7 +50,11 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         }
     }
 
+    private const int CollapsedPreviewMaxChars = 1600;
+    private const int CollapsedPreviewMaxLines = 14;
+
     private string _displaySource = "";
+    private string? _collapsedPreview;
 
     public string Text { get; private set; }
 
@@ -60,8 +67,23 @@ public sealed partial class UserTurnItem : AgentTimelineItem
     [ObservableProperty]
     public partial bool IsExpanded { get; set; }
 
-    /// <summary>Display text shown in the timeline (full text; visual clamping is handled by <see cref="ExpandableContent"/>).</summary>
+    /// <summary>Full display text (without mention context block).</summary>
     public string DisplayText => _displaySource;
+
+    /// <summary>
+    /// Text bound to the visual <c>SelectableTextBlock</c>. When collapsed and very long (e.g. multi-KB pasted logs),
+    /// bounds shaping to ~14 lines so <see cref="ExpandableContent"/> still detects 8-line overflow cleanly while
+    /// avoiding a massive Skia <c>TextLayout</c> until the user clicks Expand.
+    /// </summary>
+    public string VisibleText => IsExpanded || _collapsedPreview is null ? _displaySource : _collapsedPreview;
+
+    partial void OnIsExpandedChanged(bool value)
+    {
+        if (_collapsedPreview is not null)
+        {
+            OnPropertyChanged(nameof(VisibleText));
+        }
+    }
 
     /// <summary>Message id from a replayed <c>user_message_chunk</c>, used to stitch chunks together.</summary>
     public string? MessageId { get; init; }
@@ -77,6 +99,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         OnPropertyChanged(nameof(IsRegularUserMessage));
         OnPropertyChanged(nameof(CollabHeader));
         OnPropertyChanged(nameof(DisplayText));
+        OnPropertyChanged(nameof(VisibleText));
         OnPropertyChanged(nameof(CanReuse));
     }
 
@@ -97,13 +120,33 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             IsCollabMessage = true;
             CollabHeader = envelope.RawHeader;
             _displaySource = envelope.Body.Length > 0 ? envelope.Body : envelope.RawHeader;
+            _collapsedPreview = BuildCollapsedPreview(_displaySource);
             return;
         }
 
         IsCollabMessage = false;
         CollabHeader = "";
         _displaySource = StripMentionContextBlock(Text);
+        _collapsedPreview = BuildCollapsedPreview(_displaySource);
         if (!ReferenceEquals(_displaySource, Text)) RestoreMentionChips();
+    }
+
+    private static string? BuildCollapsedPreview(string text)
+    {
+        if (text.Length <= CollapsedPreviewMaxChars) return null;
+        var limit = Math.Min(text.Length, CollapsedPreviewMaxChars);
+        var lines = 1;
+        var cut = limit;
+        for (var i = 0; i < limit; i++)
+        {
+            if (text[i] == '\n' && ++lines > CollapsedPreviewMaxLines)
+            {
+                cut = i;
+                break;
+            }
+        }
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1])) cut--;
+        return string.Concat(text.AsSpan(0, cut), "\n…");
     }
 
     /// <summary>The prompt as the person wrote it: without the <c>&lt;octopus-mentions&gt;</c> block a replayed turn carries.</summary>
@@ -144,6 +187,53 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             }));
         }
         OnPropertyChanged(nameof(HasAttachments));
+    }
+
+    internal void SyncFromRemote(string text, IReadOnlyList<string>? attachmentNames)
+    {
+        if (!string.Equals(Text, text, StringComparison.Ordinal))
+        {
+            Text = text;
+            ParseCollabMetadata();
+            OnPropertyChanged(nameof(Text));
+            OnPropertyChanged(nameof(IsCollabMessage));
+            OnPropertyChanged(nameof(IsRegularUserMessage));
+            OnPropertyChanged(nameof(CollabHeader));
+            OnPropertyChanged(nameof(DisplayText));
+            OnPropertyChanged(nameof(VisibleText));
+            OnPropertyChanged(nameof(CanReuse));
+        }
+
+        var nextNames = attachmentNames ?? [];
+        var sameAttachments = Attachments.Count == nextNames.Count;
+        if (sameAttachments)
+        {
+            for (var i = 0; i < nextNames.Count; i++)
+            {
+                if (!string.Equals(Attachments[i].Label, nextNames[i], StringComparison.Ordinal))
+                {
+                    sameAttachments = false;
+                    break;
+                }
+            }
+        }
+        if (!sameAttachments)
+        {
+            Attachments.Clear();
+            foreach (var name in nextNames)
+            {
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var ext = Path.GetExtension(name).ToLowerInvariant();
+                var kind = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" ? "image" : "file";
+                Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
+                {
+                    Kind = kind,
+                    Path = name,
+                    DisplayName = name,
+                }));
+            }
+            OnPropertyChanged(nameof(HasAttachments));
+        }
     }
 
 }
@@ -239,6 +329,12 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
     private string _singleLineCommandPreview = "";
     private string? _scriptLanguage;
 
+    // Compact diff backing store: DiffLines is populated lazily ONLY when IsExpanded == true to save memory.
+    private bool _hasDiff;
+    private List<AcpToolDiff>? _rawDiffs;
+    private List<string>? _remoteDiffLines;
+    private bool _diffLinesMaterialized;
+
     public ToolCallItemViewModel(
         string toolCallId,
         Action<string>? openFile = null,
@@ -277,7 +373,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
     public bool IsCompleted => Status == "completed" && !HasFailedExit;
     public bool IsFailed => Status == "failed" || HasFailedExit;
     public bool HasFailedExit => ExitCode.HasValue && ExitCode.Value != 0;
-    public bool HasDiff => DiffLines.Count > 0;
+    public bool HasDiff => _hasDiff;
     public bool HasAddedStats => AddedLines > 0;
     public bool HasRemovedStats => RemovedLines > 0;
     public string AddedStatsText => $"+{AddedLines}";
@@ -318,7 +414,14 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
             var parts = new List<string>(5);
             if (!string.IsNullOrWhiteSpace(CommandText)) parts.Add($"$ {CommandText}");
             else if (!string.IsNullOrWhiteSpace(InputSummary)) parts.Add(InputSummary!);
-            if (DiffLines.Count > 0) parts.Add(string.Join("\n", DiffLines.Select(l => $"{l.Prefix}{l.Text}")));
+            if (DiffLines.Count > 0)
+            {
+                parts.Add(string.Join("\n", DiffLines.Select(l => $"{l.Prefix}{l.Text}")));
+            }
+            else if (_hasDiff && GetRemoteDiffLines(MaxDiffLines) is { Count: > 0 } rawLines)
+            {
+                parts.Add(string.Join("\n", rawLines));
+            }
             if (!string.IsNullOrWhiteSpace(Stdout)) parts.Add(Stdout!);
             if (!string.IsNullOrWhiteSpace(Stderr)) parts.Add(Stderr!);
             if (!string.IsNullOrWhiteSpace(OutputText)) parts.Add(OutputText);
@@ -326,12 +429,68 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Formats compact wire diff lines for remote sync without forcing Avalonia <see cref="DiffLines"/> materialization
+    /// while the tool step is collapsed.
+    /// </summary>
+    internal List<string>? GetRemoteDiffLines(int maxLines)
+    {
+        if (!_hasDiff) return null;
+        if (_remoteDiffLines is { Count: > 0 } remote)
+        {
+            return remote.Count <= maxLines ? [.. remote] : remote.Take(maxLines).ToList();
+        }
+        if (DiffLines.Count > 0)
+        {
+            return DiffLines.Take(maxLines).Select(l => l.Prefix + l.Text).ToList();
+        }
+        if (_rawDiffs is { Count: > 0 } diffs)
+        {
+            var built = BuildDiffViewModels(diffs, maxLines, out _, out _);
+            return built.Count > 0 ? built.Select(l => l.Prefix + l.Text).ToList() : null;
+        }
+        return null;
+    }
+
     partial void OnIsExpandedChanged(bool value)
     {
         if (value)
         {
+            EnsureDiffLinesMaterialized();
             OnPropertyChanged(nameof(CopyableOutput));
         }
+        else if (_diffLinesMaterialized || DiffLines.Count > 0)
+        {
+            DiffLines.Clear();
+            _diffLinesMaterialized = false;
+        }
+    }
+
+    private void EnsureDiffLinesMaterialized()
+    {
+        if (!_hasDiff)
+        {
+            if (DiffLines.Count > 0) DiffLines.Clear();
+            _diffLinesMaterialized = false;
+            return;
+        }
+        if (_diffLinesMaterialized) return;
+
+        List<DiffLineViewModel> next;
+        if (_rawDiffs is { Count: > 0 } diffs)
+        {
+            next = BuildDiffViewModels(diffs, MaxDiffLines, out _, out _);
+        }
+        else if (_remoteDiffLines is { Count: > 0 } remote)
+        {
+            next = BuildDiffViewModelsFromRemote(remote);
+        }
+        else
+        {
+            next = [];
+        }
+        ReconcileCollection(DiffLines, next);
+        _diffLinesMaterialized = true;
     }
 
     partial void OnCommandTextChanged(string? value)
@@ -482,29 +641,48 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
 
         if (update.Diffs.Count > 0)
         {
-            DiffLines.Clear();
-            var added = 0;
-            var removed = 0;
-            var remainingBudget = MaxDiffLines;
-            var overflowLines = 0;
-            foreach (var diff in update.Diffs)
+            for (var i = 0; i < update.Diffs.Count; i++)
             {
-                if (string.IsNullOrEmpty(PrimaryPath) && !string.IsNullOrEmpty(diff.Path))
+                if (string.IsNullOrEmpty(PrimaryPath) && !string.IsNullOrEmpty(update.Diffs[i].Path))
                 {
-                    PrimaryPath = diff.Path;
+                    PrimaryPath = update.Diffs[i].Path;
                     pathChanged = true;
                 }
-                var lines = BuildSimpleDiff(diff.OldText, diff.NewText, remainingBudget, ref added, ref removed, ref overflowLines);
-                foreach (var l in lines) DiffLines.Add(l);
-                remainingBudget = Math.Max(0, MaxDiffLines - DiffLines.Count);
             }
-            if (overflowLines > 0)
+
+            if (!DiffListsEqual(_rawDiffs, update.Diffs))
             {
-                DiffLines.Add(new DiffLineViewModel(" ", $"… ({overflowLines} more lines)", false, false));
+                _rawDiffs = [.. update.Diffs];
+                _remoteDiffLines = null;
+                _diffLinesMaterialized = false;
+
+                int added;
+                int removed;
+                bool hasAny;
+                if (IsExpanded)
+                {
+                    var nextDiffLines = BuildDiffViewModels(_rawDiffs, MaxDiffLines, out added, out removed);
+                    hasAny = nextDiffLines.Count > 0;
+                    ReconcileCollection(DiffLines, nextDiffLines);
+                    _diffLinesMaterialized = true;
+                }
+                else
+                {
+                    ComputeDiffStats(_rawDiffs, out added, out removed, out hasAny);
+                }
+
+                if (_hasDiff != hasAny || AddedLines != added || RemovedLines != removed)
+                {
+                    _hasDiff = hasAny;
+                    AddedLines = added;
+                    RemovedLines = removed;
+                    diffChanged = true;
+                }
+                else if (hasAny)
+                {
+                    diffChanged = true;
+                }
             }
-            AddedLines = added;
-            RemovedLines = removed;
-            diffChanged = true;
         }
 
         if (wasRunning && !IsRunning && _startedTimestamp != 0 && _elapsedSeconds is null)
@@ -581,6 +759,114 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(CopyableOutput));
         }
+    }
+
+    internal void SyncFromRemote(Octopus.Remote.Protocol.AcpToolMessage message)
+    {
+        var kindChanged = false;
+        var titleChanged = false;
+        var statusChanged = false;
+        var commandChanged = false;
+        var outputChanged = false;
+        var exitChanged = false;
+        var pathChanged = false;
+        var diffChanged = false;
+
+        var nextKind = string.IsNullOrWhiteSpace(message.Kind) ? "other" : message.Kind;
+        if (!string.Equals(Kind, nextKind, StringComparison.Ordinal)) { Kind = nextKind; kindChanged = true; }
+
+        var nextTitle = message.Title ?? "";
+        if (!string.Equals(Title, nextTitle, StringComparison.Ordinal)) { Title = nextTitle; titleChanged = true; }
+
+        var nextStatus = string.IsNullOrWhiteSpace(message.Status) ? "in_progress" : message.Status;
+        if (!string.Equals(Status, nextStatus, StringComparison.Ordinal)) { Status = nextStatus; statusChanged = true; }
+
+        var nextCommand = string.IsNullOrWhiteSpace(message.Command) ? null : message.Command;
+        if (!string.Equals(CommandText, nextCommand, StringComparison.Ordinal)) { CommandText = nextCommand; commandChanged = true; }
+
+        var nextPath = string.IsNullOrWhiteSpace(message.Path) ? null : message.Path;
+        if (!string.Equals(PrimaryPath, nextPath, StringComparison.Ordinal)) { PrimaryPath = nextPath; pathChanged = true; }
+
+        if (ExitCode != message.ExitCode) { ExitCode = message.ExitCode; exitChanged = true; }
+
+        var nextOutput = message.Output ?? "";
+        if (!string.Equals(OutputText, nextOutput, StringComparison.Ordinal)) { OutputText = nextOutput; outputChanged = true; }
+
+        var incomingDiff = message.Diff is { Count: > 0 } ? message.Diff : null;
+        var remoteDiffChanged = !StringListsEqual(_remoteDiffLines, incomingDiff);
+        if (remoteDiffChanged)
+        {
+            _rawDiffs = null;
+            _remoteDiffLines = incomingDiff is not null ? [.. incomingDiff] : null;
+            _hasDiff = _remoteDiffLines is { Count: > 0 };
+            _diffLinesMaterialized = false;
+            if (IsExpanded)
+            {
+                EnsureDiffLinesMaterialized();
+            }
+            else if (DiffLines.Count > 0)
+            {
+                DiffLines.Clear();
+            }
+        }
+        if (remoteDiffChanged || AddedLines != message.Added || RemovedLines != message.Removed)
+        {
+            AddedLines = message.Added;
+            RemovedLines = message.Removed;
+            diffChanged = true;
+        }
+
+        if (kindChanged || titleChanged || commandChanged || pathChanged) OnPropertyChanged(nameof(DisplayTitle));
+        if (statusChanged || exitChanged)
+        {
+            OnPropertyChanged(nameof(IsRunning));
+            OnPropertyChanged(nameof(IsCompleted));
+            OnPropertyChanged(nameof(IsFailed));
+            OnPropertyChanged(nameof(HasFailedExit));
+            OnPropertyChanged(nameof(StatusText));
+        }
+        if (diffChanged)
+        {
+            OnPropertyChanged(nameof(HasDiff));
+            OnPropertyChanged(nameof(HasAddedStats));
+            OnPropertyChanged(nameof(HasRemovedStats));
+            OnPropertyChanged(nameof(AddedStatsText));
+            OnPropertyChanged(nameof(RemovedStatsText));
+            OnPropertyChanged(nameof(DiffStatsText));
+        }
+        if (commandChanged)
+        {
+            OnPropertyChanged(nameof(HasCommand));
+            OnPropertyChanged(nameof(CommandLineCount));
+            OnPropertyChanged(nameof(IsLargeCommand));
+            OnPropertyChanged(nameof(IsCompactCommand));
+            OnPropertyChanged(nameof(ScriptLanguage));
+            OnPropertyChanged(nameof(HasScriptLanguage));
+            OnPropertyChanged(nameof(LinesBadgeText));
+            OnPropertyChanged(nameof(ShowLinesBadge));
+            OnPropertyChanged(nameof(LinesCollapsedText));
+            OnPropertyChanged(nameof(SingleLineCommandPreview));
+            OnPropertyChanged(nameof(CanOpenScriptPreview));
+            OnPropertyChanged(nameof(HasInputSummary));
+        }
+        if (outputChanged)
+        {
+            OnPropertyChanged(nameof(HasOutputText));
+        }
+        if (exitChanged)
+        {
+            OnPropertyChanged(nameof(HasExitCode));
+            OnPropertyChanged(nameof(ExitCodeText));
+        }
+        if (diffChanged || commandChanged || outputChanged || statusChanged)
+        {
+            OnPropertyChanged(nameof(HasDetails));
+            OnPropertyChanged(nameof(CanExpand));
+            OnPropertyChanged(nameof(IsRunningWithoutOutput));
+        }
+        if (pathChanged) OnPropertyChanged(nameof(CanOpenFile));
+        if (pathChanged || diffChanged || kindChanged) OnPropertyChanged(nameof(CanOpenDiff));
+        if (IsExpanded && (commandChanged || diffChanged || outputChanged)) OnPropertyChanged(nameof(CopyableOutput));
     }
 
     internal static string FormatShortDuration(double seconds) =>
@@ -672,6 +958,109 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         return lines.Count > 0 ? string.Join("\n", lines) : null;
     }
 
+    private static bool DiffListsEqual(List<AcpToolDiff>? existing, IReadOnlyList<AcpToolDiff> incoming)
+    {
+        if (existing is null || existing.Count != incoming.Count) return false;
+        for (var i = 0; i < existing.Count; i++)
+        {
+            if (!string.Equals(existing[i].Path, incoming[i].Path, StringComparison.Ordinal)
+                || !string.Equals(existing[i].OldText, incoming[i].OldText, StringComparison.Ordinal)
+                || !string.Equals(existing[i].NewText, incoming[i].NewText, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool StringListsEqual(List<string>? existing, IReadOnlyList<string>? incoming)
+    {
+        var existingCount = existing?.Count ?? 0;
+        var incomingCount = incoming?.Count ?? 0;
+        if (existingCount != incomingCount) return false;
+        for (var i = 0; i < existingCount; i++)
+        {
+            if (!string.Equals(existing![i], incoming![i], StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
+
+    private static void ComputeDiffStats(IReadOnlyList<AcpToolDiff> diffs, out int added, out int removed, out bool hasAny)
+    {
+        added = 0;
+        removed = 0;
+        hasAny = false;
+        for (var i = 0; i < diffs.Count; i++)
+        {
+            var oldLines = SplitLinesNormalized(diffs[i].OldText);
+            var newLines = SplitLinesNormalized(diffs[i].NewText);
+            var prefix = 0;
+            while (prefix < oldLines.Length && prefix < newLines.Length && oldLines[prefix] == newLines[prefix]) prefix++;
+            var suffix = 0;
+            while (suffix < oldLines.Length - prefix
+                && suffix < newLines.Length - prefix
+                && oldLines[oldLines.Length - 1 - suffix] == newLines[newLines.Length - 1 - suffix])
+            {
+                suffix++;
+            }
+            var oldChanged = oldLines.Length - suffix - prefix;
+            var newChanged = newLines.Length - suffix - prefix;
+            removed += oldChanged;
+            added += newChanged;
+            if (oldLines.Length > 0 || newLines.Length > 0) hasAny = true;
+        }
+    }
+
+    private static List<DiffLineViewModel> BuildDiffViewModels(IReadOnlyList<AcpToolDiff> diffs, int maxLines, out int added, out int removed)
+    {
+        var result = new List<DiffLineViewModel>(Math.Min(maxLines + 1, 32));
+        added = 0;
+        removed = 0;
+        var remainingBudget = maxLines;
+        var overflowLines = 0;
+        for (var i = 0; i < diffs.Count; i++)
+        {
+            var lines = BuildSimpleDiff(diffs[i].OldText, diffs[i].NewText, remainingBudget, ref added, ref removed, ref overflowLines);
+            result.AddRange(lines);
+            remainingBudget = Math.Max(0, maxLines - result.Count);
+        }
+        if (overflowLines > 0)
+        {
+            result.Add(new DiffLineViewModel(" ", $"… ({overflowLines} more lines)", false, false));
+        }
+        return result;
+    }
+
+    private static List<DiffLineViewModel> BuildDiffViewModelsFromRemote(IReadOnlyList<string> lines)
+    {
+        var result = new List<DiffLineViewModel>(lines.Count);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var raw = lines[i];
+            if (string.IsNullOrEmpty(raw))
+            {
+                result.Add(new DiffLineViewModel(" ", "", false, false));
+            }
+            else if (raw[0] == '+')
+            {
+                result.Add(new DiffLineViewModel("+", raw[1..], true, false));
+            }
+            else if (raw[0] == '-')
+            {
+                result.Add(new DiffLineViewModel("-", raw[1..], false, true));
+            }
+            else if (raw[0] == ' ')
+            {
+                result.Add(new DiffLineViewModel(" ", raw[1..], false, false));
+            }
+            else
+            {
+                result.Add(new DiffLineViewModel(" ", raw, false, false));
+            }
+        }
+        return result;
+    }
+
     private static List<DiffLineViewModel> BuildSimpleDiff(
         string? oldText,
         string newText,
@@ -738,6 +1127,31 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         return result;
     }
 
+    private static bool ReconcileCollection(ObservableCollection<DiffLineViewModel> target, List<DiffLineViewModel> next)
+    {
+        var changed = false;
+        var shared = Math.Min(target.Count, next.Count);
+        for (var i = 0; i < shared; i++)
+        {
+            if (target[i] != next[i])
+            {
+                target[i] = next[i];
+                changed = true;
+            }
+        }
+        while (target.Count > next.Count)
+        {
+            target.RemoveAt(target.Count - 1);
+            changed = true;
+        }
+        for (var i = shared; i < next.Count; i++)
+        {
+            target.Add(next[i]);
+            changed = true;
+        }
+        return changed;
+    }
+
     private static string[] SplitLinesNormalized(string? text)
     {
         if (string.IsNullOrEmpty(text)) return [];
@@ -774,6 +1188,16 @@ public sealed partial class WorkStepViewModel : ObservableObject
     private double? _thoughtElapsedSeconds;
     private ObservableCollection<PlanEntryViewModel>? _planEntries;
     private string? _planMarkdown;
+    private Action<string, string>? _openPlanPreview;
+    private bool _lastRunning;
+    private bool _lastFailed;
+    private string _lastVerb = "";
+    private string _lastTarget = "";
+    private int _lastAdded;
+    private int _lastRemoved;
+    private string _lastMeta = "";
+    private bool _lastCanExpand;
+    private bool _hasNonWhitespaceThought;
 
     private WorkStepViewModel(WorkStepKind stepKind, long startedTimestamp = 0)
     {
@@ -787,14 +1211,21 @@ public sealed partial class WorkStepViewModel : ObservableObject
         {
             MessageId = messageId,
             _isThoughtActive = isActive,
+            _hasNonWhitespaceThought = !string.IsNullOrWhiteSpace(initialText),
         };
         if (isActive)
         {
             step._thoughtBuffer = new StringBuilder(Math.Max(256, initialText.Length));
-            step._thoughtBuffer.Append(initialText);
+            var bounded = initialText.Length <= MaxThoughtChars ? initialText : initialText[..MaxThoughtChars];
+            step._thoughtBuffer.Append(bounded);
+            step._thoughtText = "";
+            step._thoughtPreview = BuildThoughtPreview(step._thoughtBuffer);
         }
-        step._thoughtText = ToolCallItemViewModel.TruncateOutput(initialText, MaxThoughtChars);
-        step._thoughtPreview = BuildThoughtPreview(step._thoughtText);
+        else
+        {
+            step._thoughtText = ToolCallItemViewModel.TruncateOutput(initialText, MaxThoughtChars);
+            step._thoughtPreview = BuildThoughtPreview(step._thoughtText);
+        }
         return step;
     }
 
@@ -809,11 +1240,18 @@ public sealed partial class WorkStepViewModel : ObservableObject
         };
     }
 
-    public static WorkStepViewModel CreateTool(ToolCallItemViewModel tool) =>
-        new(WorkStepKind.Tool) { Tool = tool };
+    public static WorkStepViewModel CreateTool(ToolCallItemViewModel tool)
+    {
+        var step = new WorkStepViewModel(WorkStepKind.Tool) { Tool = tool };
+        step.CaptureToolSnapshot();
+        return step;
+    }
 
-    public static WorkStepViewModel CreatePlan(ObservableCollection<PlanEntryViewModel> entries, string? markdown) =>
-        new(WorkStepKind.Plan) { _planEntries = entries, _planMarkdown = markdown };
+    public static WorkStepViewModel CreatePlan(
+        ObservableCollection<PlanEntryViewModel> entries,
+        string? markdown,
+        Action<string, string>? openPlanPreview = null) =>
+        new(WorkStepKind.Plan) { _planEntries = entries, _planMarkdown = markdown, _openPlanPreview = openPlanPreview };
 
     public WorkStepKind StepKind { get; }
     public string? MessageId { get; internal set; }
@@ -837,11 +1275,60 @@ public sealed partial class WorkStepViewModel : ObservableObject
     public bool IsFailed => StepKind == WorkStepKind.Tool && Tool!.IsFailed;
     public bool IsCompleted => !IsRunning && !IsFailed;
 
-    public string ThoughtText => _thoughtText;
+    public string ThoughtText
+    {
+        get
+        {
+            if (_thoughtBuffer is not null && _thoughtText.Length != _thoughtBuffer.Length)
+            {
+                _thoughtText = _thoughtBuffer.ToString();
+            }
+            return _thoughtText;
+        }
+    }
     public string NoteText => _noteText;
     public int ThoughtCharLength => _thoughtBuffer?.Length ?? _thoughtText.Length;
     public bool HasPlanEntries => _planEntries is { Count: > 0 };
     public bool HasPlanMarkdown => !string.IsNullOrWhiteSpace(_planMarkdown);
+    public bool HasPlanContent => HasPlanEntries || HasPlanMarkdown;
+
+    /// <summary>Full Markdown representation of this plan step (used for Copy and Expanded Plan Document Reader).</summary>
+    public string CopyablePlanMarkdown
+    {
+        get
+        {
+            var hasMd = !string.IsNullOrWhiteSpace(_planMarkdown);
+            var hasEntries = _planEntries is { Count: > 0 };
+            if (!hasMd && !hasEntries) return "";
+            if (hasMd && !hasEntries) return _planMarkdown!.Trim();
+            var sb = new StringBuilder();
+            if (hasEntries)
+            {
+                for (var i = 0; i < _planEntries!.Count; i++)
+                {
+                    var e = _planEntries[i];
+                    var mark = e.IsCompleted ? "x" : e.IsInProgress ? "~" : " ";
+                    sb.Append("- [").Append(mark).Append("] ").AppendLine(e.Content);
+                }
+            }
+            if (hasMd)
+            {
+                if (sb.Length > 0) sb.AppendLine();
+                sb.Append(_planMarkdown!.Trim());
+            }
+            return sb.ToString().TrimEnd();
+        }
+    }
+
+    [RelayCommand]
+    private void OpenPlanPreview() => TryOpenPlanPreview();
+
+    internal bool TryOpenPlanPreview()
+    {
+        if (_openPlanPreview is null || !HasPlanContent) return false;
+        _openPlanPreview(AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle), CopyablePlanMarkdown);
+        return true;
+    }
 
     public string StatusMark => IsFailed ? "✕" : IsExpanded ? "▾" : "·";
 
@@ -928,7 +1415,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
 
     public bool CanExpand => StepKind switch
     {
-        WorkStepKind.Thought => !string.IsNullOrWhiteSpace(_thoughtText),
+        WorkStepKind.Thought => _hasNonWhitespaceThought,
         WorkStepKind.Text => !string.IsNullOrWhiteSpace(_noteText),
         WorkStepKind.Plan => HasPlanEntries || HasPlanMarkdown,
         _ => Tool?.CanExpand ?? false,
@@ -943,6 +1430,11 @@ public sealed partial class WorkStepViewModel : ObservableObject
         {
             Tool.IsExpanded = value;
         }
+        if (value && StepKind == WorkStepKind.Thought && _thoughtBuffer is not null && _thoughtText.Length != _thoughtBuffer.Length)
+        {
+            _thoughtText = _thoughtBuffer.ToString();
+            OnPropertyChanged(nameof(ThoughtText));
+        }
         OnPropertyChanged(nameof(StatusMark));
         OnPropertyChanged(nameof(ExpandedDetail));
     }
@@ -956,19 +1448,90 @@ public sealed partial class WorkStepViewModel : ObservableObject
     internal void AppendThought(string delta)
     {
         if (string.IsNullOrEmpty(delta)) return;
+        var prevPreview = _thoughtPreview;
+        var prevCanExpand = CanExpand;
+        var prevMeta = MetaText;
+        var prevHasMeta = HasMeta;
+
         _thoughtBuffer ??= new StringBuilder(_thoughtText, Math.Max(256, _thoughtText.Length + delta.Length));
         if (_thoughtBuffer.Length < MaxThoughtChars)
         {
             var remaining = MaxThoughtChars - _thoughtBuffer.Length;
             _thoughtBuffer.Append(delta.Length <= remaining ? delta : delta[..remaining]);
         }
-        _thoughtText = _thoughtBuffer.ToString();
-        _thoughtPreview = BuildThoughtPreview(_thoughtText);
-        OnPropertyChanged(nameof(ThoughtText));
-        OnPropertyChanged(nameof(Target));
-        OnPropertyChanged(nameof(CanExpand));
-        OnPropertyChanged(nameof(MetaText));
-        OnPropertyChanged(nameof(HasMeta));
+        if (!_hasNonWhitespaceThought && !string.IsNullOrWhiteSpace(delta))
+        {
+            _hasNonWhitespaceThought = true;
+        }
+
+        // Compute the 1-line ticker preview directly from the StringBuilder tail without allocating
+        // a full string copy on every streamed delta while collapsed (zero LOH churn).
+        _thoughtPreview = BuildThoughtPreview(_thoughtBuffer);
+        if (IsExpanded)
+        {
+            _thoughtText = _thoughtBuffer.ToString();
+            OnPropertyChanged(nameof(ThoughtText));
+        }
+        if (!string.Equals(prevPreview, _thoughtPreview, StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(Target));
+        }
+        if (prevCanExpand != CanExpand)
+        {
+            OnPropertyChanged(nameof(CanExpand));
+        }
+        var nextMeta = MetaText;
+        if (!string.Equals(prevMeta, nextMeta, StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(MetaText));
+        }
+        if (prevHasMeta != HasMeta)
+        {
+            OnPropertyChanged(nameof(HasMeta));
+        }
+    }
+
+    internal void SyncThoughtFromRemote(string text, bool isActive)
+    {
+        var prevPreview = _thoughtPreview;
+        var prevCanExpand = CanExpand;
+        var prevMeta = MetaText;
+        var prevHasMeta = HasMeta;
+        var prevRunning = _isThoughtActive;
+
+        var bounded = ToolCallItemViewModel.TruncateOutput(text, MaxThoughtChars);
+        var textChanged = !string.Equals(_thoughtText, bounded, StringComparison.Ordinal);
+        if (textChanged)
+        {
+            _thoughtBuffer = null;
+            _thoughtText = bounded;
+            _hasNonWhitespaceThought = !string.IsNullOrWhiteSpace(bounded);
+            _thoughtPreview = BuildThoughtPreview(_thoughtText);
+            OnPropertyChanged(nameof(ThoughtText));
+        }
+        if (prevRunning != isActive)
+        {
+            _isThoughtActive = isActive;
+            OnPropertyChanged(nameof(IsRunning));
+            OnPropertyChanged(nameof(IsCompleted));
+        }
+        if (!string.Equals(prevPreview, _thoughtPreview, StringComparison.Ordinal)) OnPropertyChanged(nameof(Target));
+        if (prevCanExpand != CanExpand) OnPropertyChanged(nameof(CanExpand));
+        if (!string.Equals(prevMeta, MetaText, StringComparison.Ordinal)) OnPropertyChanged(nameof(MetaText));
+        if (prevHasMeta != HasMeta) OnPropertyChanged(nameof(HasMeta));
+    }
+
+    internal void SyncNoteFromRemote(string text)
+    {
+        var trimmed = text.Trim();
+        if (string.Equals(_noteText, trimmed, StringComparison.Ordinal)) return;
+        var prevPreview = _notePreview;
+        var prevCanExpand = CanExpand;
+        _noteText = trimmed;
+        _notePreview = BuildTextPreview(trimmed);
+        OnPropertyChanged(nameof(NoteText));
+        if (!string.Equals(prevPreview, _notePreview, StringComparison.Ordinal)) OnPropertyChanged(nameof(Target));
+        if (prevCanExpand != CanExpand) OnPropertyChanged(nameof(CanExpand));
     }
 
     internal void FinishThought()
@@ -1001,23 +1564,81 @@ public sealed partial class WorkStepViewModel : ObservableObject
         }
     }
 
+    private void CaptureToolSnapshot()
+    {
+        _lastRunning = IsRunning;
+        _lastFailed = IsFailed;
+        _lastVerb = Verb;
+        _lastTarget = Target;
+        _lastAdded = Tool?.AddedLines ?? 0;
+        _lastRemoved = Tool?.RemovedLines ?? 0;
+        _lastMeta = MetaText;
+        _lastCanExpand = CanExpand;
+    }
+
     internal void NotifyToolUpdated()
     {
-        OnPropertyChanged(nameof(IsRunning));
-        OnPropertyChanged(nameof(IsCompleted));
-        OnPropertyChanged(nameof(IsFailed));
-        OnPropertyChanged(nameof(StatusMark));
-        OnPropertyChanged(nameof(Verb));
-        OnPropertyChanged(nameof(ActiveVerb));
-        OnPropertyChanged(nameof(DoneVerb));
-        OnPropertyChanged(nameof(Target));
-        OnPropertyChanged(nameof(HasAddedStats));
-        OnPropertyChanged(nameof(HasRemovedStats));
-        OnPropertyChanged(nameof(AddedStatsText));
-        OnPropertyChanged(nameof(RemovedStatsText));
-        OnPropertyChanged(nameof(MetaText));
-        OnPropertyChanged(nameof(HasMeta));
-        OnPropertyChanged(nameof(CanExpand));
+        var running = IsRunning;
+        var failed = IsFailed;
+        var verb = Verb;
+        var target = Target;
+        var added = Tool?.AddedLines ?? 0;
+        var removed = Tool?.RemovedLines ?? 0;
+        var meta = MetaText;
+        var canExpand = CanExpand;
+
+        if (_lastRunning != running)
+        {
+            _lastRunning = running;
+            OnPropertyChanged(nameof(IsRunning));
+            OnPropertyChanged(nameof(IsCompleted));
+            OnPropertyChanged(nameof(StatusMark));
+        }
+        if (_lastFailed != failed)
+        {
+            _lastFailed = failed;
+            OnPropertyChanged(nameof(IsFailed));
+            OnPropertyChanged(nameof(IsCompleted));
+            OnPropertyChanged(nameof(StatusMark));
+        }
+        if (!string.Equals(_lastVerb, verb, StringComparison.Ordinal))
+        {
+            _lastVerb = verb;
+            OnPropertyChanged(nameof(Verb));
+            OnPropertyChanged(nameof(ActiveVerb));
+            OnPropertyChanged(nameof(DoneVerb));
+        }
+        if (!string.Equals(_lastTarget, target, StringComparison.Ordinal))
+        {
+            _lastTarget = target;
+            OnPropertyChanged(nameof(Target));
+        }
+        if (_lastAdded != added)
+        {
+            var had = _lastAdded > 0;
+            _lastAdded = added;
+            if (had != (added > 0)) OnPropertyChanged(nameof(HasAddedStats));
+            OnPropertyChanged(nameof(AddedStatsText));
+        }
+        if (_lastRemoved != removed)
+        {
+            var had = _lastRemoved > 0;
+            _lastRemoved = removed;
+            if (had != (removed > 0)) OnPropertyChanged(nameof(HasRemovedStats));
+            OnPropertyChanged(nameof(RemovedStatsText));
+        }
+        if (!string.Equals(_lastMeta, meta, StringComparison.Ordinal))
+        {
+            var had = _lastMeta.Length > 0;
+            _lastMeta = meta;
+            OnPropertyChanged(nameof(MetaText));
+            if (had != (meta.Length > 0)) OnPropertyChanged(nameof(HasMeta));
+        }
+        if (_lastCanExpand != canExpand)
+        {
+            _lastCanExpand = canExpand;
+            OnPropertyChanged(nameof(CanExpand));
+        }
     }
 
     internal void UpdatePlan(string? markdown)
@@ -1027,6 +1648,8 @@ public sealed partial class WorkStepViewModel : ObservableObject
         OnPropertyChanged(nameof(PlanMarkdown));
         OnPropertyChanged(nameof(HasPlanEntries));
         OnPropertyChanged(nameof(HasPlanMarkdown));
+        OnPropertyChanged(nameof(HasPlanContent));
+        OnPropertyChanged(nameof(CopyablePlanMarkdown));
         OnPropertyChanged(nameof(Target));
         OnPropertyChanged(nameof(CanExpand));
     }
@@ -1049,6 +1672,28 @@ public sealed partial class WorkStepViewModel : ObservableObject
         }
         return ToolCallItemViewModel.ToSingleLine(_planMarkdown)
             ?? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle);
+    }
+
+    private static string BuildThoughtPreview(StringBuilder sb)
+    {
+        var end = sb.Length;
+        while (end > 0 && char.IsWhiteSpace(sb[end - 1])) end--;
+        if (end == 0) return "";
+
+        var lineStart = end;
+        while (lineStart > 0 && sb[lineStart - 1] != '\n') lineStart--;
+        var trimStart = lineStart;
+        while (trimStart < end && char.IsWhiteSpace(sb[trimStart])) trimStart++;
+        if (trimStart >= end)
+        {
+            trimStart = 0;
+            while (trimStart < end && char.IsWhiteSpace(sb[trimStart])) trimStart++;
+        }
+
+        var len = end - trimStart;
+        if (len <= 0) return "";
+        if (len <= ThoughtPreviewMaxChars) return sb.ToString(trimStart, len);
+        return string.Concat(sb.ToString(trimStart, ThoughtPreviewMaxChars), "…");
     }
 
     private static string BuildThoughtPreview(string text)
@@ -1334,51 +1979,16 @@ public sealed class WorkTickerViewModel : IWorkTickerSource
         }
         else
         {
-            // Pick up to 5 items: prioritize currently running steps at the bottom (newest = opacity 1.0),
-            // filled above with the most recent completed steps so height stays strictly O(1) <= 5 rows.
-            void Push(WorkStepViewModel item)
+            // Keep the latest MaxLines non-text steps in strict chronological creation order so
+            // parallel tools never reshuffle mid-flight when an earlier tool completes after a later one.
+            var skip = Math.Max(0, nonTextCount - MaxLines);
+            for (var i = 0; i < steps.Count && count < MaxLines; i++)
             {
-                _selected[count] = item;
-                _nextKeys[count] = item;
+                if (steps[i].StepKind == WorkStepKind.Text) continue;
+                if (skip > 0) { skip--; continue; }
+                _selected[count] = steps[i];
+                _nextKeys[count] = steps[i];
                 count++;
-            }
-
-            if (runningCount >= MaxLines)
-            {
-                var skipped = runningCount - MaxLines;
-                for (var i = 0; i < steps.Count && count < MaxLines; i++)
-                {
-                    if (steps[i].StepKind == WorkStepKind.Text || !steps[i].IsRunning) continue;
-                    if (skipped > 0) { skipped--; continue; }
-                    Push(steps[i]);
-                }
-            }
-            else if (runningCount > 0)
-            {
-                var doneSlots = MaxLines - runningCount;
-                // Collect last `doneSlots` non-running steps in chronological order.
-                var totalDone = nonTextCount - runningCount;
-                var skipDone = Math.Max(0, totalDone - doneSlots);
-                for (var i = 0; i < steps.Count && count < doneSlots; i++)
-                {
-                    if (steps[i].StepKind == WorkStepKind.Text || steps[i].IsRunning) continue;
-                    if (skipDone > 0) { skipDone--; continue; }
-                    Push(steps[i]);
-                }
-                for (var i = 0; i < steps.Count && count < MaxLines; i++)
-                {
-                    if (steps[i].StepKind != WorkStepKind.Text && steps[i].IsRunning) Push(steps[i]);
-                }
-            }
-            else
-            {
-                var skip = Math.Max(0, nonTextCount - MaxLines);
-                for (var i = 0; i < steps.Count && count < MaxLines; i++)
-                {
-                    if (steps[i].StepKind == WorkStepKind.Text) continue;
-                    if (skip > 0) { skip--; continue; }
-                    Push(steps[i]);
-                }
             }
         }
 
@@ -1433,15 +2043,16 @@ public sealed class WorkTickerViewModel : IWorkTickerSource
 
 /// <summary>
 /// An independent Markdown response segment for an assistant turn.
-/// Splits completed paragraphs/code-blocks into immutable <see cref="FrozenChunks"/> during long streaming replies
-/// so Avalonia's Markdown renderer only re-parses the short active <see cref="LiveText"/> tail.
+/// Backed natively by StreamMark's <see cref="MarkdownStream"/> during live streaming (worker-thread incremental
+/// parsing, incremental syntax highlighting, and VSync pacing with zero full-document reparses) and by a static
+/// <see cref="StaticText"/> string for replayed / pre-completed turns so historical messages hold zero stream timers.
 /// </summary>
-public sealed partial class MarkdownBlockViewModel : ObservableObject
+public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposable
 {
-    private const int FreezeThresholdChars = 480;
-
     private StringBuilder? _liveBuffer;
-    private int _frozenCharLength;
+    private MarkdownStream? _stream;
+    private string? _staticText;
+    private bool _disposed;
 
     public MarkdownBlockViewModel(string initialText, string? messageId = null, bool sealedInitial = false)
     {
@@ -1450,149 +2061,98 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject
         {
             _liveBuffer = new StringBuilder(Math.Max(256, initialText.Length));
             _liveBuffer.Append(initialText);
-            TryFreezeCompletedParagraphs();
+            _stream = AgentMarkdownLinks.Services.CreateStream();
+            _stream.ShowCaret = false;
+            if (initialText.Length > 0)
+            {
+                _stream.Push(initialText);
+            }
         }
         else
         {
-            LiveText = initialText;
+            _staticText = initialText;
         }
     }
 
     public string? MessageId { get; internal set; }
 
-    public ObservableCollection<string> FrozenChunks { get; } = [];
-    [ObservableProperty] public partial string LiveText { get; set; } = "";
+    /// <summary>Active StreamMark stream while live streaming (null for static / replayed blocks).</summary>
+    public MarkdownStream? Stream => _stream;
 
-    public bool HasFrozenChunks => FrozenChunks.Count > 0;
-    public bool HasLiveText => LiveText.Length > 0;
+    /// <summary>Static Markdown text used when no <see cref="Stream"/> is attached (replayed or sealed blocks).</summary>
+    public string? StaticText => _staticText;
 
-    public int CharLength => _frozenCharLength + (_liveBuffer?.Length ?? LiveText.Length);
+    public bool HasLiveText => CharLength > 0;
 
-    public string Text
+    public int CharLength => _liveBuffer?.Length ?? (_staticText?.Length ?? 0);
+
+    internal bool EndsWithDoubleNewline
     {
         get
         {
-            if (FrozenChunks.Count == 0) return LiveText;
-            var total = _frozenCharLength + LiveText.Length + FrozenChunks.Count * 2;
-            var sb = new StringBuilder(total);
-            for (var i = 0; i < FrozenChunks.Count; i++)
+            if (_liveBuffer is not null)
             {
-                if (i > 0) sb.Append("\n\n");
-                sb.Append(FrozenChunks[i]);
+                return _liveBuffer.Length >= 2
+                    && _liveBuffer[^2] == '\n'
+                    && _liveBuffer[^1] == '\n';
             }
-            if (LiveText.Length > 0)
-            {
-                sb.Append("\n\n");
-                sb.Append(LiveText);
-            }
-            return sb.ToString();
+            return _staticText is not null && _staticText.EndsWith("\n\n", StringComparison.Ordinal);
         }
     }
+
+    public string Text => _liveBuffer is not null ? _liveBuffer.ToString() : (_staticText ?? "");
 
     public void Append(string delta)
     {
-        if (string.IsNullOrEmpty(delta)) return;
-        _liveBuffer ??= new StringBuilder(LiveText, Math.Max(256, LiveText.Length + delta.Length));
+        if (_disposed || string.IsNullOrEmpty(delta)) return;
+        var hadContent = HasLiveText;
+
+        if (_liveBuffer is null)
+        {
+            var existing = _staticText ?? "";
+            _liveBuffer = new StringBuilder(existing, Math.Max(256, existing.Length + delta.Length));
+            if (_stream is null)
+            {
+                _stream = AgentMarkdownLinks.Services.CreateStream();
+                _stream.ShowCaret = false;
+                if (existing.Length > 0) _stream.Push(existing);
+                _staticText = null;
+                OnPropertyChanged(nameof(Stream));
+                OnPropertyChanged(nameof(StaticText));
+            }
+        }
+
         _liveBuffer.Append(delta);
-        TryFreezeCompletedParagraphs();
+        _stream?.Push(delta);
+
+        if (!hadContent && HasLiveText) OnPropertyChanged(nameof(HasLiveText));
         OnPropertyChanged(nameof(Text));
     }
 
-    /// <summary>Releases the mutable streaming buffer once the turn completes.</summary>
+    /// <summary>Completes the StreamMark stream and releases the mutable streaming buffer once the block finishes.</summary>
     public void Seal()
     {
+        if (_disposed) return;
+        _stream?.Complete();
         if (_liveBuffer is not null)
         {
-            if (LiveText.Length != _liveBuffer.Length)
-            {
-                LiveText = _liveBuffer.ToString();
-                OnPropertyChanged(nameof(HasLiveText));
-                OnPropertyChanged(nameof(Text));
-            }
+            _staticText = _liveBuffer.ToString();
             _liveBuffer = null;
+            OnPropertyChanged(nameof(StaticText));
+            OnPropertyChanged(nameof(Text));
         }
     }
 
-    private void TryFreezeCompletedParagraphs()
+    public void Dispose()
     {
-        if (_liveBuffer is null) return;
-        if (_liveBuffer.Length >= FreezeThresholdChars)
+        if (_disposed) return;
+        _disposed = true;
+        _liveBuffer = null;
+        if (_stream is { } s)
         {
-            var current = _liveBuffer.ToString();
-            var splitIdx = FindSafeMarkdownSplitIndex(current);
-            if (splitIdx > 0 && splitIdx + 2 < current.Length)
-            {
-                var frozen = current[..splitIdx];
-                var tail = current[(splitIdx + 2)..];
-                if (frozen.Length > 0 && tail.Length > 0)
-                {
-                    FrozenChunks.Add(frozen);
-                    _frozenCharLength += frozen.Length;
-                    OnPropertyChanged(nameof(HasFrozenChunks));
-                    _liveBuffer.Clear();
-                    _liveBuffer.Append(tail);
-                    LiveText = tail;
-                    OnPropertyChanged(nameof(HasLiveText));
-                    return;
-                }
-            }
-            LiveText = current;
-            OnPropertyChanged(nameof(HasLiveText));
-            return;
+            _stream = null;
+            try { s.Complete(); } catch { }
         }
-        LiveText = _liveBuffer.ToString();
-        OnPropertyChanged(nameof(HasLiveText));
-    }
-
-    /// <summary>
-    /// Finds the last top-level blank-line (<c>\n\n</c>) boundary outside fenced code blocks so completed paragraphs
-    /// can be frozen without corrupting open fences or tables.
-    /// </summary>
-    internal static int FindSafeMarkdownSplitIndex(string text)
-    {
-        var inFence = false;
-        var fenceChar = '\0';
-        var fenceLen = 0;
-        var lastSafe = -1;
-        var lineStart = 0;
-
-        while (lineStart < text.Length)
-        {
-            var nl = text.IndexOf('\n', lineStart);
-            var lineEnd = nl < 0 ? text.Length : nl;
-            var span = text.AsSpan(lineStart, lineEnd - lineStart).TrimStart();
-
-            if (span.Length >= 3 && (span[0] is '`' or '~'))
-            {
-                var ch = span[0];
-                var run = 0;
-                while (run < span.Length && span[run] == ch) run++;
-                if (!inFence)
-                {
-                    inFence = true;
-                    fenceChar = ch;
-                    fenceLen = run;
-                }
-                else if (ch == fenceChar && run >= fenceLen && span[run..].Trim().IsEmpty)
-                {
-                    inFence = false;
-                }
-            }
-
-            if (!inFence && nl >= 0 && nl + 1 < text.Length && text[nl + 1] == '\n')
-            {
-                var afterBlank = nl + 2;
-                if (afterBlank < text.Length && text[afterBlank] != '|' && !span.StartsWith("|"))
-                {
-                    lastSafe = nl;
-                }
-            }
-
-            if (nl < 0) break;
-            lineStart = nl + 1;
-        }
-
-        return lastSafe;
     }
 }
 
@@ -1602,9 +2162,16 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject
 /// </summary>
 public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDisposable
 {
+    /// <summary>2× Retina decode cap for the 420dp max display width (cuts native RGBA memory 60–75% on 2K/4K outputs).</summary>
+    internal const int MaxDecodeWidthPx = 840;
+    private const int SyncDecodeMaxBase64Chars = 96 * 1024;
+    private const long SyncDecodeMaxFileBytes = 64 * 1024;
+
     private readonly Action<string>? _openFile;
     private readonly string? _workingDirectory;
-    private readonly List<Bitmap> _ownedBitmaps = [];
+    private Bitmap? _currentBitmap;
+    private int _decodeGeneration;
+    private bool _decodePending;
     private string? _lastSourceKey;
     private string? _cachedBase64;
     private string? _cachedMimeType;
@@ -1643,7 +2210,9 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     public bool HasFilePath => !string.IsNullOrWhiteSpace(FilePath);
     public bool CanOpenImage => _openFile is not null
         && (RevealStatus is null or ImageRevealStatus.Done)
-        && (!string.IsNullOrWhiteSpace(FilePath) || !string.IsNullOrWhiteSpace(_cachedBase64));
+        && (!string.IsNullOrWhiteSpace(FilePath)
+            || !string.IsNullOrWhiteSpace(_materializedTempPath)
+            || !string.IsNullOrWhiteSpace(_cachedBase64));
 
     public string FileDisplayName => string.IsNullOrWhiteSpace(FilePath)
         ? ""
@@ -1699,7 +2268,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         }
         else if (status == "completed")
         {
-            if (Source is not null)
+            if (Source is not null || _decodePending)
             {
                 ErrorMessage = null;
                 Progress = null;
@@ -1730,7 +2299,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     {
         if (_disposed) return;
         ApplyImageContent(image);
-        if (Source is not null)
+        if (Source is not null || _decodePending)
         {
             ErrorMessage = null;
             Progress = null;
@@ -1749,7 +2318,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         if (_disposed) return;
         if (RevealStatus is ImageRevealStatus.Queued or ImageRevealStatus.Generating)
         {
-            if (Source is not null && string.IsNullOrWhiteSpace(turnError))
+            if ((Source is not null || _decodePending) && string.IsNullOrWhiteSpace(turnError))
             {
                 ErrorMessage = null;
                 Progress = null;
@@ -1770,12 +2339,16 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     {
         if (_disposed) return;
         _disposed = true;
+        Interlocked.Increment(ref _decodeGeneration);
+        _decodePending = false;
+        _cachedBase64 = null;
         Source = null;
-        for (var i = 0; i < _ownedBitmaps.Count; i++)
+        var bmp = _currentBitmap;
+        _currentBitmap = null;
+        if (bmp is not null)
         {
-            try { _ownedBitmaps[i].Dispose(); } catch { }
+            try { bmp.Dispose(); } catch { }
         }
-        _ownedBitmaps.Clear();
     }
 
     private void SetPrompt(string value)
@@ -1813,10 +2386,13 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             OnPropertyChanged(nameof(HasFilePath));
             OnPropertyChanged(nameof(FileDisplayName));
         }
+
+        var existingFile = ResolveExistingFilePath(FilePath ?? image.FilePath, _workingDirectory);
         if (!string.IsNullOrWhiteSpace(image.Base64Data))
         {
-            _cachedBase64 = image.Base64Data;
             _cachedMimeType = image.MimeType ?? _cachedMimeType;
+            // Never retain multi-MB Base64 strings when the backing image already exists on disk.
+            _cachedBase64 = existingFile is not null ? null : image.Base64Data;
         }
 
         // Compute a lightweight fingerprint so identical updates don't re-decode bitmaps unnecessarily.
@@ -1830,16 +2406,109 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             return;
         }
 
-        var decoded = TryDecodeBitmap(image, _workingDirectory);
-        if (decoded is not null)
+        var b64 = image.Base64Data;
+        var shouldDecodeAsync = (!string.IsNullOrEmpty(b64) && b64.Length > SyncDecodeMaxBase64Chars)
+            || (string.IsNullOrEmpty(b64) && existingFile is not null && TryGetFileLength(existingFile) > SyncDecodeMaxFileBytes);
+
+        if (!shouldDecodeAsync)
         {
-            _lastSourceKey = key;
-            _ownedBitmaps.Add(decoded);
-            if (decoded.PixelSize.Width > 0 && decoded.PixelSize.Height > 0)
+            var decoded = TryDecodeBitmap(b64, existingFile);
+            if (decoded is not null)
             {
-                AspectRatio = Math.Clamp((double)decoded.PixelSize.Width / decoded.PixelSize.Height, 0.45, 2.4);
+                _lastSourceKey = key;
+                _decodePending = false;
+                ReplaceCurrentBitmap(decoded);
             }
-            Source = decoded;
+            return;
+        }
+
+        // Offload large image Base64/disk decoding & temp-file spilling off the UI thread so animations never hitch.
+        _lastSourceKey = key;
+        _decodePending = true;
+        var gen = Interlocked.Increment(ref _decodeGeneration);
+        var id = Id;
+        var seed = Seed;
+        var mime = _cachedMimeType;
+        var needsTempSpill = existingFile is null && !string.IsNullOrEmpty(b64);
+
+        _ = Task.Run(() =>
+        {
+            Bitmap? decoded = null;
+            string? spilledPath = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(b64))
+                {
+                    var bytes = Convert.FromBase64String(b64);
+                    if (bytes.Length > 0)
+                    {
+                        decoded = DecodeBoundedBitmap(bytes);
+                        if (needsTempSpill)
+                        {
+                            spilledPath = TryWriteTempImageFile(id, seed, mime, bytes);
+                        }
+                    }
+                }
+                else if (existingFile is not null)
+                {
+                    var bytes = File.ReadAllBytes(existingFile);
+                    if (bytes.Length > 0)
+                    {
+                        decoded = DecodeBoundedBitmap(bytes);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed or unreadable payloads.
+            }
+
+            UiContext.PostToUi(() =>
+            {
+                if (_disposed || gen != Volatile.Read(ref _decodeGeneration))
+                {
+                    try { decoded?.Dispose(); } catch { }
+                    return;
+                }
+                _decodePending = false;
+                if (spilledPath is not null)
+                {
+                    _materializedTempPath = spilledPath;
+                    // Once spilled to temp disk, drop the multi-MB Base64 string from managed heap immediately.
+                    _cachedBase64 = null;
+                }
+                if (decoded is not null)
+                {
+                    ReplaceCurrentBitmap(decoded);
+                    if (RevealStatus == ImageRevealStatus.Error)
+                    {
+                        ErrorMessage = null;
+                        RevealStatus = IsReplay ? null : ImageRevealStatus.Done;
+                    }
+                }
+                else if (Source is null)
+                {
+                    ErrorMessage ??= AppLangResources.Get(AppLangResourceKind.AgentGuiImageFailed);
+                    RevealStatus = ImageRevealStatus.Error;
+                }
+                NotifyComputedProperties();
+            });
+        });
+    }
+
+    private void ReplaceCurrentBitmap(Bitmap decoded)
+    {
+        if (decoded.PixelSize.Width > 0 && decoded.PixelSize.Height > 0)
+        {
+            AspectRatio = Math.Clamp((double)decoded.PixelSize.Width / decoded.PixelSize.Height, 0.45, 2.4);
+        }
+        var previous = _currentBitmap;
+        _currentBitmap = decoded;
+        Source = decoded;
+        // Dispose superseded streaming preview bitmap immediately instead of leaking every preview until turn Dispose.
+        if (previous is not null && !ReferenceEquals(previous, decoded))
+        {
+            try { previous.Dispose(); } catch { }
         }
     }
 
@@ -1861,7 +2530,25 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         try
         {
             var bytes = Convert.FromBase64String(_cachedBase64);
-            var ext = _cachedMimeType?.ToLowerInvariant() switch
+            var path = TryWriteTempImageFile(Id, Seed, _cachedMimeType, bytes);
+            if (path is not null)
+            {
+                _materializedTempPath = path;
+                _cachedBase64 = null;
+            }
+            return path;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? TryWriteTempImageFile(string id, int seed, string? mimeType, byte[] bytes)
+    {
+        try
+        {
+            var ext = mimeType?.ToLowerInvariant() switch
             {
                 "image/jpeg" or "image/jpg" => ".jpg",
                 "image/webp" => ".webp",
@@ -1871,14 +2558,13 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             };
             var dir = Path.Combine(Path.GetTempPath(), "octopus-acp-images");
             Directory.CreateDirectory(dir);
-            var safe = new StringBuilder(Id.Length);
-            foreach (var ch in Id)
+            var safe = new StringBuilder(id.Length);
+            foreach (var ch in id)
             {
                 safe.Append(char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_');
             }
-            var path = Path.Combine(dir, $"{safe}-{Seed}{ext}");
+            var path = Path.Combine(dir, $"{safe}-{seed}{ext}");
             File.WriteAllBytes(path, bytes);
-            _materializedTempPath = path;
             return path;
         }
         catch
@@ -1887,17 +2573,22 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         }
     }
 
-    private static Bitmap? TryDecodeBitmap(AcpImageContent image, string? workingDirectory)
+    private static long TryGetFileLength(string path)
     {
-        if (!string.IsNullOrWhiteSpace(image.Base64Data))
+        try { return new FileInfo(path).Length; }
+        catch { return 0; }
+    }
+
+    private static Bitmap? TryDecodeBitmap(string? base64Data, string? resolvedFilePath)
+    {
+        if (!string.IsNullOrWhiteSpace(base64Data))
         {
             try
             {
-                var bytes = Convert.FromBase64String(image.Base64Data);
+                var bytes = Convert.FromBase64String(base64Data);
                 if (bytes.Length > 0)
                 {
-                    using var ms = new MemoryStream(bytes, writable: false);
-                    return new Bitmap(ms);
+                    return DecodeBoundedBitmap(bytes);
                 }
             }
             catch
@@ -1905,15 +2596,14 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
                 // Fall back to file path if Base64 payload is incomplete or malformed.
             }
         }
-        if (ResolveExistingFilePath(image.FilePath, workingDirectory) is { } resolved)
+        if (resolvedFilePath is not null)
         {
             try
             {
-                var bytes = File.ReadAllBytes(resolved);
+                var bytes = File.ReadAllBytes(resolvedFilePath);
                 if (bytes.Length > 0)
                 {
-                    using var ms = new MemoryStream(bytes, writable: false);
-                    return new Bitmap(ms);
+                    return DecodeBoundedBitmap(bytes);
                 }
             }
             catch
@@ -1922,6 +2612,20 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             }
         }
         return null;
+    }
+
+    private static Bitmap DecodeBoundedBitmap(byte[] bytes)
+    {
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            return Bitmap.DecodeToWidth(ms, MaxDecodeWidthPx);
+        }
+        catch
+        {
+            using var fallback = new MemoryStream(bytes, writable: false);
+            return new Bitmap(fallback);
+        }
     }
 
     private static string? ResolveExistingFilePath(string? path, string? workingDirectory)
@@ -1966,6 +2670,259 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
 /// 3) Clean Markdown final response directly underneath.
 /// Zero cards, zero per-turn timers, lazy-mounted expanded step details.
 /// </summary>
+/// <summary>Base class for one chronological segment inside an <see cref="AssistantTurnItem"/> (Scheme A interleaved block stream).</summary>
+public abstract class AssistantSegment : ObservableObject;
+
+/// <summary>
+/// A contiguous cluster of agent work steps (thinking, tool calls, plan updates) rendered at its exact
+/// chronological position inside an <see cref="AssistantTurnItem"/>. Shows the 5-line sliding live ticker
+/// while active, then collapses to a single-line summary with zero mounted child controls once followed by prose or turn completion.
+/// </summary>
+public sealed partial class WorkClusterSegment : AssistantSegment
+{
+    private readonly List<WorkStepViewModel> _steps = [];
+    private ObservableCollection<WorkStepViewModel>? _expandedSteps;
+    private WorkTickerViewModel? _ticker;
+    private bool _isActive;
+    private bool _isWaitingForInput;
+    private bool _lastShowLiveTicker;
+    private string _headerTitle = "";
+    private string _headerCounts = "";
+    private string _headerFailedText = "";
+    private string _durationText = "";
+
+    public WorkClusterSegment(bool isActive)
+    {
+        _isActive = isActive;
+        RefreshSummary();
+        SyncLiveTicker();
+    }
+
+    public IReadOnlyList<WorkStepViewModel> Steps => _steps;
+    public int StepCount => _steps.Count;
+    public bool CanExpand => _steps.Count > 0;
+
+    [ObservableProperty] public partial bool IsExpanded { get; set; }
+
+    /// <summary>Lazy UI collection: null when collapsed so zero step controls are mounted.</summary>
+    public ObservableCollection<WorkStepViewModel>? ExpandedSteps => _expandedSteps;
+
+    public bool ShowLiveTicker => _isActive && !IsExpanded && !_isWaitingForInput;
+    public WorkTickerViewModel? LiveTicker => ShowLiveTicker ? _ticker : null;
+    public bool ShowWaitingBadge => _isActive && _isWaitingForInput;
+
+    public string HeaderTitle => _headerTitle;
+    public string HeaderCounts => _headerCounts;
+    public bool HasHeaderCounts => !string.IsNullOrEmpty(_headerCounts);
+    public string HeaderFailedText => _headerFailedText;
+    public bool HasFailures => !string.IsNullOrEmpty(_headerFailedText);
+    public string HeaderDurationText => _durationText;
+    public bool HasHeaderDuration => !string.IsNullOrEmpty(_durationText);
+
+    partial void OnIsExpandedChanged(bool value)
+    {
+        if (value && _steps.Count > 0)
+        {
+            _expandedSteps = new ObservableCollection<WorkStepViewModel>(_steps);
+        }
+        else if (_expandedSteps is not null)
+        {
+            for (var i = 0; i < _steps.Count; i++)
+            {
+                if (_steps[i].IsExpanded) _steps[i].IsExpanded = false;
+            }
+            _expandedSteps = null;
+        }
+        OnPropertyChanged(nameof(ExpandedSteps));
+        SyncLiveTicker();
+    }
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        if (CanExpand) IsExpanded = !IsExpanded;
+    }
+
+    internal void AddStep(WorkStepViewModel step)
+    {
+        var hadExpandable = CanExpand;
+        _steps.Add(step);
+        _expandedSteps?.Add(step);
+        OnPropertyChanged(nameof(StepCount));
+        if (hadExpandable != CanExpand) OnPropertyChanged(nameof(CanExpand));
+        RefreshSummary();
+        SyncLiveTicker();
+    }
+
+    internal bool RemoveStep(WorkStepViewModel step)
+    {
+        var hadExpandable = CanExpand;
+        if (!_steps.Remove(step)) return false;
+        _expandedSteps?.Remove(step);
+        OnPropertyChanged(nameof(StepCount));
+        if (hadExpandable != CanExpand) OnPropertyChanged(nameof(CanExpand));
+        RefreshSummary();
+        SyncLiveTicker();
+        return true;
+    }
+
+    internal void SyncSteps(List<WorkStepViewModel> nextSteps)
+    {
+        var changed = nextSteps.Count != _steps.Count;
+        if (!changed)
+        {
+            for (var i = 0; i < nextSteps.Count; i++)
+            {
+                if (!ReferenceEquals(nextSteps[i], _steps[i]))
+                {
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed)
+        {
+            var hadExpandable = CanExpand;
+            _steps.Clear();
+            _steps.AddRange(nextSteps);
+            if (_expandedSteps is not null)
+            {
+                ReconcileStepList(_expandedSteps, nextSteps);
+            }
+            OnPropertyChanged(nameof(StepCount));
+            if (hadExpandable != CanExpand) OnPropertyChanged(nameof(CanExpand));
+        }
+        RefreshSummary();
+        SyncLiveTicker();
+    }
+
+    internal bool HasAnyRunningTool()
+    {
+        for (var i = 0; i < _steps.Count; i++)
+        {
+            if (_steps[i].StepKind == WorkStepKind.Tool && _steps[i].IsRunning) return true;
+        }
+        return false;
+    }
+
+    internal void SetActive(bool active)
+    {
+        if (_isActive == active) return;
+        var prevWaiting = ShowWaitingBadge;
+        _isActive = active;
+        RefreshSummary();
+        SyncLiveTicker();
+        if (prevWaiting != ShowWaitingBadge) OnPropertyChanged(nameof(ShowWaitingBadge));
+    }
+
+    internal void SetWaitingForInput(bool waiting)
+    {
+        if (_isWaitingForInput == waiting) return;
+        var prevWaiting = ShowWaitingBadge;
+        _isWaitingForInput = waiting;
+        SyncLiveTicker();
+        if (prevWaiting != ShowWaitingBadge) OnPropertyChanged(nameof(ShowWaitingBadge));
+    }
+
+    internal void SetDurationText(string duration)
+    {
+        if (string.Equals(_durationText, duration, StringComparison.Ordinal)) return;
+        var had = HasHeaderDuration;
+        _durationText = duration;
+        OnPropertyChanged(nameof(HeaderDurationText));
+        if (had != HasHeaderDuration) OnPropertyChanged(nameof(HasHeaderDuration));
+    }
+
+    internal void Refresh()
+    {
+        RefreshSummary();
+        SyncLiveTicker();
+    }
+
+    internal void Seal(string? durationText = null)
+    {
+        if (durationText is not null) SetDurationText(durationText);
+        SetWaitingForInput(false);
+        SetActive(false);
+        if (IsExpanded) IsExpanded = false;
+        _ticker = null;
+    }
+
+    private void SyncLiveTicker()
+    {
+        var show = ShowLiveTicker;
+        var showChanged = _lastShowLiveTicker != show;
+        _lastShowLiveTicker = show;
+        if (show)
+        {
+            var created = _ticker is null;
+            _ticker ??= new WorkTickerViewModel();
+            _ticker.Sync(_steps);
+            if (showChanged) OnPropertyChanged(nameof(ShowLiveTicker));
+            if (created) OnPropertyChanged(nameof(LiveTicker));
+        }
+        else
+        {
+            var hadTicker = _ticker is not null;
+            _ticker = null;
+            if (showChanged) OnPropertyChanged(nameof(ShowLiveTicker));
+            if (hadTicker) OnPropertyChanged(nameof(LiveTicker));
+        }
+    }
+
+    private void RefreshSummary()
+    {
+        var (nextTitle, nextCounts, nextFailed) = AssistantTurnItem.FormatWorkSummary(_steps, _isActive);
+        if (_headerTitle != nextTitle)
+        {
+            _headerTitle = nextTitle;
+            OnPropertyChanged(nameof(HeaderTitle));
+        }
+        if (_headerCounts != nextCounts)
+        {
+            _headerCounts = nextCounts;
+            OnPropertyChanged(nameof(HeaderCounts));
+            OnPropertyChanged(nameof(HasHeaderCounts));
+        }
+        if (_headerFailedText != nextFailed)
+        {
+            _headerFailedText = nextFailed;
+            OnPropertyChanged(nameof(HeaderFailedText));
+            OnPropertyChanged(nameof(HasFailures));
+        }
+    }
+
+    private static void ReconcileStepList(ObservableCollection<WorkStepViewModel> target, List<WorkStepViewModel> next)
+    {
+        var common = Math.Min(target.Count, next.Count);
+        for (var i = 0; i < common; i++)
+        {
+            if (!ReferenceEquals(target[i], next[i])) target[i] = next[i];
+        }
+        while (target.Count > next.Count) target.RemoveAt(target.Count - 1);
+        for (var i = common; i < next.Count; i++) target.Add(next[i]);
+    }
+}
+
+/// <summary>An interleaved Markdown prose segment staying in-place at its exact chronological position.</summary>
+public sealed class MarkdownSegment(MarkdownBlockViewModel block) : AssistantSegment, IDisposable
+{
+    public MarkdownBlockViewModel Block { get; } = block;
+    public void Dispose() => Block.Dispose();
+}
+
+/// <summary>An interleaved image output group staying in-place at its exact chronological position.</summary>
+public sealed class ImageSegment : AssistantSegment
+{
+    public ObservableCollection<ImageGenerationItemViewModel> Images { get; } = [];
+}
+
+/// <summary>
+/// One assistant turn rendered as a chronological interleaved block stream (Scheme A):
+/// work clusters (thinking, tool calls, plan updates), Markdown prose segments, and generated images
+/// stay in exact arrival order without ever yanking pre-tool text into a collapsed work area or
+/// reordering text after tools on completion.
+/// </summary>
 public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 {
     private static readonly AppLangResourceKind[] WorkingPhrases =
@@ -1986,19 +2943,26 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     private const int PhraseRotateIntervalSeconds = 4;
 
-    private readonly Dictionary<string, (ToolCallItemViewModel Tool, WorkStepViewModel Step)> _toolsById = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (ToolCallItemViewModel Tool, WorkStepViewModel Step, WorkClusterSegment Cluster)> _toolsById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ImageGenerationItemViewModel> _imagesById = new(StringComparer.Ordinal);
     private readonly List<WorkStepViewModel> _workSteps = [];
     private readonly Action<string>? _openFile;
     private readonly Action<string>? _openDiff;
     private readonly Action<ToolCallItemViewModel>? _openScript;
+    private readonly Action<string, string>? _openPlanPreview;
     private readonly string? _workingDirectory;
     private readonly Stopwatch? _elapsed;
     private readonly bool _isReplay;
 
+    private WorkClusterSegment? _activeCluster;
     private WorkStepViewModel? _activeThoughtStep;
     private WorkStepViewModel? _planStep;
+    private WorkClusterSegment? _planCluster;
+    private MarkdownSegment? _activeMarkdownSegment;
     private MarkdownBlockViewModel? _markdown;
+    private Dictionary<string, MarkdownSegment>? _remoteMarkdownByBlockId;
+    private Dictionary<string, WorkStepViewModel>? _remoteThoughtByBlockId;
+    private Dictionary<string, WorkClusterSegment>? _remoteClustersByKey;
     private WorkTickerViewModel? _ticker;
     private ObservableCollection<WorkStepViewModel>? _expandedWorkSteps;
     private int _phraseIndex = Random.Shared.Next(WorkingPhrases.Length);
@@ -2007,6 +2971,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     private bool _hasMarkdownContent;
     private bool _isWritingReply;
     private bool _markdownBreakPending;
+    private bool _lastShowLiveTicker;
     private string _workHeaderTitle = "";
     private string _workHeaderCounts = "";
     private string _workHeaderFailedText = "";
@@ -2018,13 +2983,15 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         Action<string>? openDiff = null,
         Action<ToolCallItemViewModel>? openScript = null,
         bool isReplay = false,
-        string? workingDirectory = null)
+        string? workingDirectory = null,
+        Action<string, string>? openPlanPreview = null)
     {
         AgentId = agentId;
         AgentName = agentName;
         _openFile = openFile;
         _openDiff = openDiff;
         _openScript = openScript;
+        _openPlanPreview = openPlanPreview;
         _workingDirectory = workingDirectory;
         _isReplay = isReplay;
         if (isReplay)
@@ -2034,6 +3001,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         else
         {
             _elapsed = Stopwatch.StartNew();
+            _activeCluster = new WorkClusterSegment(isActive: true);
+            Segments.Add(_activeCluster);
         }
         RefreshWorkSummary();
         SyncLiveTicker();
@@ -2041,6 +3010,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     public string AgentId { get; }
     public string AgentName { get; }
+
+    /// <summary>Ordered chronological stream of work clusters, Markdown prose blocks, and inline images (Scheme A).</summary>
+    public ObservableCollection<AssistantSegment> Segments { get; } = [];
 
     /// <summary>Computed on demand from thought steps so large thought streams are never duplicated in memory.</summary>
     public string ThoughtText
@@ -2072,8 +3044,112 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         }
     }
 
-    /// <summary>Final Markdown response text, computed on demand from the single Markdown block.</summary>
-    public string MarkdownText => _markdown?.Text ?? "";
+    /// <summary>Full Markdown response text across all interleaved prose segments in chronological order.</summary>
+    public string MarkdownText
+    {
+        get
+        {
+            string? single = null;
+            StringBuilder? sb = null;
+            for (var i = 0; i < Segments.Count; i++)
+            {
+                if (Segments[i] is not MarkdownSegment md) continue;
+                var text = md.Block.Text;
+                if (string.IsNullOrEmpty(text)) continue;
+                if (single is null)
+                {
+                    single = text;
+                }
+                else
+                {
+                    if (sb is null)
+                    {
+                        sb = new StringBuilder(single.Length + text.Length + 2);
+                        sb.Append(single);
+                    }
+                    sb.Append("\n\n");
+                    sb.Append(text);
+                }
+            }
+            return sb is not null ? sb.ToString() : (single ?? _markdown?.Text ?? "");
+        }
+    }
+
+    /// <summary>
+    /// Projects chronological <see cref="Segments"/> onto the v1 remote protocol's <c>Text</c> + <c>Notes</c>
+    /// without duplicating prose on Mobile / remote mirrors.
+    /// </summary>
+    internal (string? FinalText, List<Octopus.Remote.Protocol.AcpWorkNoteMessage>? Notes) GetRemoteTextAndNotes(int maxChars)
+    {
+        var mdIndices = new List<int>(4);
+        for (var i = 0; i < Segments.Count; i++)
+        {
+            if (Segments[i] is MarkdownSegment seg && !string.IsNullOrWhiteSpace(seg.Block.Text))
+            {
+                mdIndices.Add(i);
+            }
+        }
+        if (mdIndices.Count == 0) return (null, null);
+
+        var lastMdIdx = mdIndices[^1];
+        var hasToolAfterLastMd = false;
+        for (var i = lastMdIdx + 1; i < Segments.Count; i++)
+        {
+            if (Segments[i] is WorkClusterSegment wc)
+            {
+                for (var j = 0; j < wc.Steps.Count; j++)
+                {
+                    if (wc.Steps[j].StepKind == WorkStepKind.Tool)
+                    {
+                        hasToolAfterLastMd = true;
+                        break;
+                    }
+                }
+            }
+            if (hasToolAfterLastMd) break;
+        }
+
+        List<Octopus.Remote.Protocol.AcpWorkNoteMessage>? notes = null;
+        var toolIndex = 0;
+        var finalBuilder = new StringBuilder();
+
+        for (var i = 0; i < Segments.Count; i++)
+        {
+            if (Segments[i] is WorkClusterSegment wc)
+            {
+                for (var j = 0; j < wc.Steps.Count; j++)
+                {
+                    if (wc.Steps[j].StepKind == WorkStepKind.Tool) toolIndex++;
+                }
+            }
+            else if (Segments[i] is MarkdownSegment seg)
+            {
+                var txt = seg.Block.Text;
+                if (string.IsNullOrWhiteSpace(txt)) continue;
+                var isFinalReply = i == lastMdIdx || (!hasToolAfterLastMd && i > lastMdIdx);
+                if (isFinalReply)
+                {
+                    if (finalBuilder.Length > 0) finalBuilder.Append("\n\n");
+                    finalBuilder.Append(txt);
+                }
+                else
+                {
+                    notes ??= [];
+                    var trimmed = txt.Trim();
+                    if (trimmed.Length > maxChars) trimmed = trimmed[^maxChars..];
+                    notes.Add(new Octopus.Remote.Protocol.AcpWorkNoteMessage
+                    {
+                        Text = trimmed,
+                        BeforeToolIndex = toolIndex,
+                    });
+                }
+            }
+        }
+
+        var finalText = finalBuilder.Length > 0 ? finalBuilder.ToString() : null;
+        if (finalText is not null && finalText.Length > maxChars) finalText = finalText[^maxChars..];
+        return (finalText, notes);
+    }
 
     /// <summary>Only materialized for the Copy button once streaming has finished, avoiding LOH allocations while streaming.</summary>
     public string CopyReplyValue => IsStreaming || !_hasMarkdownContent ? "" : MarkdownText;
@@ -2088,7 +3164,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public ObservableCollection<WorkStepViewModel>? ExpandedWorkSteps => _expandedWorkSteps;
 
     /// <summary>Fixed 5-line sliding ticker bound ONLY while running and collapsed; null otherwise.</summary>
-    public WorkTickerViewModel? LiveTicker => ShowLiveTicker ? _ticker : null;
+    public WorkTickerViewModel? LiveTicker => ShowLiveTicker ? (_activeCluster?.LiveTicker ?? _ticker) : null;
 
     /// <summary>Retained for remote mobile sync (<see cref="Remote.HostConversations"/>) and tool callbacks; not bound to cards.</summary>
     public ObservableCollection<ToolCallItemViewModel> ToolCalls { get; } = [];
@@ -2152,6 +3228,13 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                 _expandedWorkSteps = null;
             }
         }
+        for (var i = 0; i < Segments.Count; i++)
+        {
+            if (Segments[i] is WorkClusterSegment cluster && cluster.CanExpand)
+            {
+                cluster.IsExpanded = value;
+            }
+        }
         OnPropertyChanged(nameof(ExpandedWorkSteps));
         SyncLiveTicker();
     }
@@ -2166,6 +3249,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     {
         if (IsWaitingForInput == waiting) return;
         IsWaitingForInput = waiting;
+        _activeCluster?.SetWaitingForInput(waiting);
         OnPropertyChanged(nameof(ShowLiveStatus));
         OnPropertyChanged(nameof(ShowWaitingBadge));
         SyncLiveTicker();
@@ -2193,6 +3277,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         if (LiveElapsedText != next)
         {
             LiveElapsedText = next;
+            _activeCluster?.SetDurationText(next);
             OnPropertyChanged(nameof(HasLiveElapsed));
             OnPropertyChanged(nameof(WorkHeaderDurationText));
             OnPropertyChanged(nameof(HasWorkHeaderDuration));
@@ -2216,6 +3301,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         var hadExpandable = CanExpandWork;
 
         if (_activeThoughtStep is not null
+            && _activeCluster is not null
+            && Segments.Count > 0
+            && ReferenceEquals(Segments[^1], _activeCluster)
             && _workSteps.Count > 0
             && ReferenceEquals(_workSteps[^1], _activeThoughtStep)
             && CanContinueMessage(_activeThoughtStep.MessageId, messageId))
@@ -2225,14 +3313,17 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                 _activeThoughtStep.MessageId = messageId;
             }
             _activeThoughtStep.AppendThought(delta);
+            _activeCluster.Refresh();
         }
         else
         {
             if (string.IsNullOrWhiteSpace(delta)) return;
-            ArchiveCurrentMarkdownToWorkStep();
+            SealActiveMarkdownInPlace();
             _activeThoughtStep?.FinishThought();
+            var cluster = EnsureTailWorkCluster();
             var step = WorkStepViewModel.CreateThought(delta, messageId, isActive: IsStreaming);
             _activeThoughtStep = step;
+            cluster.AddStep(step);
             AddWorkStep(step);
         }
 
@@ -2257,29 +3348,47 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
 
-        if (_markdown is null)
+        // If an empty initial "Preparing…" cluster sits alone at the start of a pure-text reply, drop it cleanly.
+        if (_activeCluster is { StepCount: 0 } emptyCluster && Segments.Count == 1 && ReferenceEquals(Segments[0], emptyCluster))
+        {
+            emptyCluster.Seal();
+            Segments.RemoveAt(0);
+            _activeCluster = null;
+        }
+        else if (_activeCluster is { } prevCluster && !prevCluster.HasAnyRunningTool())
+        {
+            // Seal the preceding work cluster in place to its 1-line summary once prose starts below it.
+            prevCluster.SetActive(false);
+        }
+
+        if (_activeMarkdownSegment is null || Segments.Count == 0 || !ReferenceEquals(Segments[^1], _activeMarkdownSegment))
         {
             if (string.IsNullOrWhiteSpace(delta)) return;
-            _markdown = new MarkdownBlockViewModel(delta, messageId, sealedInitial: !IsStreaming);
+            var block = new MarkdownBlockViewModel(delta, messageId, sealedInitial: !IsStreaming);
+            var seg = new MarkdownSegment(block);
+            _activeMarkdownSegment = seg;
+            _markdown = block;
+            Segments.Add(seg);
             OnPropertyChanged(nameof(ResponseMarkdown));
         }
         else
         {
+            var block = _activeMarkdownSegment.Block;
             if (_markdownBreakPending && !string.IsNullOrWhiteSpace(delta))
             {
                 _markdownBreakPending = false;
-                if (_markdown.CharLength > 0 && !_markdown.LiveText.EndsWith("\n\n", StringComparison.Ordinal))
+                if (block.CharLength > 0 && !block.EndsWithDoubleNewline)
                 {
-                    _markdown.Append("\n\n");
+                    block.Append("\n\n");
                 }
             }
-            _markdown.Append(delta);
+            block.Append(delta);
         }
 
         var becameNonEmpty = !_hasMarkdownContent && !string.IsNullOrWhiteSpace(delta);
         if (becameNonEmpty) _hasMarkdownContent = true;
 
-        // Collapse the 3-line ticker as soon as final reply text starts streaming (unless a tool is still running).
+        // Collapse the live ticker as soon as reply prose starts streaming (unless a tool is still running).
         if (!HasAnyRunningTool() && !_isWritingReply)
         {
             _isWritingReply = true;
@@ -2305,12 +3414,14 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         var id = string.IsNullOrWhiteSpace(update.ToolCallId) ? $"tool-{ToolCalls.Count + 1}" : update.ToolCallId;
         if (!_toolsById.TryGetValue(id, out var entry))
         {
-            ArchiveCurrentMarkdownToWorkStep();
+            SealActiveMarkdownInPlace();
+            var cluster = EnsureTailWorkCluster();
             var vm = new ToolCallItemViewModel(id, _openFile, _openDiff, _openScript, isReplay: _isReplay);
             vm.Apply(update);
             var step = WorkStepViewModel.CreateTool(vm);
-            _toolsById[id] = (vm, step);
+            _toolsById[id] = (vm, step, cluster);
             ToolCalls.Add(vm);
+            cluster.AddStep(step);
             AddWorkStep(step);
             OnPropertyChanged(nameof(HasToolCalls));
         }
@@ -2318,6 +3429,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             entry.Tool.Apply(update);
             entry.Step.NotifyToolUpdated();
+            entry.Cluster.Refresh();
         }
 
         _isWritingReply = false;
@@ -2336,6 +3448,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     public void AddGeneratedImage(AcpImageContent image, string? messageId = null)
     {
+        SealActiveMarkdownInPlace();
         var key = !string.IsNullOrWhiteSpace(messageId)
             ? $"msg-img:{messageId}:{GeneratedImages.Count + 1}"
             : $"msg-img:{GeneratedImages.Count + 1}";
@@ -2344,6 +3457,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         _imagesById[key] = vm;
         var hadImages = HasGeneratedImages;
         GeneratedImages.Add(vm);
+        AppendImageToSegment(vm);
         if (!hadImages) OnPropertyChanged(nameof(HasGeneratedImages));
     }
 
@@ -2379,7 +3493,20 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         var created = new ImageGenerationItemViewModel(key, _openFile, _workingDirectory, isReplay: _isReplay);
         _imagesById[key] = created;
         GeneratedImages.Add(created);
+        AppendImageToSegment(created);
         return created;
+    }
+
+    private void AppendImageToSegment(ImageGenerationItemViewModel image)
+    {
+        if (Segments.Count > 0 && Segments[^1] is ImageSegment tailImg)
+        {
+            tailImg.Images.Add(image);
+            return;
+        }
+        var seg = new ImageSegment();
+        seg.Images.Add(image);
+        Segments.Add(seg);
     }
 
     public void SetPlan(IReadOnlyList<AcpPlanEntry> entries, string? markdown)
@@ -2387,21 +3514,42 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
 
-        PlanEntries.Clear();
-        foreach (var e in entries) PlanEntries.Add(new PlanEntryViewModel(e));
+        // Reconcile plan entries in place to avoid tearing down and flickering expanded plan checklists.
+        var shared = Math.Min(PlanEntries.Count, entries.Count);
+        for (var i = 0; i < shared; i++)
+        {
+            if (!string.Equals(PlanEntries[i].Content, entries[i].Content, StringComparison.Ordinal)
+                || !string.Equals(PlanEntries[i].Status, entries[i].Status, StringComparison.Ordinal))
+            {
+                PlanEntries[i] = new PlanEntryViewModel(entries[i]);
+            }
+        }
+        while (PlanEntries.Count > entries.Count)
+        {
+            PlanEntries.RemoveAt(PlanEntries.Count - 1);
+        }
+        for (var i = shared; i < entries.Count; i++)
+        {
+            PlanEntries.Add(new PlanEntryViewModel(entries[i]));
+        }
+
         if (!string.IsNullOrWhiteSpace(markdown)) PlanMarkdown = markdown;
 
         if (HasPlan)
         {
             if (_planStep is null)
             {
-                ArchiveCurrentMarkdownToWorkStep();
-                _planStep = WorkStepViewModel.CreatePlan(PlanEntries, PlanMarkdown);
+                SealActiveMarkdownInPlace();
+                var cluster = EnsureTailWorkCluster();
+                _planStep = WorkStepViewModel.CreatePlan(PlanEntries, PlanMarkdown, _openPlanPreview);
+                _planCluster = cluster;
+                cluster.AddStep(_planStep);
                 AddWorkStep(_planStep);
             }
             else
             {
                 _planStep.UpdatePlan(PlanMarkdown);
+                _planCluster?.Refresh();
             }
         }
 
@@ -2420,7 +3568,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             _workSteps.Remove(_planStep);
             _expandedWorkSteps?.Remove(_planStep);
+            _planCluster?.RemoveStep(_planStep);
             _planStep = null;
+            _planCluster = null;
             OnPropertyChanged(nameof(WorkStepCount));
         }
         RefreshWorkSummary();
@@ -2449,24 +3599,6 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             GeneratedImages[i].SettleOnTurnComplete(error);
         }
-        _markdown?.Seal();
-
-        // If the agent produced no text after its final tool call, surface the last emitted text as the final reply.
-        if (!_hasMarkdownContent && string.IsNullOrWhiteSpace(error))
-        {
-            PromoteLastTextStepToResponse();
-        }
-
-        IsStreaming = false;
-        IsWaitingForInput = false;
-        _isWritingReply = false;
-
-        // Auto-collapse the entire work area once complete so only the 1-line summary + response text remain.
-        if (IsWorkExpanded)
-        {
-            IsWorkExpanded = false;
-        }
-        _ticker = null;
 
         if (_elapsed is not null)
         {
@@ -2477,6 +3609,38 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                 OnPropertyChanged(nameof(HasDuration));
             }
         }
+
+        // Seal all segments in place without ever reordering prose or tools.
+        // Drop any empty initial preparing cluster so empty/pure-error turns never show a blank work header.
+        for (var i = Segments.Count - 1; i >= 0; i--)
+        {
+            switch (Segments[i])
+            {
+                case MarkdownSegment md:
+                    md.Block.Seal();
+                    break;
+                case WorkClusterSegment wc when wc.StepCount == 0:
+                    wc.Seal();
+                    Segments.RemoveAt(i);
+                    break;
+                case WorkClusterSegment wc:
+                    wc.Seal(ReferenceEquals(wc, _activeCluster) ? DurationText : null);
+                    break;
+            }
+        }
+        _activeMarkdownSegment = null;
+        _activeCluster = null;
+
+        IsStreaming = false;
+        IsWaitingForInput = false;
+        _isWritingReply = false;
+
+        if (IsWorkExpanded)
+        {
+            IsWorkExpanded = false;
+        }
+        _ticker = null;
+
         if (!string.IsNullOrWhiteSpace(error))
         {
             ErrorText = error;
@@ -2500,43 +3664,835 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(HasWorkHeaderDuration));
     }
 
-    /// <summary>Folds any intermediate text emitted before a subsequent work step into the unified work area.</summary>
-    private void ArchiveCurrentMarkdownToWorkStep()
+    /// <summary>Updates this turn in place from a host <see cref="Octopus.Remote.Protocol.AcpEntryMessage"/> snapshot/delta.</summary>
+    internal void SyncFromRemote(Octopus.Remote.Protocol.AcpEntryMessage message)
     {
-        if (_markdown is null) return;
-        _markdown.Seal();
-        var text = _markdown.Text;
-        var messageId = _markdown.MessageId;
-        _markdown = null;
-        _hasMarkdownContent = false;
-        _markdownBreakPending = false;
-        if (!string.IsNullOrWhiteSpace(text))
-        {
-            AddWorkStep(WorkStepViewModel.CreateText(text, messageId));
-        }
-        OnPropertyChanged(nameof(ResponseMarkdown));
-        OnPropertyChanged(nameof(MarkdownText));
-        OnPropertyChanged(nameof(HasMarkdown));
-        OnPropertyChanged(nameof(CanCopyReply));
-    }
+        var wasStreaming = IsStreaming;
+        var hadWork = HasWorkArea;
+        var hadExpandable = CanExpandWork;
+        var hadThought = _hasThoughtContent;
+        var hadMarkdown = _hasMarkdownContent;
+        var hadError = HasError;
+        var hadDuration = HasDuration;
+        var prevCanCopy = CanCopyReply;
+        var prevShowLiveStatus = ShowLiveStatus;
+        var prevShowWaiting = ShowWaitingBadge;
+        var prevWorkHeaderDuration = WorkHeaderDurationText;
+        var prevHasWorkHeaderDuration = HasWorkHeaderDuration;
+        var thoughtChanged = false;
+        var markdownChanged = false;
 
-    private void PromoteLastTextStepToResponse()
-    {
-        for (var i = _workSteps.Count - 1; i >= 0; i--)
+        // 1. Thought step (remote protocol flattens thoughts into a single string).
+        var thought = string.IsNullOrWhiteSpace(message.Thought) ? null : message.Thought;
+        var thoughtActive = message.IsStreaming
+            && thought is not null
+            && (message.Tools is not { Count: > 0 })
+            && string.IsNullOrWhiteSpace(message.Text);
+        if (thought is not null)
         {
-            if (_workSteps[i].StepKind != WorkStepKind.Text) continue;
-            var step = _workSteps[i];
-            _workSteps.RemoveAt(i);
-            _expandedWorkSteps?.Remove(step);
-            _markdown = new MarkdownBlockViewModel(step.NoteText, step.MessageId, sealedInitial: true);
-            _hasMarkdownContent = !string.IsNullOrWhiteSpace(step.NoteText);
+            if (_activeThoughtStep is null)
+            {
+                _activeThoughtStep = WorkStepViewModel.CreateThought(thought, messageId: null, isActive: thoughtActive);
+                _workSteps.Insert(0, _activeThoughtStep);
+                _expandedWorkSteps?.Insert(0, _activeThoughtStep);
+                OnPropertyChanged(nameof(WorkStepCount));
+                thoughtChanged = true;
+            }
+            else
+            {
+                if (!string.Equals(_activeThoughtStep.ThoughtText, thought, StringComparison.Ordinal))
+                {
+                    thoughtChanged = true;
+                }
+                _activeThoughtStep.SyncThoughtFromRemote(thought, thoughtActive);
+            }
+            _hasThoughtContent = true;
+        }
+        else if (_activeThoughtStep is not null)
+        {
+            _workSteps.Remove(_activeThoughtStep);
+            _expandedWorkSteps?.Remove(_activeThoughtStep);
+            _activeThoughtStep = null;
+            _hasThoughtContent = false;
+            thoughtChanged = true;
             OnPropertyChanged(nameof(WorkStepCount));
-            OnPropertyChanged(nameof(CanExpandWork));
+        }
+
+        // 2. Tools + intermediate work notes (in order).
+        var incomingTools = message.Tools ?? [];
+        var seenToolIds = new HashSet<string>(StringComparer.Ordinal);
+        var orderedToolVms = new List<ToolCallItemViewModel>(incomingTools.Count);
+        var orderedToolSteps = new List<WorkStepViewModel>(incomingTools.Count);
+        foreach (var toolMsg in incomingTools)
+        {
+            var id = string.IsNullOrWhiteSpace(toolMsg.Id) ? $"tool-{orderedToolVms.Count + 1}" : toolMsg.Id;
+            if (!seenToolIds.Add(id)) continue;
+            if (!_toolsById.TryGetValue(id, out var existing))
+            {
+                var vm = new ToolCallItemViewModel(id, _openFile, _openDiff, _openScript, isReplay: !message.IsStreaming);
+                vm.SyncFromRemote(toolMsg);
+                var step = WorkStepViewModel.CreateTool(vm);
+                var hostCluster = _activeCluster ?? new WorkClusterSegment(isActive: message.IsStreaming);
+                existing = (vm, step, hostCluster);
+                _toolsById[id] = existing;
+            }
+            else
+            {
+                existing.Tool.SyncFromRemote(toolMsg);
+                existing.Step.NotifyToolUpdated();
+            }
+            orderedToolVms.Add(existing.Tool);
+            orderedToolSteps.Add(existing.Step);
+        }
+        foreach (var staleId in _toolsById.Keys.Where(id => !seenToolIds.Contains(id)).ToList())
+        {
+            _toolsById.Remove(staleId);
+        }
+        if (ReconcileCollection(ToolCalls, orderedToolVms))
+        {
+            OnPropertyChanged(nameof(HasToolCalls));
+        }
+
+        // ACP 2.0 chronological block stream path (falls back transparently to v1 when message.Blocks is null).
+        if (message.Blocks is { Count: > 0 } v2Blocks)
+        {
+            SyncFromRemoteV2(message, v2Blocks, wasStreaming, hadWork, hadExpandable, hadThought, hadMarkdown, hadError, hadDuration, prevCanCopy, prevShowLiveStatus, prevShowWaiting, prevWorkHeaderDuration, prevHasWorkHeaderDuration);
+            return;
+        }
+
+        // Rebuild _workSteps preserving existing Thought, Tool, Plan, and matching Text instances.
+        var existingNotes = _workSteps.Where(s => s.StepKind == WorkStepKind.Text).ToList();
+        var noteReuseIndex = 0;
+        var notesBySlot = new Dictionary<int, List<string>>();
+        if (message.Notes is { Count: > 0 })
+        {
+            foreach (var note in message.Notes)
+            {
+                if (string.IsNullOrWhiteSpace(note.Text)) continue;
+                var slot = Math.Clamp(note.BeforeToolIndex, 0, orderedToolSteps.Count);
+                if (!notesBySlot.TryGetValue(slot, out var bucket))
+                {
+                    bucket = [];
+                    notesBySlot[slot] = bucket;
+                }
+                bucket.Add(note.Text);
+            }
+        }
+
+        var nextSteps = new List<WorkStepViewModel>(_workSteps.Count + 4);
+        if (_activeThoughtStep is not null) nextSteps.Add(_activeThoughtStep);
+        for (var i = 0; i <= orderedToolSteps.Count; i++)
+        {
+            if (notesBySlot.TryGetValue(i, out var slotNotes))
+            {
+                foreach (var noteText in slotNotes)
+                {
+                    WorkStepViewModel noteStep;
+                    if (noteReuseIndex < existingNotes.Count)
+                    {
+                        noteStep = existingNotes[noteReuseIndex++];
+                        noteStep.SyncNoteFromRemote(noteText);
+                    }
+                    else
+                    {
+                        noteStep = WorkStepViewModel.CreateText(noteText);
+                    }
+                    nextSteps.Add(noteStep);
+                }
+            }
+            if (i < orderedToolSteps.Count)
+            {
+                nextSteps.Add(orderedToolSteps[i]);
+            }
+        }
+
+        // 3. Plan entries.
+        if (message.Plan is { Count: > 0 })
+        {
+            var planModels = message.Plan.Select(p => new AcpPlanEntry { Content = p.Content, Status = p.Status }).ToList();
+            var shared = Math.Min(PlanEntries.Count, planModels.Count);
+            for (var i = 0; i < shared; i++)
+            {
+                if (!string.Equals(PlanEntries[i].Content, planModels[i].Content, StringComparison.Ordinal)
+                    || !string.Equals(PlanEntries[i].Status, planModels[i].Status, StringComparison.Ordinal))
+                {
+                    PlanEntries[i] = new PlanEntryViewModel(planModels[i]);
+                }
+            }
+            while (PlanEntries.Count > planModels.Count) PlanEntries.RemoveAt(PlanEntries.Count - 1);
+            for (var i = shared; i < planModels.Count; i++) PlanEntries.Add(new PlanEntryViewModel(planModels[i]));
+            _planStep ??= WorkStepViewModel.CreatePlan(PlanEntries, PlanMarkdown, _openPlanPreview);
+            _planStep.UpdatePlan(PlanMarkdown);
+            nextSteps.Add(_planStep);
+            OnPropertyChanged(nameof(HasPlan));
+        }
+        else if (_planStep is not null || PlanEntries.Count > 0)
+        {
+            PlanEntries.Clear();
+            PlanMarkdown = null;
+            _planStep = null;
+            OnPropertyChanged(nameof(HasPlan));
+        }
+
+        var stepsChanged = nextSteps.Count != _workSteps.Count;
+        if (!stepsChanged)
+        {
+            for (var i = 0; i < nextSteps.Count; i++)
+            {
+                if (!ReferenceEquals(nextSteps[i], _workSteps[i]))
+                {
+                    stepsChanged = true;
+                    break;
+                }
+            }
+        }
+        if (stepsChanged)
+        {
+            _workSteps.Clear();
+            _workSteps.AddRange(nextSteps);
+            if (_expandedWorkSteps is not null)
+            {
+                ReconcileCollection(_expandedWorkSteps, nextSteps);
+            }
+            OnPropertyChanged(nameof(WorkStepCount));
+        }
+
+        // 4. Response Markdown (append delta when monotonic so StreamMark parses incrementally).
+        var nextText = message.Text ?? "";
+        if (string.IsNullOrEmpty(nextText))
+        {
+            if (_markdown is not null)
+            {
+                _markdown.Dispose();
+                _markdown = null;
+                _hasMarkdownContent = false;
+                markdownChanged = true;
+                OnPropertyChanged(nameof(ResponseMarkdown));
+                OnPropertyChanged(nameof(MarkdownText));
+            }
+        }
+        else if (_markdown is null)
+        {
+            _markdown = new MarkdownBlockViewModel(nextText, sealedInitial: !message.IsStreaming);
+            _hasMarkdownContent = !string.IsNullOrWhiteSpace(nextText);
+            markdownChanged = true;
             OnPropertyChanged(nameof(ResponseMarkdown));
             OnPropertyChanged(nameof(MarkdownText));
-            OnPropertyChanged(nameof(HasMarkdown));
-            break;
         }
+        else
+        {
+            var currentText = _markdown.Text;
+            if (!string.Equals(currentText, nextText, StringComparison.Ordinal))
+            {
+                if (nextText.Length > currentText.Length && nextText.StartsWith(currentText, StringComparison.Ordinal))
+                {
+                    _markdown.Append(nextText[currentText.Length..]);
+                }
+                else
+                {
+                    _markdown.Dispose();
+                    _markdown = new MarkdownBlockViewModel(nextText, sealedInitial: !message.IsStreaming);
+                    OnPropertyChanged(nameof(ResponseMarkdown));
+                }
+                _hasMarkdownContent = !string.IsNullOrWhiteSpace(nextText);
+                markdownChanged = true;
+                OnPropertyChanged(nameof(MarkdownText));
+            }
+        }
+
+        // 5. Streaming state, error, duration, and Scheme A segment projection for remote mirror.
+        if (wasStreaming && !message.IsStreaming)
+        {
+            _activeThoughtStep?.FinishThought();
+            for (var i = 0; i < _workSteps.Count; i++) _workSteps[i].Seal();
+            _markdown?.Seal();
+            if (IsWorkExpanded) IsWorkExpanded = false;
+            _ticker = null;
+        }
+        IsStreaming = message.IsStreaming;
+        _isWritingReply = message.IsStreaming && _hasMarkdownContent && !HasAnyRunningTool();
+
+        var nextError = string.IsNullOrWhiteSpace(message.ErrorText) ? null : message.ErrorText;
+        if (!string.Equals(ErrorText, nextError, StringComparison.Ordinal)) ErrorText = nextError;
+
+        var nextDuration = message.Duration ?? "";
+        if (!string.Equals(DurationText, nextDuration, StringComparison.Ordinal)) DurationText = nextDuration;
+
+        SyncRemoteSegments(nextSteps, message.IsStreaming, nextDuration);
+        RefreshWorkSummary();
+        SyncLiveTicker();
+
+        if (hadThought != _hasThoughtContent) OnPropertyChanged(nameof(HasThought));
+        if (thoughtChanged) OnPropertyChanged(nameof(ThoughtText));
+        if (hadMarkdown != _hasMarkdownContent) OnPropertyChanged(nameof(HasMarkdown));
+        if (hadError != HasError) OnPropertyChanged(nameof(HasError));
+        if (hadDuration != HasDuration) OnPropertyChanged(nameof(HasDuration));
+        if (hadWork != HasWorkArea) OnPropertyChanged(nameof(HasWorkArea));
+        if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
+        if (prevCanCopy != CanCopyReply) OnPropertyChanged(nameof(CanCopyReply));
+        if (prevCanCopy != CanCopyReply || (CanCopyReply && markdownChanged)) OnPropertyChanged(nameof(CopyReplyValue));
+        if (prevShowLiveStatus != ShowLiveStatus) OnPropertyChanged(nameof(ShowLiveStatus));
+        if (prevShowWaiting != ShowWaitingBadge) OnPropertyChanged(nameof(ShowWaitingBadge));
+        if (!string.Equals(prevWorkHeaderDuration, WorkHeaderDurationText, StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(WorkHeaderDurationText));
+        }
+        if (prevHasWorkHeaderDuration != HasWorkHeaderDuration) OnPropertyChanged(nameof(HasWorkHeaderDuration));
+    }
+
+    private static bool ReconcileCollection<T>(ObservableCollection<T> target, List<T> next)
+    {
+        var changed = false;
+        var common = Math.Min(target.Count, next.Count);
+        for (var i = 0; i < common; i++)
+        {
+            if (!EqualityComparer<T>.Default.Equals(target[i], next[i]))
+            {
+                target[i] = next[i];
+                changed = true;
+            }
+        }
+        while (target.Count > next.Count)
+        {
+            target.RemoveAt(target.Count - 1);
+            changed = true;
+        }
+        for (var i = common; i < next.Count; i++)
+        {
+            target.Add(next[i]);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private void SyncFromRemoteV2(
+        Octopus.Remote.Protocol.AcpEntryMessage message,
+        List<Octopus.Remote.Protocol.AcpBlockMessage> blocks,
+        bool wasStreaming,
+        bool hadWork,
+        bool hadExpandable,
+        bool hadThought,
+        bool hadMarkdown,
+        bool hadError,
+        bool hadDuration,
+        bool prevCanCopy,
+        bool prevShowLiveStatus,
+        bool prevShowWaiting,
+        string prevWorkHeaderDuration,
+        bool prevHasWorkHeaderDuration)
+    {
+        _remoteMarkdownByBlockId ??= new Dictionary<string, MarkdownSegment>(StringComparer.Ordinal);
+        _remoteThoughtByBlockId ??= new Dictionary<string, WorkStepViewModel>(StringComparer.Ordinal);
+        _remoteClustersByKey ??= new Dictionary<string, WorkClusterSegment>(StringComparer.Ordinal);
+
+        // Sync PlanEntries from message.Plan so plan steps and task fallback have live entries.
+        if (message.Plan is { Count: > 0 })
+        {
+            var planModels = message.Plan.Select(p => new AcpPlanEntry { Content = p.Content, Status = p.Status }).ToList();
+            var shared = Math.Min(PlanEntries.Count, planModels.Count);
+            for (var i = 0; i < shared; i++)
+            {
+                if (!string.Equals(PlanEntries[i].Content, planModels[i].Content, StringComparison.Ordinal)
+                    || !string.Equals(PlanEntries[i].Status, planModels[i].Status, StringComparison.Ordinal))
+                {
+                    PlanEntries[i] = new PlanEntryViewModel(planModels[i]);
+                }
+            }
+            while (PlanEntries.Count > planModels.Count) PlanEntries.RemoveAt(PlanEntries.Count - 1);
+            for (var i = shared; i < planModels.Count; i++) PlanEntries.Add(new PlanEntryViewModel(planModels[i]));
+            OnPropertyChanged(nameof(HasPlan));
+        }
+        else if (PlanEntries.Count > 0 || _planStep is not null)
+        {
+            PlanEntries.Clear();
+            PlanMarkdown = null;
+            _planStep = null;
+            _planCluster = null;
+            OnPropertyChanged(nameof(HasPlan));
+        }
+
+        var nextSegments = new List<AssistantSegment>(blocks.Count);
+        var nextWorkSteps = new List<WorkStepViewModel>(blocks.Count);
+        var seenMarkdownIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenThoughtIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenClusterKeys = new HashSet<string>(StringComparer.Ordinal);
+        var seenImageIds = new HashSet<string>(StringComparer.Ordinal);
+
+        List<WorkStepViewModel>? pendingClusterSteps = null;
+        string? pendingClusterKey = null;
+        ImageSegment? pendingImageSegment = null;
+        WorkClusterSegment? lastCluster = null;
+        MarkdownSegment? lastMarkdown = null;
+        var hasThought = false;
+        var hasMarkdown = false;
+        var thoughtChanged = false;
+        var markdownChanged = false;
+        string? nextCompaction = null;
+        string? nextStopReason = null;
+
+        void FlushPendingCluster()
+        {
+            if (pendingClusterSteps is not { Count: > 0 } || pendingClusterKey is null) return;
+            seenClusterKeys.Add(pendingClusterKey);
+            if (!_remoteClustersByKey.TryGetValue(pendingClusterKey, out var cluster))
+            {
+                cluster = new WorkClusterSegment(isActive: false);
+                _remoteClustersByKey[pendingClusterKey] = cluster;
+            }
+            cluster.SyncSteps(pendingClusterSteps);
+            nextSegments.Add(cluster);
+            lastCluster = cluster;
+            pendingClusterSteps = null;
+            pendingClusterKey = null;
+        }
+
+        void FlushPendingImages()
+        {
+            if (pendingImageSegment is null) return;
+            nextSegments.Add(pendingImageSegment);
+            pendingImageSegment = null;
+        }
+
+        for (var i = 0; i < blocks.Count; i++)
+        {
+            var block = blocks[i];
+            var blockId = string.IsNullOrEmpty(block.Id) ? $"blk-{i}" : block.Id;
+            switch (block.Kind)
+            {
+                case Octopus.Remote.Protocol.AcpBlockKinds.Thought:
+                {
+                    FlushPendingImages();
+                    var text = block.Text ?? "";
+                    if (string.IsNullOrWhiteSpace(text)) break;
+                    seenThoughtIds.Add(blockId);
+                    var active = message.IsStreaming && block.IsStreaming;
+                    if (!_remoteThoughtByBlockId.TryGetValue(blockId, out var step))
+                    {
+                        step = WorkStepViewModel.CreateThought(text, messageId: blockId, isActive: active);
+                        _remoteThoughtByBlockId[blockId] = step;
+                        thoughtChanged = true;
+                    }
+                    else
+                    {
+                        if (!string.Equals(step.ThoughtText, text, StringComparison.Ordinal)) thoughtChanged = true;
+                        step.SyncThoughtFromRemote(text, active);
+                    }
+                    pendingClusterKey ??= blockId;
+                    pendingClusterSteps ??= [];
+                    pendingClusterSteps.Add(step);
+                    nextWorkSteps.Add(step);
+                    hasThought = true;
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Tool:
+                {
+                    FlushPendingImages();
+                    if (string.IsNullOrEmpty(block.ToolId) || !_toolsById.TryGetValue(block.ToolId, out var toolEntry)) break;
+                    pendingClusterKey ??= blockId;
+                    pendingClusterSteps ??= [];
+                    pendingClusterSteps.Add(toolEntry.Step);
+                    nextWorkSteps.Add(toolEntry.Step);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Plan:
+                {
+                    FlushPendingImages();
+                    if (!string.IsNullOrWhiteSpace(block.Text)) PlanMarkdown = block.Text;
+                    _planStep ??= WorkStepViewModel.CreatePlan(PlanEntries, PlanMarkdown, _openPlanPreview);
+                    _planStep.UpdatePlan(PlanMarkdown);
+                    pendingClusterKey ??= blockId;
+                    pendingClusterSteps ??= [];
+                    pendingClusterSteps.Add(_planStep);
+                    nextWorkSteps.Add(_planStep);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Markdown:
+                {
+                    FlushPendingCluster();
+                    FlushPendingImages();
+                    var nextText = block.Text ?? "";
+                    if (string.IsNullOrWhiteSpace(nextText)) break;
+                    seenMarkdownIds.Add(blockId);
+                    if (!_remoteMarkdownByBlockId.TryGetValue(blockId, out var seg))
+                    {
+                        var mdBlock = new MarkdownBlockViewModel(nextText, messageId: blockId, sealedInitial: !(message.IsStreaming && block.IsStreaming));
+                        seg = new MarkdownSegment(mdBlock);
+                        _remoteMarkdownByBlockId[blockId] = seg;
+                        markdownChanged = true;
+                    }
+                    else
+                    {
+                        var cur = seg.Block.Text;
+                        if (!string.Equals(cur, nextText, StringComparison.Ordinal))
+                        {
+                            if (nextText.Length > cur.Length && nextText.StartsWith(cur, StringComparison.Ordinal))
+                            {
+                                seg.Block.Append(nextText[cur.Length..]);
+                            }
+                            else
+                            {
+                                seg.Dispose();
+                                seg = new MarkdownSegment(new MarkdownBlockViewModel(nextText, messageId: blockId, sealedInitial: !(message.IsStreaming && block.IsStreaming)));
+                                _remoteMarkdownByBlockId[blockId] = seg;
+                            }
+                            markdownChanged = true;
+                        }
+                        if (!message.IsStreaming || !block.IsStreaming) seg.Block.Seal();
+                    }
+                    nextSegments.Add(seg);
+                    lastMarkdown = seg;
+                    hasMarkdown = true;
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Image when block.Image is { } imgMsg:
+                {
+                    FlushPendingCluster();
+                    var imgId = string.IsNullOrWhiteSpace(imgMsg.Id) ? blockId : imgMsg.Id;
+                    seenImageIds.Add(imgId);
+                    if (!_imagesById.TryGetValue(imgId, out var imgVm))
+                    {
+                        imgVm = new ImageGenerationItemViewModel(imgId, _openFile, _workingDirectory, isReplay: !message.IsStreaming);
+                        _imagesById[imgId] = imgVm;
+                        GeneratedImages.Add(imgVm);
+                        OnPropertyChanged(nameof(HasGeneratedImages));
+                    }
+                    imgVm.ApplyToolUpdate(new AcpToolCallUpdate
+                    {
+                        ToolCallId = imgId,
+                        IsImageGeneration = true,
+                        Status = imgMsg.Status switch
+                        {
+                            "queued" => "pending",
+                            "generating" => "in_progress",
+                            "error" => "failed",
+                            _ => "completed",
+                        },
+                        ImagePrompt = imgMsg.Prompt,
+                        ImageProgress = imgMsg.Progress,
+                        ImageAspectRatio = imgMsg.AspectRatio,
+                        Stderr = imgMsg.ErrorMessage,
+                    }, string.IsNullOrWhiteSpace(imgMsg.FilePath) ? null : new AcpImageContent
+                    {
+                        FilePath = imgMsg.FilePath,
+                        AltText = imgMsg.AltText,
+                    });
+                    pendingImageSegment ??= new ImageSegment();
+                    pendingImageSegment.Images.Add(imgVm);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Notice:
+                {
+                    if (string.Equals(block.NoticeKind, Octopus.Remote.Protocol.AcpNoticeKinds.Compaction, StringComparison.Ordinal))
+                    {
+                        nextCompaction = block.Text;
+                    }
+                    else if (string.Equals(block.NoticeKind, Octopus.Remote.Protocol.AcpNoticeKinds.StopReason, StringComparison.Ordinal))
+                    {
+                        nextStopReason = block.Text;
+                    }
+                    break;
+                }
+
+                default:
+                    // Forward compatibility: unknown future block kinds with plain text render as Markdown; others are ignored safely.
+                    if (!string.IsNullOrWhiteSpace(block.Text))
+                    {
+                        FlushPendingCluster();
+                        FlushPendingImages();
+                        seenMarkdownIds.Add(blockId);
+                        if (!_remoteMarkdownByBlockId.TryGetValue(blockId, out var fallbackSeg))
+                        {
+                            fallbackSeg = new MarkdownSegment(new MarkdownBlockViewModel(block.Text, messageId: blockId, sealedInitial: true));
+                            _remoteMarkdownByBlockId[blockId] = fallbackSeg;
+                            markdownChanged = true;
+                        }
+                        nextSegments.Add(fallbackSeg);
+                        lastMarkdown = fallbackSeg;
+                        hasMarkdown = true;
+                    }
+                    break;
+            }
+        }
+
+        FlushPendingCluster();
+        FlushPendingImages();
+
+        // Prune stale cached remote blocks no longer in the entry.
+        foreach (var stale in _remoteMarkdownByBlockId.Keys.Where(k => !seenMarkdownIds.Contains(k)).ToList())
+        {
+            _remoteMarkdownByBlockId[stale].Dispose();
+            _remoteMarkdownByBlockId.Remove(stale);
+        }
+        foreach (var stale in _remoteThoughtByBlockId.Keys.Where(k => !seenThoughtIds.Contains(k)).ToList())
+        {
+            _remoteThoughtByBlockId.Remove(stale);
+        }
+        foreach (var stale in _remoteClustersByKey.Keys.Where(k => !seenClusterKeys.Contains(k)).ToList())
+        {
+            _remoteClustersByKey[stale].Seal();
+            _remoteClustersByKey.Remove(stale);
+        }
+        foreach (var stale in _imagesById.Keys.Where(k => !seenImageIds.Contains(k)).ToList())
+        {
+            var oldImg = _imagesById[stale];
+            _imagesById.Remove(stale);
+            GeneratedImages.Remove(oldImg);
+            oldImg.Dispose();
+            OnPropertyChanged(nameof(HasGeneratedImages));
+        }
+
+        var stepsChanged = nextWorkSteps.Count != _workSteps.Count;
+        if (!stepsChanged)
+        {
+            for (var i = 0; i < nextWorkSteps.Count; i++)
+            {
+                if (!ReferenceEquals(nextWorkSteps[i], _workSteps[i])) { stepsChanged = true; break; }
+            }
+        }
+        if (stepsChanged)
+        {
+            _workSteps.Clear();
+            _workSteps.AddRange(nextWorkSteps);
+            if (_expandedWorkSteps is not null) ReconcileCollection(_expandedWorkSteps, nextWorkSteps);
+            OnPropertyChanged(nameof(WorkStepCount));
+        }
+
+        var nextDuration = message.Duration ?? "";
+        var tailIsCluster = nextSegments.Count > 0 && ReferenceEquals(nextSegments[^1], lastCluster);
+        for (var i = 0; i < nextSegments.Count; i++)
+        {
+            if (nextSegments[i] is WorkClusterSegment wc)
+            {
+                var activeCluster = message.IsStreaming && ReferenceEquals(wc, lastCluster) && (tailIsCluster || wc.HasAnyRunningTool());
+                wc.SetDurationText(ReferenceEquals(wc, lastCluster) ? nextDuration : "");
+                if (!message.IsStreaming && wasStreaming) wc.Seal(ReferenceEquals(wc, lastCluster) ? nextDuration : null);
+                else wc.SetActive(activeCluster);
+            }
+        }
+
+        ReconcileCollection(Segments, nextSegments);
+
+        _activeCluster = lastCluster;
+        _activeMarkdownSegment = lastMarkdown;
+        var prevMarkdownRef = _markdown;
+        _markdown = lastMarkdown?.Block;
+        _hasThoughtContent = hasThought;
+        _hasMarkdownContent = hasMarkdown;
+
+        if (!ReferenceEquals(prevMarkdownRef, _markdown)) OnPropertyChanged(nameof(ResponseMarkdown));
+        if (markdownChanged) OnPropertyChanged(nameof(MarkdownText));
+
+        if (!string.Equals(CompactionNotice, nextCompaction, StringComparison.Ordinal))
+        {
+            CompactionNotice = nextCompaction;
+            OnPropertyChanged(nameof(HasCompactionNotice));
+        }
+        if (!string.Equals(StopReasonNotice, nextStopReason, StringComparison.Ordinal))
+        {
+            StopReasonNotice = nextStopReason;
+            OnPropertyChanged(nameof(HasStopReasonNotice));
+        }
+
+        if (wasStreaming && !message.IsStreaming)
+        {
+            for (var i = 0; i < _workSteps.Count; i++) _workSteps[i].Seal();
+            if (IsWorkExpanded) IsWorkExpanded = false;
+            _ticker = null;
+        }
+
+        IsStreaming = message.IsStreaming;
+        _isWritingReply = message.IsStreaming && hasMarkdown && !tailIsCluster && !HasAnyRunningTool();
+
+        var nextError = string.IsNullOrWhiteSpace(message.ErrorText) ? null : message.ErrorText;
+        if (!string.Equals(ErrorText, nextError, StringComparison.Ordinal)) ErrorText = nextError;
+        if (!string.Equals(DurationText, nextDuration, StringComparison.Ordinal)) DurationText = nextDuration;
+
+        RefreshWorkSummary();
+        SyncLiveTicker();
+
+        if (hadThought != _hasThoughtContent) OnPropertyChanged(nameof(HasThought));
+        if (thoughtChanged) OnPropertyChanged(nameof(ThoughtText));
+        if (hadMarkdown != _hasMarkdownContent) OnPropertyChanged(nameof(HasMarkdown));
+        if (hadError != HasError) OnPropertyChanged(nameof(HasError));
+        if (hadDuration != HasDuration) OnPropertyChanged(nameof(HasDuration));
+        if (hadWork != HasWorkArea) OnPropertyChanged(nameof(HasWorkArea));
+        if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
+        if (prevCanCopy != CanCopyReply) OnPropertyChanged(nameof(CanCopyReply));
+        if (prevCanCopy != CanCopyReply || (CanCopyReply && markdownChanged)) OnPropertyChanged(nameof(CopyReplyValue));
+        if (prevShowLiveStatus != ShowLiveStatus) OnPropertyChanged(nameof(ShowLiveStatus));
+        if (prevShowWaiting != ShowWaitingBadge) OnPropertyChanged(nameof(ShowWaitingBadge));
+        if (!string.Equals(prevWorkHeaderDuration, WorkHeaderDurationText, StringComparison.Ordinal))
+        {
+            OnPropertyChanged(nameof(WorkHeaderDurationText));
+        }
+        if (prevHasWorkHeaderDuration != HasWorkHeaderDuration) OnPropertyChanged(nameof(HasWorkHeaderDuration));
+    }
+
+    /// <summary>Applies an ACP 2.0 incremental append delta in O(1) directly into the target block without reparsing the turn.</summary>
+    internal bool ApplyRemoteBlockDelta(Octopus.Remote.Protocol.AcpBlockDeltaMessage delta)
+    {
+        if (string.IsNullOrEmpty(delta.BlockId)) return true;
+
+        switch (delta.Kind)
+        {
+            case Octopus.Remote.Protocol.AcpBlockKinds.Markdown:
+            {
+                _remoteMarkdownByBlockId ??= new Dictionary<string, MarkdownSegment>(StringComparer.Ordinal);
+                var hadMarkdown = _hasMarkdownContent;
+                if (!_remoteMarkdownByBlockId.TryGetValue(delta.BlockId, out var seg))
+                {
+                    var text = delta.AppendText ?? "";
+                    var streaming = delta.IsStreaming ?? IsStreaming;
+                    seg = new MarkdownSegment(new MarkdownBlockViewModel(text, messageId: delta.BlockId, sealedInitial: !streaming));
+                    _remoteMarkdownByBlockId[delta.BlockId] = seg;
+                    _activeCluster?.SetActive(false);
+                    Segments.Add(seg);
+                    _activeMarkdownSegment = seg;
+                    _markdown = seg.Block;
+                    OnPropertyChanged(nameof(ResponseMarkdown));
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(delta.AppendText))
+                    {
+                        seg.Block.Append(delta.AppendText);
+                    }
+                    if (delta.IsStreaming == false)
+                    {
+                        seg.Block.Seal();
+                    }
+                }
+                if (!_hasMarkdownContent && !string.IsNullOrWhiteSpace(delta.AppendText))
+                {
+                    _hasMarkdownContent = true;
+                }
+                if (!HasAnyRunningTool() && !_isWritingReply)
+                {
+                    _isWritingReply = true;
+                    SyncLiveTicker();
+                }
+                OnPropertyChanged(nameof(MarkdownText));
+                if (hadMarkdown != _hasMarkdownContent)
+                {
+                    OnPropertyChanged(nameof(HasMarkdown));
+                    OnPropertyChanged(nameof(CanCopyReply));
+                }
+                return true;
+            }
+
+            case Octopus.Remote.Protocol.AcpBlockKinds.Thought:
+            {
+                _remoteThoughtByBlockId ??= new Dictionary<string, WorkStepViewModel>(StringComparer.Ordinal);
+                _remoteClustersByKey ??= new Dictionary<string, WorkClusterSegment>(StringComparer.Ordinal);
+                var hadWork = HasWorkArea;
+                var hadExpandable = CanExpandWork;
+                var hadThought = _hasThoughtContent;
+
+                if (!_remoteThoughtByBlockId.TryGetValue(delta.BlockId, out var step))
+                {
+                    var text = delta.AppendText ?? "";
+                    var active = delta.IsStreaming ?? IsStreaming;
+                    step = WorkStepViewModel.CreateThought(text, messageId: delta.BlockId, isActive: active);
+                    _remoteThoughtByBlockId[delta.BlockId] = step;
+                    var cluster = EnsureTailWorkCluster();
+                    _remoteClustersByKey.TryAdd(delta.BlockId, cluster);
+                    cluster.AddStep(step);
+                    AddWorkStep(step);
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(delta.AppendText))
+                    {
+                        step.AppendThought(delta.AppendText);
+                    }
+                    if (delta.IsStreaming == false)
+                    {
+                        step.FinishThought();
+                    }
+                    _activeCluster?.Refresh();
+                }
+
+                if (!_hasThoughtContent && !string.IsNullOrWhiteSpace(delta.AppendText))
+                {
+                    _hasThoughtContent = true;
+                }
+                _isWritingReply = false;
+                RefreshWorkSummary();
+                SyncLiveTicker();
+                OnPropertyChanged(nameof(ThoughtText));
+                if (hadThought != _hasThoughtContent) OnPropertyChanged(nameof(HasThought));
+                if (hadWork != HasWorkArea) OnPropertyChanged(nameof(HasWorkArea));
+                if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
+                return true;
+            }
+
+            default:
+                // Ignore unknown future delta kinds safely.
+                return true;
+        }
+    }
+
+    private void SyncRemoteSegments(List<WorkStepViewModel> remoteSteps, bool isStreaming, string duration)
+    {
+        var desired = new List<AssistantSegment>(2);
+        var hasWork = remoteSteps.Count > 0 || (isStreaming && !_hasMarkdownContent);
+        if (hasWork)
+        {
+            _activeCluster ??= new WorkClusterSegment(isActive: isStreaming && !_isWritingReply);
+            _activeCluster.SyncSteps(remoteSteps);
+            _activeCluster.SetDurationText(duration);
+            _activeCluster.SetActive(isStreaming && !_isWritingReply);
+            desired.Add(_activeCluster);
+        }
+        else
+        {
+            _activeCluster?.Seal();
+            _activeCluster = null;
+        }
+
+        if (_markdown is not null && _hasMarkdownContent)
+        {
+            if (_activeMarkdownSegment is null || !ReferenceEquals(_activeMarkdownSegment.Block, _markdown))
+            {
+                _activeMarkdownSegment = new MarkdownSegment(_markdown);
+            }
+            desired.Add(_activeMarkdownSegment);
+        }
+        else
+        {
+            _activeMarkdownSegment = null;
+        }
+
+        ReconcileCollection(Segments, desired);
+    }
+
+    private WorkClusterSegment EnsureTailWorkCluster()
+    {
+        if (_activeCluster is not null && Segments.Count > 0 && ReferenceEquals(Segments[^1], _activeCluster))
+        {
+            if (IsStreaming) _activeCluster.SetActive(true);
+            return _activeCluster;
+        }
+        _activeCluster?.SetActive(false);
+        var created = new WorkClusterSegment(isActive: IsStreaming);
+        created.SetWaitingForInput(IsWaitingForInput);
+        if (IsWorkExpanded) created.IsExpanded = true;
+        _activeCluster = created;
+        Segments.Add(created);
+        return created;
+    }
+
+    private void SealActiveMarkdownInPlace()
+    {
+        if (_activeMarkdownSegment is null) return;
+        _activeMarkdownSegment.Block.Seal();
+        _activeMarkdownSegment = null;
+        _markdownBreakPending = false;
     }
 
     private void AddWorkStep(WorkStepViewModel step)
@@ -2558,29 +4514,52 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     private void SyncLiveTicker()
     {
         var show = ShowLiveTicker;
+        var showChanged = _lastShowLiveTicker != show;
+        _lastShowLiveTicker = show;
         if (show)
         {
+            if (_activeCluster is not null)
+            {
+                _activeCluster.SetActive(true);
+                _activeCluster.SetWaitingForInput(IsWaitingForInput);
+                _activeCluster.Refresh();
+                if (showChanged)
+                {
+                    OnPropertyChanged(nameof(ShowLiveTicker));
+                    OnPropertyChanged(nameof(LiveTicker));
+                }
+                return;
+            }
             var created = _ticker is null;
             _ticker ??= new WorkTickerViewModel();
             _ticker.Sync(_workSteps);
-            OnPropertyChanged(nameof(ShowLiveTicker));
+            if (showChanged) OnPropertyChanged(nameof(ShowLiveTicker));
             if (created) OnPropertyChanged(nameof(LiveTicker));
         }
         else
         {
-            var hadTicker = _ticker is not null;
+            var hadTicker = _ticker is not null || (_activeCluster?.LiveTicker is not null);
+            if (!IsStreaming || _isWritingReply)
+            {
+                _activeCluster?.SetActive(false);
+            }
+            else
+            {
+                _activeCluster?.SetWaitingForInput(IsWaitingForInput);
+                _activeCluster?.Refresh();
+            }
             _ticker = null;
-            OnPropertyChanged(nameof(ShowLiveTicker));
+            if (showChanged) OnPropertyChanged(nameof(ShowLiveTicker));
             if (hadTicker) OnPropertyChanged(nameof(LiveTicker));
         }
     }
 
-    private void RefreshWorkSummary()
+    internal static (string Title, string Counts, string Failed) FormatWorkSummary(IReadOnlyList<WorkStepViewModel> steps, bool isStreaming)
     {
         int exec = 0, search = 0, read = 0, edit = 0, fetch = 0, think = 0, plan = 0, image = 0, other = 0, failed = 0;
-        for (var i = 0; i < _workSteps.Count; i++)
+        for (var i = 0; i < steps.Count; i++)
         {
-            var step = _workSteps[i];
+            var step = steps[i];
             if (step.IsFailed) failed++;
             switch (step.StepKind)
             {
@@ -2604,7 +4583,6 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     }
                     break;
                 case WorkStepKind.Text:
-                    // Folded intermediate text is intentionally omitted from header counts and step totals.
                     break;
             }
         }
@@ -2613,7 +4591,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
         string nextTitle;
         string nextCounts;
-        if (IsStreaming)
+        if (isStreaming)
         {
             nextTitle = AppLangResources.Get(AppLangResourceKind.AgentGuiWorkAreaLabel);
             var parts = new List<string>(6);
@@ -2655,6 +4633,13 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
             ? $"· {AppLangResources.Format(AppLangResourceKind.AgentGuiWorkFailedCount, failed)}"
             : "";
 
+        return (nextTitle, nextCounts, nextFailed);
+    }
+
+    private void RefreshWorkSummary()
+    {
+        var (nextTitle, nextCounts, nextFailed) = FormatWorkSummary(_workSteps, IsStreaming);
+
         if (_workHeaderTitle != nextTitle)
         {
             _workHeaderTitle = nextTitle;
@@ -2676,6 +4661,15 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     public void Dispose()
     {
+        for (var i = 0; i < Segments.Count; i++)
+        {
+            if (Segments[i] is IDisposable d) d.Dispose();
+        }
+        Segments.Clear();
+        _markdown?.Dispose();
+        _markdown = null;
+        _activeMarkdownSegment = null;
+        _activeCluster = null;
         for (var i = 0; i < GeneratedImages.Count; i++)
         {
             GeneratedImages[i].Dispose();
@@ -2766,6 +4760,12 @@ public sealed partial class PermissionCardItem : AgentTimelineItem
         IsResolved = true;
         ResolvedSummary = AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel);
         _resolve(null);
+    }
+
+    internal void SyncFromRemote(Octopus.Remote.Protocol.AcpPermissionMessage message)
+    {
+        IsResolved = message.IsResolved;
+        ResolvedSummary = message.ResolvedSummary ?? "";
     }
 }
 
@@ -2923,6 +4923,12 @@ public sealed partial class QuestionCardItem : AgentTimelineItem
         ResolvedSummary = AppLangResources.Get(AppLangResourceKind.AgentGuiQuestionCancel);
         _resolve(new AcpFormElicitationResponse(AcpElicitationAction.Cancel));
     }
+
+    internal void SyncFromRemote(Octopus.Remote.Protocol.AcpQuestionMessage message)
+    {
+        IsResolved = message.IsResolved;
+        ResolvedSummary = message.ResolvedSummary ?? "";
+    }
 }
 
 /// <summary>Interactive out-of-band URL elicitation card (ACP <c>elicitation/create</c> mode=url).</summary>
@@ -3020,4 +5026,190 @@ public sealed class AcpSessionListEntryViewModel(
     public bool CanDelete { get; } = canDelete && !isCurrent;
     public IAsyncRelayCommand LoadCommand { get; } = new AsyncRelayCommand(() => onLoad(info.SessionId));
     public IAsyncRelayCommand DeleteCommand { get; } = new AsyncRelayCommand(() => onDelete(info.SessionId));
+}
+
+/// <summary>Bilingual UI strings for AgentGui features exposed via <c>x:Static</c> without modifying XLIFF catalogs.</summary>
+public static class AgentGuiLabels
+{
+    public static string ExpandPlan => PluginText.Get("放大查看", "Expand");
+    public static string ExpandPlanTip => PluginText.Get("在大窗口中阅读完整计划文档", "Read full plan document in expanded view");
+    public static string CopyPlan => PluginText.Get("复制计划", "Copy plan");
+    public static string CopyMarkdown => PluginText.Get("复制 Markdown", "Copy Markdown");
+    public static string Close => PluginText.Get("关闭", "Close");
+    public static string PlanDocumentTitle => PluginText.Get("计划文档", "Plan Document");
+    public static string ImpactedFilesTitle => PluginText.Get("变更文件总览", "Changed Files");
+    public static string OpenFile => PluginText.Get("打开文件", "Open file");
+    public static string OpenDiff => PluginText.Get("查看差异", "View diff");
+    public static string AllProviders => PluginText.Get("全部", "All");
+}
+
+/// <summary>Payload raised when the user clicks Expand on any plan card or plan step inside the timeline.</summary>
+public sealed record PlanPreviewRequest(string Title, string Markdown);
+
+/// <summary>Modal reader state for viewing a Plan mode generated Markdown document in full height (#38).</summary>
+public sealed partial class PlanPreviewViewModel : ObservableObject
+{
+    [ObservableProperty] public partial bool IsOpen { get; set; }
+    [ObservableProperty] public partial string Title { get; private set; } = "";
+    [ObservableProperty] public partial string Markdown { get; private set; } = "";
+    [ObservableProperty] public partial string MetaText { get; private set; } = "";
+
+    public bool HasMeta => !string.IsNullOrWhiteSpace(MetaText);
+    public bool HasMarkdown => !string.IsNullOrWhiteSpace(Markdown);
+
+    public void Open(string? title, string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown)) return;
+        var cleanMarkdown = markdown.Trim();
+        var lineCount = 1;
+        for (var i = 0; i < cleanMarkdown.Length; i++)
+        {
+            if (cleanMarkdown[i] == '\n') lineCount++;
+        }
+        Title = string.IsNullOrWhiteSpace(title) ? AgentGuiLabels.PlanDocumentTitle : title.Trim();
+        Markdown = cleanMarkdown;
+        MetaText = PluginText.Get($"{lineCount} 行 · {cleanMarkdown.Length:N0} 字", $"{lineCount} lines · {cleanMarkdown.Length:N0} chars");
+        OnPropertyChanged(nameof(HasMeta));
+        OnPropertyChanged(nameof(HasMarkdown));
+        IsOpen = true;
+    }
+
+    [RelayCommand]
+    public void Close()
+    {
+        if (!IsOpen && string.IsNullOrEmpty(Markdown)) return;
+        IsOpen = false;
+        Title = "";
+        Markdown = "";
+        MetaText = "";
+        OnPropertyChanged(nameof(HasMeta));
+        OnPropertyChanged(nameof(HasMarkdown));
+    }
+}
+
+/// <summary>One deduplicated file created, modified, or deleted during a session or its delegated team (#51).</summary>
+public sealed partial class ImpactedFileItemViewModel : ObservableObject
+{
+    private readonly Action<string>? _openFile;
+    private readonly Action<string>? _openDiff;
+
+    public ImpactedFileItemViewModel(
+        string normalizedKey,
+        string fullPath,
+        string relativePath,
+        string status,
+        int addedLines,
+        int removedLines,
+        string agentLabel,
+        string? agentId,
+        int touchCount,
+        Action<string>? openFile,
+        Action<string>? openDiff)
+    {
+        NormalizedKey = normalizedKey;
+        FullPath = fullPath;
+        RelativePath = relativePath;
+        var slash = relativePath.LastIndexOf('/');
+        FileName = slash >= 0 && slash + 1 < relativePath.Length ? relativePath[(slash + 1)..] : relativePath;
+        DirectoryPath = slash > 0 ? relativePath[..slash] : "";
+        Status = status;
+        AddedLines = addedLines;
+        RemovedLines = removedLines;
+        AgentLabel = agentLabel;
+        AgentId = agentId;
+        TouchCount = touchCount;
+        _openFile = openFile;
+        _openDiff = openDiff;
+    }
+
+    public string NormalizedKey { get; }
+    public string FullPath { get; }
+    public string RelativePath { get; }
+    public string FileName { get; }
+    public string DirectoryPath { get; }
+    public bool HasDirectoryPath => !string.IsNullOrEmpty(DirectoryPath);
+
+    [ObservableProperty] public partial string Status { get; set; } = "M";
+    [ObservableProperty] public partial int AddedLines { get; set; }
+    [ObservableProperty] public partial int RemovedLines { get; set; }
+    [ObservableProperty] public partial string AgentLabel { get; set; } = "";
+    [ObservableProperty] public partial string? AgentId { get; set; }
+    [ObservableProperty] public partial int TouchCount { get; set; } = 1;
+
+    public bool IsCreated => Status == "A";
+    public bool IsModified => Status == "M";
+    public bool IsDeleted => Status == "D";
+    public string StatusTooltip => Status switch
+    {
+        "A" => PluginText.Get("新建文件", "Created"),
+        "D" => PluginText.Get("已删除", "Deleted"),
+        _ => PluginText.Get("已修改", "Modified"),
+    };
+    public bool HasAdded => AddedLines > 0;
+    public bool HasRemoved => RemovedLines > 0;
+    public string AddedText => $"+{AddedLines}";
+    public string RemovedText => $"-{RemovedLines}";
+    public bool HasAgentLabel => !string.IsNullOrWhiteSpace(AgentLabel);
+    public bool CanOpenFile => _openFile is not null && !IsDeleted && !string.IsNullOrWhiteSpace(FullPath);
+    public bool CanOpenDiff => _openDiff is not null && !string.IsNullOrWhiteSpace(FullPath);
+
+    public void UpdateInPlace(string status, int addedLines, int removedLines, string agentLabel, string? agentId, int touchCount)
+    {
+        if (!string.Equals(Status, status, StringComparison.Ordinal))
+        {
+            Status = status;
+            OnPropertyChanged(nameof(IsCreated));
+            OnPropertyChanged(nameof(IsModified));
+            OnPropertyChanged(nameof(IsDeleted));
+            OnPropertyChanged(nameof(StatusTooltip));
+            OnPropertyChanged(nameof(CanOpenFile));
+        }
+        if (AddedLines != addedLines)
+        {
+            var had = AddedLines > 0;
+            AddedLines = addedLines;
+            if (had != (addedLines > 0)) OnPropertyChanged(nameof(HasAdded));
+            OnPropertyChanged(nameof(AddedText));
+        }
+        if (RemovedLines != removedLines)
+        {
+            var had = RemovedLines > 0;
+            RemovedLines = removedLines;
+            if (had != (removedLines > 0)) OnPropertyChanged(nameof(HasRemoved));
+            OnPropertyChanged(nameof(RemovedText));
+        }
+        if (!string.Equals(AgentLabel, agentLabel, StringComparison.Ordinal))
+        {
+            var had = HasAgentLabel;
+            AgentLabel = agentLabel;
+            if (had != HasAgentLabel) OnPropertyChanged(nameof(HasAgentLabel));
+        }
+        if (!string.Equals(AgentId, agentId, StringComparison.Ordinal))
+        {
+            AgentId = agentId;
+        }
+        if (TouchCount != touchCount)
+        {
+            TouchCount = touchCount;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenFile()
+    {
+        if (CanOpenFile) _openFile!(FullPath);
+    }
+
+    [RelayCommand]
+    private void OpenDiff()
+    {
+        if (CanOpenDiff) _openDiff!(FullPath);
+    }
+
+    [RelayCommand]
+    private void OpenPrimary()
+    {
+        if (CanOpenDiff) _openDiff!(FullPath);
+        else if (CanOpenFile) _openFile!(FullPath);
+    }
 }

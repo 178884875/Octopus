@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Avalonia.Threading;
 using Octopus.Agents;
+using Octopus.Agents.Accounts;
+using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
@@ -15,8 +17,12 @@ using Octopus.Core.Projects;
 using Octopus.Core.SystemMetrics;
 using Octopus.Platform;
 using Octopus.Platform.SystemMetrics;
+using Octopus.Plugins.Catalog;
+using Octopus.Plugins.Runtime;
+using Octopus.Plugins.Usage;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
+using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
 using Octopus.Terminal.Avalonia;
@@ -29,7 +35,7 @@ namespace Octopus.App.Remote;
 /// and sessions the window shows. Requests arrive on network threads and are carried out on the UI thread, where the
 /// project service lives. What a device adds appears in the window too, but never takes its front tab or project.
 /// </summary>
-public sealed class HostWorkspace : IHostWorkspace, IDisposable
+public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 {
     private readonly IProjectService _projects;
     private readonly IItemLaunchService _launcher;
@@ -52,6 +58,16 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IProjectIconStore? _icons;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly UsageRegistry? _usage;
+    private readonly IAgentAccountService? _accounts;
+    private readonly ISshHostCatalog? _sshHosts;
+    private readonly ISshHostTester? _sshTester;
+    private readonly ITunnelService? _tunnels;
+    private readonly IModelProviderService? _providers;
+    private readonly IWorkspaceCleanupService? _cleanup;
+    private readonly IPluginCatalog? _pluginCatalog;
+    private readonly PluginManager? _pluginManager;
+    private readonly IAutoStartService? _autoStart;
     private readonly HostConversations _conversations;
 
     public HostWorkspace(IProjectService projects, IItemLaunchService launcher, ITerminalConnectionFactory factory, TerminalSessionRegistry sessions,
@@ -59,7 +75,11 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         Octopus.FileSystem.IFileTreeService files, Octopus.Git.IGitService git, PathComparer paths,
         IWorkspaceManager? workspaces = null, IGitHubTaskProvider? taskProvider = null,
         ILocalSystemMetricsCollector? metrics = null, IExecutableLocator? locator = null, ILoginEnvironment? login = null,
-        IProjectIconStore? icons = null, IBotService? bots = null, IBotGroupService? botGroups = null)
+        IProjectIconStore? icons = null, IBotService? bots = null, IBotGroupService? botGroups = null,
+        UsageRegistry? usage = null, IAgentAccountService? accounts = null,
+        ISshHostCatalog? sshHosts = null, ISshHostTester? sshTester = null, ITunnelService? tunnels = null,
+        IModelProviderService? providers = null, IWorkspaceCleanupService? cleanup = null,
+        IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null)
     {
         _files = files;
         _git = git;
@@ -72,6 +92,16 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         _icons = icons;
         _bots = bots;
         _botGroups = botGroups;
+        _usage = usage;
+        _accounts = accounts;
+        _sshHosts = sshHosts;
+        _sshTester = sshTester;
+        _tunnels = tunnels;
+        _providers = providers;
+        _cleanup = cleanup;
+        _pluginCatalog = pluginCatalog;
+        _pluginManager = pluginManager;
+        _autoStart = autoStart;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -91,6 +121,9 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
 
     public event Action? Changed;
     public event Action<ItemMessage>? ItemChanged;
+
+    /// <summary>True when any hosted agent conversation currently has an active turn (used by cloud host idle reporting).</summary>
+    public bool HasActiveAgentTurns => _conversations.HasActiveAgentTurns;
 
     /// <summary>Whether the window shows the dark terminal colors: a session started for a device gets the same ones.</summary>
     public Func<bool> IsDark { get; set; } = static () => true;
@@ -572,6 +605,12 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         _conversations.SetOption(project, item, option);
         return true;
     });
+
+    public async Task ManageQueueAsync(AcpQueueActionMessage action)
+    {
+        var (project, item) = await OnUi(() => FindConversation(action.ItemId)).ConfigureAwait(false);
+        await OnUiAsync(() => _conversations.ManageQueueAsync(project, item, action)).ConfigureAwait(false);
+    }
 
     private (Project Project, ProjectItem Item) FindConversation(string itemId, bool reopenClosedBotChat = false) =>
         FindItem(itemId, reopenClosedBotChat, requireGui: true);

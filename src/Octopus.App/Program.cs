@@ -17,13 +17,11 @@ internal static class Program
         }
         Services.CrashLog.Install();
         Services.StartupTrace.Log("crashlog:installed");
-        // On Windows & Linux, clicking octopus://auth-done in the browser spawns a new process; forward to the live window.
-        if (Services.ProtocolActivation.TryParseProtocolUri(args) is { } uri
-            && Services.ProtocolActivation.TryForwardToRunningInstance(uri))
+        if (!Services.SingleInstanceGuard.TryAcquireOrForward(args, out var instanceGuard))
         {
-            Services.StartupTrace.Log("main:forwarded-protocol", uri.ToString());
             return;
         }
+        using var _ = instanceGuard;
         try
         {
             Services.StartupTrace.Log("avalonia:build");

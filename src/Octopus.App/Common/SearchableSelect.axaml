@@ -1,0 +1,310 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:common="using:Octopus.App.Common"
+             x:Class="Octopus.App.Common.SearchableSelect">
+    <UserControl.Styles>
+        <!-- Arc-styled trigger button matching arc:Select Size="Small" -->
+        <Style Selector="Button.searchable-select-trigger">
+            <Setter Property="Height" Value="{arc:ArcDesignTokenResource ControlSizeSM}" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="9,0,7,0" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Trigger"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Trigger">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            </Style>
+            <Style Selector="^:focus-visible /template/ Border#PART_Trigger">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            </Style>
+            <Style Selector="^.open /template/ Border#PART_Trigger">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            </Style>
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.52" />
+            </Style>
+        </Style>
+
+        <Style Selector="TextBlock.searchable-select-value">
+            <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeSM}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        </Style>
+        <Style Selector="TextBlock.searchable-select-value.placeholder">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        </Style>
+
+        <Style Selector="lucide|LucideIcon.searchable-select-chevron">
+            <Setter Property="RenderTransform" Value="rotate(0deg)" />
+            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="lucide|LucideIcon.searchable-select-chevron.open">
+            <Setter Property="RenderTransform" Value="rotate(180deg)" />
+        </Style>
+
+        <!-- Clickable provider tag filter chip -->
+        <Style Selector="Button.searchable-select-tag">
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Tag"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Tag">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            </Style>
+            <Style Selector="^.selected">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+            </Style>
+        </Style>
+
+        <!-- Keyboard highlight state for option rows -->
+        <Style Selector="Button.searchable-select-option.highlighted /template/ Border#PART_Row">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel x:Name="ControlRoot"
+                x:DataType="common:SearchableSelectState"
+                Spacing="4"
+                HorizontalAlignment="Stretch">
+        <TextBlock Classes="caption"
+                   Text="{Binding Label}"
+                   IsVisible="{Binding HasLabel}" />
+
+        <arc:Popover x:Name="PickerPopover"
+                     HorizontalAlignment="Stretch"
+                     Placement="{Binding Placement}"
+                     Alignment="{Binding Alignment}"
+                     Offset="4"
+                     IsOpen="{Binding IsOpen, Mode=TwoWay}">
+            <arc:Popover.Trigger>
+                <Button x:Name="TriggerButton"
+                        Classes="searchable-select-trigger"
+                        Classes.open="{Binding IsOpen}"
+                        AutomationProperties.Name="{Binding TriggerAutomationName}"
+                        ToolTip.Tip="{Binding TriggerTooltip}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                        <common:ModelIconView Grid.Column="0"
+                                              IconKey="{Binding SelectedIconKey}"
+                                              Size="13"
+                                              IsVisible="{Binding ShowTriggerIcon}"
+                                              VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Classes="searchable-select-value"
+                                   Classes.placeholder="{Binding IsPlaceholderShown}"
+                                   Text="{Binding DisplayLabel}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <lucide:LucideIcon Grid.Column="2"
+                                           Classes="searchable-select-chevron"
+                                           Classes.open="{Binding IsOpen}"
+                                           Kind="ChevronDown"
+                                           Size="13"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                           VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
+            </arc:Popover.Trigger>
+
+            <!-- Adaptive-width popup container: never clamped to narrow trigger width (#49) -->
+            <Grid x:Name="PopupRoot"
+                  RowDefinitions="Auto,Auto,*"
+                  MinWidth="{Binding PopupMinWidth}"
+                  MaxWidth="{Binding PopupMaxWidth}">
+                <!-- Search input (#48) -->
+                <arc:SearchField x:Name="SearchBox"
+                                 Grid.Row="0"
+                                 IsVisible="{Binding ShowSearch}"
+                                 Margin="2,2,2,4"
+                                 Size="Small"
+                                 IsLabelVisible="False"
+                                 Label="{Binding SearchPlaceholder}"
+                                 Placeholder="{Binding SearchPlaceholder}"
+                                 Text="{Binding SearchQuery, Mode=TwoWay}" />
+
+                <!-- Provider tag filter chips (#48) -->
+                <Border Grid.Row="1"
+                        IsVisible="{Binding ShowTagChips}"
+                        Margin="2,0,2,5"
+                        Padding="2,0">
+                    <ItemsControl ItemsSource="{Binding TagChips}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="common:SearchableSelectTagChip">
+                                <Button Classes="searchable-select-tag"
+                                        Classes.selected="{Binding IsSelected}"
+                                        Command="{Binding PickCommand}"
+                                        AutomationProperties.Name="{Binding Label}">
+                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Label}"
+                                                   FontSize="11"
+                                                   FontWeight="Medium"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding CountText}"
+                                                   IsVisible="{Binding HasCount}"
+                                                   FontSize="10"
+                                                   Opacity="0.72"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <!-- Options list -->
+                <arc:ScrollArea Grid.Row="2"
+                                MaxHeight="{Binding PopupMaxHeight}"
+                                Orientation="Vertical"
+                                FadeLength="0"
+                                HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="1">
+                        <TextBlock Classes="hint"
+                                   Margin="10,12"
+                                   HorizontalAlignment="Center"
+                                   IsVisible="{Binding ShowNoMatches}"
+                                   Text="{Binding NoMatchesText}" />
+
+                        <ItemsControl ItemsSource="{Binding FilteredRows}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="1" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="common:SearchableSelectRow">
+                                    <Panel>
+                                        <!-- Provider group header -->
+                                        <StackPanel IsVisible="{Binding IsGroupHeader}" Margin="4,4,4,2" Spacing="3">
+                                            <Border Height="1"
+                                                    IsVisible="{Binding ShowGroupSeparator}"
+                                                    Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                            <Grid ColumnDefinitions="*,Auto" Margin="4,0">
+                                                <TextBlock Classes="hint"
+                                                           FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           Text="{Binding Label}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           Classes="hint"
+                                                           FontSize="10"
+                                                           Text="{Binding Subtitle}"
+                                                           IsVisible="{Binding HasSubtitle}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <!-- Selectable option row -->
+                                        <Button Classes="row searchable-select-option"
+                                                IsVisible="{Binding !IsGroupHeader}"
+                                                Classes.selected="{Binding IsSelected}"
+                                                Classes.highlighted="{Binding IsHighlighted}"
+                                                IsEnabled="{Binding !IsDisabled}"
+                                                Padding="8,5"
+                                                Command="{Binding PickCommand}"
+                                                AutomationProperties.Name="{Binding Label}"
+                                                ToolTip.Tip="{Binding TooltipText}">
+                                            <Grid ColumnDefinitions="Auto,*,Auto,Auto,16" ColumnSpacing="7">
+                                                <common:ModelIconView Grid.Column="0"
+                                                                      IconKey="{Binding IconKey}"
+                                                                      Size="14"
+                                                                      IsVisible="{Binding ShowIcon}"
+                                                                      VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           Classes="body"
+                                                           FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                                           Text="{Binding Label}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Border Grid.Column="2"
+                                                        IsVisible="{Binding ShowTagBadge}"
+                                                        VerticalAlignment="Center"
+                                                        Padding="5,1"
+                                                        CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                                    <TextBlock FontSize="10"
+                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                               Text="{Binding ProviderTag}" />
+                                                </Border>
+                                                <TextBlock Grid.Column="3"
+                                                           Classes="hint"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           FontSize="10.5"
+                                                           Text="{Binding Subtitle}"
+                                                           IsVisible="{Binding HasSubtitle}"
+                                                           MaxWidth="150"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <lucide:LucideIcon Grid.Column="4"
+                                                                   Kind="Check"
+                                                                   Size="13"
+                                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                   IsVisible="{Binding IsSelected}"
+                                                                   HorizontalAlignment="Right"
+                                                                   VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                    </Panel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </arc:ScrollArea>
+            </Grid>
+        </arc:Popover>
+    </StackPanel>
+</UserControl>

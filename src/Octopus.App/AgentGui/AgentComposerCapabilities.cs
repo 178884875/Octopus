@@ -6,6 +6,7 @@ using Octopus.Acp.Protocol;
 using Octopus.App.Common;
 using Octopus.App.Launcher;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.App.Settings;
 using Octopus.Core.Agents;
 using TKCode.Arc;
@@ -105,7 +106,8 @@ public sealed partial class ComposerChoiceItem : ObservableObject
         string? meta = null,
         LucideIconKind? icon = null,
         bool isDanger = false,
-        string? modelIconKey = null)
+        string? modelIconKey = null,
+        string? providerTag = null)
     {
         Id = id;
         Label = label;
@@ -114,6 +116,7 @@ public sealed partial class ComposerChoiceItem : ObservableObject
         Icon = icon;
         IsDanger = isDanger;
         ModelIconKey = modelIconKey;
+        ProviderTag = providerTag;
         _select = select;
     }
 
@@ -123,16 +126,45 @@ public sealed partial class ComposerChoiceItem : ObservableObject
     public string? Meta { get; }
     public LucideIconKind? Icon { get; }
     public string? ModelIconKey { get; }
+    public string? ProviderTag { get; }
     public bool HasIcon => Icon.HasValue;
     public LucideIconKind DisplayIcon => Icon ?? LucideIconKind.Circle;
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasMeta => !string.IsNullOrWhiteSpace(Meta);
+    public bool HasProviderTag => !string.IsNullOrWhiteSpace(ProviderTag);
+    public string DisplayTag => !string.IsNullOrWhiteSpace(Meta) ? Meta! : (ProviderTag ?? "");
+    public bool HasDisplayTag => !string.IsNullOrEmpty(DisplayTag);
     public bool IsDanger { get; }
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
     [RelayCommand]
     private void Select() => _select(Id);
+}
+
+/// <summary>One provider filter pill displayed in the composer Model Picker popover (#48).</summary>
+public sealed partial class ModelProviderTagItem : ObservableObject
+{
+    private readonly Action<string?> _select;
+
+    public ModelProviderTagItem(string? tag, string label, int count, Action<string?> select)
+    {
+        Tag = tag;
+        Label = label;
+        Count = count;
+        _select = select;
+    }
+
+    /// <summary>Provider tag value to filter by, or <c>null</c> for the "All" pill.</summary>
+    public string? Tag { get; }
+    public string Label { get; }
+    public int Count { get; }
+    public string CountText => Count.ToString();
+
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+
+    [RelayCommand]
+    private void Select() => _select(Tag);
 }
 
 /// <summary>Generic custom ACP <c>session/configOptions</c> item rendered inside the Composer Options popover.</summary>
@@ -286,6 +318,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     public ObservableCollection<ComposerChoiceItem> PermissionChoices { get; } = [];
     public ObservableCollection<ComposerChoiceItem> ModelChoices { get; } = [];
     public ObservableCollection<ComposerChoiceItem> FilteredModelChoices { get; } = [];
+    public ObservableCollection<ModelProviderTagItem> ModelProviderTags { get; } = [];
     public ObservableCollection<ComposerChoiceItem> EffortChoices { get; } = [];
     public ObservableCollection<CustomConfigOptionViewModel> CustomConfigOptions { get; } = [];
 
@@ -296,6 +329,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     [ObservableProperty] public partial bool IsEffortPickerOpen { get; set; }
     [ObservableProperty] public partial bool IsCustomOptionsPickerOpen { get; set; }
     [ObservableProperty] public partial string ModelSearchQuery { get; set; } = "";
+    [ObservableProperty] public partial string? SelectedModelProviderTag { get; set; }
 
     // Selected values
     [ObservableProperty] public partial string? SelectedModeId { get; set; }
@@ -310,7 +344,8 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     public bool LinksFileMentions => _dialect.LinksFileMentions;
     public bool AllowCustomModel => _definition.Capabilities.Model?.AllowCustom == true;
-    public bool ShowModelSearch => ModelChoices.Count > 6 || AllowCustomModel;
+    public bool ShowModelSearch => ModelChoices.Count >= 4 || AllowCustomModel;
+    public bool ShowModelProviderTags => ModelProviderTags.Count > 2;
     public bool HasFilteredModels => FilteredModelChoices.Count > 0;
     public bool CanUseCustomModelQuery =>
         AllowCustomModel
@@ -370,6 +405,9 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         if (id.Length == 0 || !AllowCustomModel) return;
         SelectCustomModel(id);
     }
+
+    /// <summary>Filters the Model Picker list to a specific provider tag, or <c>null</c> to show all providers (#48).</summary>
+    public void SelectModelProviderTag(string? tag) => SelectedModelProviderTag = tag;
 
     /// <summary>Enter in the model search box: chooses an exact match, sole filtered match, or typed custom model id.</summary>
     public bool CommitModelSearch()
@@ -478,11 +516,17 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
         else if (ModelChoices.All(c => !string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase)))
         {
-            ModelChoices.Insert(0, new ComposerChoiceItem(id, id, SelectModel));
+            var iconKey = ModelIcons.KeyFor(id, id, null, _definition.Id);
+            var tag = ResolveModelProviderTag(id, id, null, null, iconKey);
+            ModelChoices.Insert(0, new ComposerChoiceItem(id, id, SelectModel, modelIconKey: iconKey, providerTag: tag));
             ModelOptions = [.. ModelChoices.Select(c => new SelectOption(c.Id, c.Label))];
             ShowModelSelector = true;
+            RebuildModelProviderTags();
+            ApplyModelFilter();
+            OnPropertyChanged(nameof(ShowModelSearch));
         }
         ModelSearchQuery = "";
+        SelectedModelProviderTag = null;
         SelectedModelId = id;
         IsModelPickerOpen = false;
     }
@@ -587,10 +631,28 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             SupportsImageAttachments = initialized?.AgentCapabilities.PromptCapabilities.Image == true
                 && !_dialect.DropsPromptImages;
 
-            AllCommands.Clear();
-            foreach (var cmd in commands)
+            var commandsUnchanged = AllCommands.Count == commands.Count;
+            if (commandsUnchanged)
             {
-                AllCommands.Add(new SlashCommandSuggestion(cmd.Name, cmd.Description, cmd.InputHint, cmd.IsSkill));
+                for (var i = 0; i < commands.Count; i++)
+                {
+                    if (!string.Equals(AllCommands[i].Name, commands[i].Name, StringComparison.Ordinal)
+                        || !string.Equals(AllCommands[i].Description, commands[i].Description, StringComparison.Ordinal)
+                        || !string.Equals(AllCommands[i].InputHint, commands[i].InputHint, StringComparison.Ordinal)
+                        || AllCommands[i].IsSkill != commands[i].IsSkill)
+                    {
+                        commandsUnchanged = false;
+                        break;
+                    }
+                }
+            }
+            if (!commandsUnchanged)
+            {
+                AllCommands.Clear();
+                foreach (var cmd in commands)
+                {
+                    AllCommands.Add(new SlashCommandSuggestion(cmd.Name, cmd.Description, cmd.InputHint, cmd.IsSkill));
+                }
             }
             SupportsSlashCommands = AllCommands.Count > 0;
 
@@ -802,24 +864,67 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     private void RebuildModeChoices(IEnumerable<(string Id, string Label, string? Description)> items)
     {
-        ModeChoices.Clear();
-        foreach (var (id, label, desc) in items)
+        var list = items.ToList();
+        var unchanged = ModeChoices.Count == list.Count;
+        if (unchanged)
         {
-            ModeChoices.Add(new ComposerChoiceItem(id, label, SelectMode, desc) { IsSelected = id == SelectedModeId });
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (!string.Equals(ModeChoices[i].Id, list[i].Id, StringComparison.Ordinal)
+                    || !string.Equals(ModeChoices[i].Label, list[i].Label, StringComparison.Ordinal)
+                    || !string.Equals(ModeChoices[i].Description, list[i].Description, StringComparison.Ordinal))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (unchanged)
+        {
+            foreach (var c in ModeChoices) c.IsSelected = c.Id == SelectedModeId;
+        }
+        else
+        {
+            ModeChoices.Clear();
+            foreach (var (id, label, desc) in list)
+            {
+                ModeChoices.Add(new ComposerChoiceItem(id, label, SelectMode, desc) { IsSelected = id == SelectedModeId });
+            }
         }
         OnPropertyChanged(nameof(SelectedModeLabel));
     }
 
     private void RebuildPermissionChoices(IEnumerable<(string Id, string Label)> items)
     {
-        PermissionChoices.Clear();
-        foreach (var (id, label) in items)
+        var list = items.ToList();
+        var unchanged = PermissionChoices.Count == list.Count;
+        if (unchanged)
         {
-            var danger = string.Equals(id, PermissionModes.Full, StringComparison.OrdinalIgnoreCase);
-            PermissionChoices.Add(new ComposerChoiceItem(id, label, SelectPermission, icon: PermissionIconFor(id), isDanger: danger)
+            for (var i = 0; i < list.Count; i++)
             {
-                IsSelected = id == SelectedPermissionId,
-            });
+                if (!string.Equals(PermissionChoices[i].Id, list[i].Id, StringComparison.Ordinal)
+                    || !string.Equals(PermissionChoices[i].Label, list[i].Label, StringComparison.Ordinal))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (unchanged)
+        {
+            foreach (var c in PermissionChoices) c.IsSelected = c.Id == SelectedPermissionId;
+        }
+        else
+        {
+            PermissionChoices.Clear();
+            foreach (var (id, label) in list)
+            {
+                var danger = string.Equals(id, PermissionModes.Full, StringComparison.OrdinalIgnoreCase);
+                PermissionChoices.Add(new ComposerChoiceItem(id, label, SelectPermission, icon: PermissionIconFor(id), isDanger: danger)
+                {
+                    IsSelected = id == SelectedPermissionId,
+                });
+            }
         }
         OnPropertyChanged(nameof(SelectedPermissionLabel));
         OnPropertyChanged(nameof(PermissionIcon));
@@ -835,8 +940,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             ModelOptions = [];
             ModelChoices.Clear();
             FilteredModelChoices.Clear();
+            ModelProviderTags.Clear();
+            SelectedModelProviderTag = null;
             ShowModelSelector = false;
             OnPropertyChanged(nameof(ShowModelSearch));
+            OnPropertyChanged(nameof(ShowModelProviderTags));
             OnPropertyChanged(nameof(HasFilteredModels));
             OnPropertyChanged(nameof(CanUseCustomModelQuery));
             OnPropertyChanged(nameof(CustomModelOptionLabel));
@@ -880,32 +988,280 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             }
         }
 
-        ModelOptions = [.. combined.Select(m => new SelectOption(m.Id, m.Label))];
         ShowModelSelector = combined.Count > 0 || (_dialect.ReconnectOnCustomModelSwitch && AllowCustomModel);
         RebuildModelChoices(combined);
+        ModelOptions = [.. ModelChoices.Select(m => new SelectOption(m.Id, m.Label))];
     }
 
     private void RebuildModelChoices(IEnumerable<(string Id, string Label, string? Description, string? Meta)> items)
     {
-        ModelChoices.Clear();
+        var prepared = new List<(string Id, string Label, string? Description, string? CleanMeta, string? IconKey, string? ProviderTag, int Order)>();
+        var order = 0;
         foreach (var (id, label, desc, meta) in items)
         {
-            var cleanMeta = !string.IsNullOrWhiteSpace(meta) && !string.Equals(meta, label, StringComparison.OrdinalIgnoreCase) ? meta : null;
+            var cleanMeta = !string.IsNullOrWhiteSpace(meta) && !string.Equals(meta, label, StringComparison.OrdinalIgnoreCase) ? meta.Trim() : null;
             var iconKey = ModelIcons.KeyFor(id, label, desc, _definition.Id);
-            ModelChoices.Add(new ComposerChoiceItem(id, label, SelectModel, desc, cleanMeta, modelIconKey: iconKey) { IsSelected = id == SelectedModelId });
+            var providerTag = ResolveModelProviderTag(id, label, desc, cleanMeta, iconKey);
+            prepared.Add((id, label, desc, cleanMeta, iconKey, providerTag, order++));
         }
+
+        // Group and sort models by provider tag alphabetically by default (#48), keeping untagged items at the end in original order.
+        prepared.Sort((a, b) =>
+        {
+            var aHas = a.ProviderTag is not null ? 0 : 1;
+            var bHas = b.ProviderTag is not null ? 0 : 1;
+            var groupCmp = aHas.CompareTo(bHas);
+            if (groupCmp != 0) return groupCmp;
+            if (a.ProviderTag is not null && b.ProviderTag is not null)
+            {
+                var tagCmp = StringComparer.OrdinalIgnoreCase.Compare(a.ProviderTag, b.ProviderTag);
+                if (tagCmp != 0) return tagCmp;
+            }
+            return a.Order.CompareTo(b.Order);
+        });
+
+        var unchanged = ModelChoices.Count == prepared.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < prepared.Count; i++)
+            {
+                var cur = ModelChoices[i];
+                var next = prepared[i];
+                if (!string.Equals(cur.Id, next.Id, StringComparison.Ordinal)
+                    || !string.Equals(cur.Label, next.Label, StringComparison.Ordinal)
+                    || !string.Equals(cur.Description, next.Description, StringComparison.Ordinal)
+                    || !string.Equals(cur.Meta, next.CleanMeta, StringComparison.Ordinal)
+                    || !string.Equals(cur.ProviderTag, next.ProviderTag, StringComparison.Ordinal)
+                    || !string.Equals(cur.ModelIconKey, next.IconKey, StringComparison.Ordinal))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+
+        if (unchanged)
+        {
+            foreach (var c in ModelChoices) c.IsSelected = c.Id == SelectedModelId;
+        }
+        else
+        {
+            ModelChoices.Clear();
+            foreach (var item in prepared)
+            {
+                ModelChoices.Add(new ComposerChoiceItem(
+                    item.Id,
+                    item.Label,
+                    SelectModel,
+                    item.Description,
+                    item.CleanMeta,
+                    modelIconKey: item.IconKey,
+                    providerTag: item.ProviderTag)
+                {
+                    IsSelected = item.Id == SelectedModelId,
+                });
+            }
+        }
+
+        RebuildModelProviderTags();
         ApplyModelFilter();
         OnPropertyChanged(nameof(ShowModelSearch));
         OnPropertyChanged(nameof(SelectedModelLabel));
         OnPropertyChanged(nameof(SelectedModelIconKey));
     }
 
+    private void RebuildModelProviderTags()
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var displayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in ModelChoices)
+        {
+            if (string.IsNullOrWhiteSpace(item.ProviderTag)) continue;
+            var tag = item.ProviderTag!;
+            if (!counts.TryAdd(tag, 1))
+            {
+                counts[tag]++;
+            }
+            else
+            {
+                displayNames[tag] = tag;
+            }
+        }
+
+        var desired = new List<(string? Tag, string Label, int Count)>();
+        if (counts.Count >= 2)
+        {
+            desired.Add((null, PluginText.Get("全部", "All"), ModelChoices.Count));
+            foreach (var kv in counts.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                desired.Add((displayNames[kv.Key], displayNames[kv.Key], kv.Value));
+            }
+        }
+
+        if (SelectedModelProviderTag is not null && !counts.ContainsKey(SelectedModelProviderTag))
+        {
+            SelectedModelProviderTag = null;
+        }
+
+        var unchanged = ModelProviderTags.Count == desired.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < desired.Count; i++)
+            {
+                if (!string.Equals(ModelProviderTags[i].Tag, desired[i].Tag, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(ModelProviderTags[i].Label, desired[i].Label, StringComparison.Ordinal)
+                    || ModelProviderTags[i].Count != desired[i].Count)
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+
+        if (unchanged)
+        {
+            SyncModelProviderTagSelection();
+        }
+        else
+        {
+            ModelProviderTags.Clear();
+            foreach (var (tag, label, count) in desired)
+            {
+                ModelProviderTags.Add(new ModelProviderTagItem(tag, label, count, SelectModelProviderTag)
+                {
+                    IsSelected = string.Equals(tag, SelectedModelProviderTag, StringComparison.OrdinalIgnoreCase),
+                });
+            }
+        }
+
+        OnPropertyChanged(nameof(ShowModelProviderTags));
+    }
+
+    private void SyncModelProviderTagSelection()
+    {
+        foreach (var pill in ModelProviderTags)
+        {
+            pill.IsSelected = string.Equals(pill.Tag, SelectedModelProviderTag, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    internal static string? ResolveModelProviderTag(
+        string id,
+        string label,
+        string? description,
+        string? meta,
+        string? iconKey)
+    {
+        if (!string.IsNullOrWhiteSpace(meta)
+            && !string.Equals(meta, label, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(meta, id, StringComparison.OrdinalIgnoreCase))
+        {
+            return NormalizeProviderTag(meta);
+        }
+
+        // Extract trailing " · Provider" suffix emitted by model discovery (e.g. "Gemini 4 Argon · 4sapi").
+        var dotIdx = label.LastIndexOf(" · ", StringComparison.Ordinal);
+        if (dotIdx > 0 && dotIdx + 3 < label.Length)
+        {
+            var suffix = label[(dotIdx + 3)..].Trim();
+            if (suffix.Length > 0) return NormalizeProviderTag(suffix);
+        }
+
+        // Extract explicit provider prefix from slash-scoped model ids (e.g. "anthropic/claude-sonnet-4").
+        var slashIdx = id.IndexOf('/');
+        if (slashIdx > 0 && slashIdx + 1 < id.Length)
+        {
+            var prefix = id[..slashIdx].Trim();
+            if (prefix.Length > 0) return NormalizeProviderTag(prefix);
+        }
+
+        // Fall back to recognized model family from ModelIcons.
+        return iconKey?.ToLowerInvariant() switch
+        {
+            "claude" or "anthropic" => "Anthropic",
+            "openai" or "sora" or "dalle" => "OpenAI",
+            "gemini" or "gemma" or "google" or "deepmind" or "vertexai" or "nanobanana" or "palm" => "Google",
+            "deepseek" => "DeepSeek",
+            "qwen" or "alibaba" => "Qwen",
+            "grok" or "xai" => "xAI",
+            "kimi" or "moonshot" => "Moonshot",
+            "glmv" or "zai" or "chatglm" or "codegeex" or "zhipu" => "Zhipu",
+            "mistral" => "Mistral",
+            "meta" or "muse" => "Meta",
+            "minimax" => "MiniMax",
+            "doubao" or "bytedance" => "ByteDance",
+            "nvidia" => "NVIDIA",
+            "microsoft" => "Microsoft",
+            "nova" or "bedrock" or "aws" => "AWS",
+            "cohere" or "aya" => "Cohere",
+            "perplexity" => "Perplexity",
+            "stepfun" => "StepFun",
+            "hunyuan" => "Tencent",
+            "wenxin" or "baiducloud" => "Baidu",
+            "xiaomimimo" => "Xiaomi",
+            "githubcopilot" => "Copilot",
+            "cursor" => "Cursor",
+            "ollama" => "Ollama",
+            "openrouter" => "OpenRouter",
+            _ => null,
+        };
+    }
+
+    private static string NormalizeProviderTag(string raw)
+    {
+        var trimmed = raw.Trim();
+        return trimmed.ToLowerInvariant() switch
+        {
+            "openai" => "OpenAI",
+            "anthropic" or "claude" => "Anthropic",
+            "google" or "gemini" or "vertex" or "vertexai" => "Google",
+            "deepseek" => "DeepSeek",
+            "xai" or "x-ai" => "xAI",
+            "openrouter" => "OpenRouter",
+            "meta" or "meta-llama" => "Meta",
+            "mistral" or "mistralai" => "Mistral",
+            "moonshot" or "moonshotai" or "kimi" => "Moonshot",
+            "qwen" or "alibaba" => "Qwen",
+            "zhipu" or "z-ai" or "zai" => "Zhipu",
+            "minimax" => "MiniMax",
+            "bytedance" or "doubao" => "ByteDance",
+            "nvidia" => "NVIDIA",
+            "microsoft" or "azure" => "Microsoft",
+            "aws" or "amazon" or "bedrock" => "AWS",
+            "github" or "copilot" or "github-copilot" => "Copilot",
+            "ollama" => "Ollama",
+            _ => trimmed,
+        };
+    }
+
     private void RebuildEffortChoices(IEnumerable<(string Id, string Label, string? Description)> items)
     {
-        EffortChoices.Clear();
-        foreach (var (id, label, desc) in items)
+        var list = items.ToList();
+        var unchanged = EffortChoices.Count == list.Count;
+        if (unchanged)
         {
-            EffortChoices.Add(new ComposerChoiceItem(id, label, SelectEffort, desc) { IsSelected = id == SelectedEffortId });
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (!string.Equals(EffortChoices[i].Id, list[i].Id, StringComparison.Ordinal)
+                    || !string.Equals(EffortChoices[i].Label, list[i].Label, StringComparison.Ordinal)
+                    || !string.Equals(EffortChoices[i].Description, list[i].Description, StringComparison.Ordinal))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (unchanged)
+        {
+            foreach (var c in EffortChoices) c.IsSelected = c.Id == SelectedEffortId;
+        }
+        else
+        {
+            EffortChoices.Clear();
+            foreach (var (id, label, desc) in list)
+            {
+                EffortChoices.Add(new ComposerChoiceItem(id, label, SelectEffort, desc) { IsSelected = id == SelectedEffortId });
+            }
         }
         OnPropertyChanged(nameof(SelectedEffortLabel));
     }
@@ -913,18 +1269,43 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     private void ApplyModelFilter()
     {
         var query = ModelSearchQuery.Trim();
-        FilteredModelChoices.Clear();
+        var activeTag = SelectedModelProviderTag;
+        var next = new List<ComposerChoiceItem>(ModelChoices.Count);
         foreach (var item in ModelChoices)
         {
+            if (activeTag is not null && !string.Equals(item.ProviderTag, activeTag, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
             if (query.Length == 0
                 || item.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || (item.Meta?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (item.ProviderTag?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
                 || (item.Description?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
             {
-                FilteredModelChoices.Add(item);
+                next.Add(item);
             }
         }
+
+        var unchanged = FilteredModelChoices.Count == next.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < next.Count; i++)
+            {
+                if (!ReferenceEquals(FilteredModelChoices[i], next[i]))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (!unchanged)
+        {
+            FilteredModelChoices.Clear();
+            foreach (var item in next) FilteredModelChoices.Add(item);
+        }
+
         OnPropertyChanged(nameof(HasFilteredModels));
         OnPropertyChanged(nameof(CanUseCustomModelQuery));
         OnPropertyChanged(nameof(CustomModelOptionLabel));
@@ -979,18 +1360,40 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     private void RebuildCapabilityBadges()
     {
+        var next = new List<string>(8);
+        if (SupportsSlashCommands) next.Add($"/{AllCommands.Count}");
+        if (SupportsImageAttachments) next.Add("Images");
+        if (ShowModeSelector) next.Add("Modes");
+        if (ShowModelSelector) next.Add("Models");
+        if (ShowEffortSelector) next.Add("Effort");
+        if (ShowFastToggle) next.Add("Fast");
+        if (ShowThinkingToggle) next.Add("Thinking");
+        if (ShowCustomOptionsButton) next.Add($"+{CustomConfigOptions.Count} opts");
+
+        var unchanged = CapabilityBadges.Count == next.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < next.Count; i++)
+            {
+                if (!string.Equals(CapabilityBadges[i], next[i], StringComparison.Ordinal))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (unchanged) return;
         CapabilityBadges.Clear();
-        if (SupportsSlashCommands) CapabilityBadges.Add($"/{AllCommands.Count}");
-        if (SupportsImageAttachments) CapabilityBadges.Add("Images");
-        if (ShowModeSelector) CapabilityBadges.Add("Modes");
-        if (ShowModelSelector) CapabilityBadges.Add("Models");
-        if (ShowEffortSelector) CapabilityBadges.Add("Effort");
-        if (ShowFastToggle) CapabilityBadges.Add("Fast");
-        if (ShowThinkingToggle) CapabilityBadges.Add("Thinking");
-        if (ShowCustomOptionsButton) CapabilityBadges.Add($"+{CustomConfigOptions.Count} opts");
+        foreach (var badge in next) CapabilityBadges.Add(badge);
     }
 
     partial void OnModelSearchQueryChanged(string value) => ApplyModelFilter();
+
+    partial void OnSelectedModelProviderTagChanged(string? value)
+    {
+        SyncModelProviderTagSelection();
+        ApplyModelFilter();
+    }
 
     partial void OnIsModelPickerOpenChanged(bool value)
     {
@@ -1001,9 +1404,10 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             IsEffortPickerOpen = false;
             IsCustomOptionsPickerOpen = false;
         }
-        else if (!string.IsNullOrEmpty(ModelSearchQuery))
+        else
         {
-            ModelSearchQuery = "";
+            if (!string.IsNullOrEmpty(ModelSearchQuery)) ModelSearchQuery = "";
+            if (SelectedModelProviderTag is not null) SelectedModelProviderTag = null;
         }
     }
 

@@ -93,13 +93,16 @@
                                        VerticalAlignment="Center"
                                        Foreground="{arc:ArcDesignTokenResource Warning}"
                                        IsVisible="{Binding IsDangerSelected}" />
-                    <arc:Select AutoScrollToSelectedItem="False" Grid.Column="2"
-                                Size="Small"
-                                MinWidth="240"
-                                HorizontalAlignment="Right"
-                                AutomationProperties.Name="{Binding Label}"
-                                ItemsSource="{Binding Options}"
-                                SelectedValue="{Binding SelectedId, Mode=TwoWay}" />
+                    <common:SearchableSelect Grid.Column="2"
+                                             MinWidth="220"
+                                             MaxWidth="340"
+                                             HorizontalAlignment="Right"
+                                             EnableSearch="True"
+                                             GroupByTag="True"
+                                             Alignment="End"
+                                             AutomationProperties.Name="{Binding Label}"
+                                             ItemsSource="{Binding Options}"
+                                             SelectedValue="{Binding SelectedId, Mode=TwoWay}" />
                 </Grid>
             </agents:FieldRow>
         </DataTemplate>
@@ -378,13 +381,14 @@
                     <TextBlock Classes="name" Text="{l:AppLangResource SettingsDefaultPermission}" VerticalAlignment="Center" />
                     <settings:SettingHelpTip Tip="{l:AppLangResource SettingsDefaultPermissionHint}" />
                 </StackPanel>
-                <arc:Select AutoScrollToSelectedItem="False" Grid.Column="1"
-                            Size="Small"
-                            MinWidth="200"
-                            VerticalAlignment="Center"
-                            AutomationProperties.Name="{l:AppLangResource SettingsDefaultPermission}"
-                            ItemsSource="{Binding PermissionOptions}"
-                            SelectedValue="{Binding GlobalPermission, Mode=TwoWay}" />
+                <common:SearchableSelect Grid.Column="1"
+                                         MinWidth="200"
+                                         VerticalAlignment="Center"
+                                         EnableSearch="True"
+                                         Alignment="End"
+                                         AutomationProperties.Name="{l:AppLangResource SettingsDefaultPermission}"
+                                         ItemsSource="{Binding PermissionOptions}"
+                                         SelectedValue="{Binding GlobalPermission, Mode=TwoWay}" />
                 <TextBlock Grid.Column="2"
                            Classes="hint"
                            VerticalAlignment="Center"
@@ -409,13 +413,14 @@
                         <TextBlock Classes="name" Text="{l:AppLangResource SettingsAcpAdapterPolicy}" VerticalAlignment="Center" />
                         <settings:SettingHelpTip Tip="{l:AppLangResource SettingsAcpAdapterPolicyHint}" />
                     </StackPanel>
-                    <arc:Select AutoScrollToSelectedItem="False" Grid.Column="1"
-                                Size="Small"
-                                MinWidth="240"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="{l:AppLangResource SettingsAcpAdapterPolicy}"
-                                ItemsSource="{Binding AcpAdapterPolicyOptions}"
-                                SelectedValue="{Binding AcpAdapterPolicyKey, Mode=TwoWay}" />
+                    <common:SearchableSelect Grid.Column="1"
+                                             MinWidth="240"
+                                             VerticalAlignment="Center"
+                                             EnableSearch="True"
+                                             Alignment="End"
+                                             AutomationProperties.Name="{l:AppLangResource SettingsAcpAdapterPolicy}"
+                                             ItemsSource="{Binding AcpAdapterPolicyOptions}"
+                                             SelectedValue="{Binding AcpAdapterPolicyKey, Mode=TwoWay}" />
                 </Grid>
                 <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -478,13 +483,14 @@
                         <TextBlock Classes="name" Text="{l:AppLangResource SettingsCollabDefaultIsolation}" VerticalAlignment="Center" />
                         <settings:SettingHelpTip Tip="{l:AppLangResource SettingsCollabDefaultIsolationHint}" />
                     </StackPanel>
-                    <arc:Select AutoScrollToSelectedItem="False" Grid.Column="1"
-                                Size="Small"
-                                MinWidth="240"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="{l:AppLangResource SettingsCollabDefaultIsolation}"
-                                ItemsSource="{Binding CollabIsolationOptions}"
-                                SelectedValue="{Binding CollabDefaultIsolationKey, Mode=TwoWay}" />
+                    <common:SearchableSelect Grid.Column="1"
+                                             MinWidth="240"
+                                             VerticalAlignment="Center"
+                                             EnableSearch="True"
+                                             Alignment="End"
+                                             AutomationProperties.Name="{l:AppLangResource SettingsCollabDefaultIsolation}"
+                                             ItemsSource="{Binding CollabIsolationOptions}"
+                                             SelectedValue="{Binding CollabDefaultIsolationKey, Mode=TwoWay}" />
                 </Grid>
                 <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" IsVisible="{Binding CollabEnabled}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding CollabEnabled}">
@@ -514,13 +520,15 @@
                         <TextBlock Classes="name" Text="{l:AppLangResource SettingsCollabMaxHops}" VerticalAlignment="Center" />
                         <settings:SettingHelpTip Tip="{l:AppLangResource SettingsCollabMaxHopsHint}" />
                     </StackPanel>
-                    <arc:Select AutoScrollToSelectedItem="False" Grid.Column="1"
-                                Size="Small"
-                                MinWidth="120"
-                                VerticalAlignment="Center"
-                                AutomationProperties.Name="{l:AppLangResource SettingsCollabMaxHops}"
-                                ItemsSource="{Binding CollabMaxHopsOptions}"
-                                SelectedValue="{Binding CollabMaxHopsKey, Mode=TwoWay}" />
+                    <common:SearchableSelect Grid.Column="1"
+                                             MinWidth="120"
+                                             VerticalAlignment="Center"
+                                             EnableSearch="True"
+                                             Alignment="End"
+                                             PopupMinWidth="160"
+                                             AutomationProperties.Name="{l:AppLangResource SettingsCollabMaxHops}"
+                                             ItemsSource="{Binding CollabMaxHopsOptions}"
+                                             SelectedValue="{Binding CollabMaxHopsKey, Mode=TwoWay}" />
                 </Grid>
                 <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">

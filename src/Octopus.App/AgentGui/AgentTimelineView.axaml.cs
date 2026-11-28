@@ -7,6 +7,7 @@ using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Octopus.App.Localization;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Rendering;
 using TKCode.Arc;
@@ -44,11 +45,15 @@ public partial class AgentTimelineView : UserControl
     public static readonly StyledProperty<string?> WorkingDirectoryProperty =
         AvaloniaProperty.Register<AgentTimelineView, string?>(nameof(WorkingDirectory));
 
+    public static readonly StyledProperty<ICommand?> OpenPlanPreviewCommandProperty =
+        AvaloniaProperty.Register<AgentTimelineView, ICommand?>(nameof(OpenPlanPreviewCommand));
+
     private ScrollArea? _timelineScroller;
     private TopLevel? _topLevel;
     private bool _scrollQueued;
     private bool _forceScrollQueued;
     private bool _pointerPressedInTimeline;
+    private bool _adjustingScroll;
 
     public AgentTimelineView()
     {
@@ -100,8 +105,50 @@ public partial class AgentTimelineView : UserControl
         set => SetValue(WorkingDirectoryProperty, value);
     }
 
+    public ICommand? OpenPlanPreviewCommand
+    {
+        get => GetValue(OpenPlanPreviewCommandProperty);
+        set => SetValue(OpenPlanPreviewCommandProperty, value);
+    }
+
     /// <summary>Raised when a local file link inside rendered Markdown is clicked.</summary>
     public event EventHandler<string>? LinkOpenRequested;
+
+    /// <summary>Raised when the user clicks Expand on a Plan Approval card or Plan step (#38).</summary>
+    public event EventHandler<PlanPreviewRequest>? PlanPreviewRequested;
+
+    private void OnExpandPlanCardClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: PlanApprovalCardItem { HasPlanMarkdown: true } card })
+        {
+            e.Handled = true;
+            RaisePlanPreview(card.Title, card.PlanMarkdown!);
+        }
+    }
+
+    private void OnExpandPlanStepClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: WorkStepViewModel { HasPlanContent: true } step })
+        {
+            e.Handled = true;
+            if (!step.TryOpenPlanPreview())
+            {
+                RaisePlanPreview(AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle), step.CopyablePlanMarkdown);
+            }
+        }
+    }
+
+    private void RaisePlanPreview(string title, string markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown)) return;
+        var request = new PlanPreviewRequest(title, markdown);
+        if (OpenPlanPreviewCommand is { } cmd && cmd.CanExecute(request))
+        {
+            cmd.Execute(request);
+            return;
+        }
+        PlanPreviewRequested?.Invoke(this, request);
+    }
 
     private void OnMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
     {
@@ -156,12 +203,12 @@ public partial class AgentTimelineView : UserControl
 
     private void OnTimelineScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (_timelineScroller is null) return;
+        if (_timelineScroller is null || _adjustingScroll) return;
         var extentY = _timelineScroller.Extent.Height;
         var viewportY = _timelineScroller.Viewport.Height;
         if (extentY <= viewportY + 1)
         {
-            IsPinnedToBottom = true;
+            if (!IsPinnedToBottom) IsPinnedToBottom = true;
             return;
         }
 
@@ -170,7 +217,7 @@ public partial class AgentTimelineView : UserControl
 
         if (e.OffsetDelta.Y < -(maxLayoutClampDrop + 1.0) && distanceFromBottom > 1.0)
         {
-            IsPinnedToBottom = false;
+            if (IsPinnedToBottom) IsPinnedToBottom = false;
             return;
         }
 
@@ -184,14 +231,17 @@ public partial class AgentTimelineView : UserControl
         {
             if (IsPinnedToBottom && !_pointerPressedInTimeline && distanceFromBottom > 0.5)
             {
-                _timelineScroller.ScrollToEnd();
+                _adjustingScroll = true;
+                try { _timelineScroller.ScrollToEnd(); }
+                finally { _adjustingScroll = false; }
             }
             return;
         }
 
         if (Math.Abs(e.OffsetDelta.Y) > 0.5)
         {
-            IsPinnedToBottom = distanceFromBottom <= BottomPinThreshold;
+            var nextPinned = distanceFromBottom <= BottomPinThreshold;
+            if (IsPinnedToBottom != nextPinned) IsPinnedToBottom = nextPinned;
         }
     }
 
@@ -208,8 +258,16 @@ public partial class AgentTimelineView : UserControl
             _forceScrollQueued = false;
             if (_timelineScroller is null) return;
             if (!forced && (!IsPinnedToBottom || _pointerPressedInTimeline)) return;
-            if (forced) IsPinnedToBottom = true;
-            _timelineScroller.ScrollToEnd();
+            if (forced && !IsPinnedToBottom) IsPinnedToBottom = true;
+            var extentY = _timelineScroller.Extent.Height;
+            var viewportY = _timelineScroller.Viewport.Height;
+            var distanceFromBottom = extentY - viewportY - _timelineScroller.Offset.Y;
+            if (extentY > viewportY + 0.5 && distanceFromBottom > 0.5)
+            {
+                _adjustingScroll = true;
+                try { _timelineScroller.ScrollToEnd(); }
+                finally { _adjustingScroll = false; }
+            }
         }, DispatcherPriority.Background);
     }
 }

@@ -17,11 +17,15 @@ public partial class WorkspaceView : UserControl
     public static readonly StyledProperty<double> RightInsetProperty =
         AvaloniaProperty.Register<WorkspaceView, double>(nameof(RightInset));
 
+    public static readonly StyledProperty<bool> HasRightChromeOverlayProperty =
+        AvaloniaProperty.Register<WorkspaceView, bool>(nameof(HasRightChromeOverlay));
+
     private const double StripSide = 4;
     /// <summary>Space between the last tab and the "+", and between the "+" and whatever follows it.</summary>
     private const double AddGap = 2;
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, StripAddButton> _addButtons = [];
+    private WorkspaceViewModel? _model;
 
     /// <summary>
     /// The group views and their strip rows as the last walk of the tree found them, with where each group was then
@@ -35,8 +39,13 @@ public partial class WorkspaceView : UserControl
     static WorkspaceView()
     {
         // Class handlers belong here: in the instance constructor every new view would add another pair.
-        LeftInsetProperty.Changed.AddClassHandler<WorkspaceView>((view, _) => view.ApplyStrips());
+        LeftInsetProperty.Changed.AddClassHandler<WorkspaceView>((view, _) =>
+        {
+            view.UpdateNonDockChrome();
+            view.ApplyStrips();
+        });
         RightInsetProperty.Changed.AddClassHandler<WorkspaceView>((view, _) => view.ApplyStrips());
+        HasRightChromeOverlayProperty.Changed.AddClassHandler<WorkspaceView>((view, _) => view.UpdateNonDockChrome());
     }
 
     public WorkspaceView()
@@ -84,6 +93,28 @@ public partial class WorkspaceView : UserControl
         Avalonia.Threading.Dispatcher.UIThread.Post(() => layout.IsLocked = false, Avalonia.Threading.DispatcherPriority.Input);
     }
 
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        _model?.PropertyChanged -= OnModelPropertyChanged;
+        _model = DataContext as WorkspaceViewModel;
+        _model?.PropertyChanged += OnModelPropertyChanged;
+        UpdateNonDockChrome();
+        ApplyStrips();
+    }
+
+    private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(WorkspaceViewModel.ShowDockLayout)
+            or nameof(WorkspaceViewModel.IsGroupRoomActive)
+            or nameof(WorkspaceViewModel.IsBotMode)
+            or nameof(WorkspaceViewModel.HasProject))
+        {
+            UpdateNonDockChrome();
+            ApplyStrips();
+        }
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
@@ -98,6 +129,24 @@ public partial class WorkspaceView : UserControl
 
     /// <summary>Room the tab strip of the group at the top right keeps free (the split button).</summary>
     public double RightInset { get => GetValue(RightInsetProperty); set => SetValue(RightInsetProperty, value); }
+
+    /// <summary>True while the shell's TopRight controls float over the workspace's top-right corner (right panel closed).</summary>
+    public bool HasRightChromeOverlay { get => GetValue(HasRightChromeOverlayProperty); set => SetValue(HasRightChromeOverlayProperty, value); }
+
+    /// <summary>
+    /// Reserves top chrome clearance above non-dock workspace views (such as <c>BotGroupRoomView</c> and empty states)
+    /// so the shell's floating <c>CollapsedLead</c> and <c>TopRight</c> controls never overlap their headers.
+    /// </summary>
+    private void UpdateNonDockChrome()
+    {
+        if (NonDockTopChrome is null)
+        {
+            return;
+        }
+        var isGroupRoom = _model?.IsGroupRoomActive == true;
+        NonDockTopChrome.IsVisible = isGroupRoom || LeftInset > 0.5 || HasRightChromeOverlay;
+        NonDockTopChrome.Classes.Set("tinted", isGroupRoom);
+    }
 
     /// <summary>
     /// The dock layout has no slot for content in its tab strips (TKCode.Arc.Dock 1.1.0-preview.4: no trailing-content

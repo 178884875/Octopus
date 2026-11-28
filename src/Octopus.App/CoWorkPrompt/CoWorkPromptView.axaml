@@ -1,0 +1,195 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:vm="using:Octopus.App.CoWorkPrompt"
+             x:Class="Octopus.App.CoWorkPrompt.CoWorkPromptView"
+             x:DataType="vm:CoWorkPromptViewModel"
+             IsVisible="{Binding IsOpen}">
+    <UserControl.Styles>
+        <Style Selector="Border.cowork-pill">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Background}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="BoxShadow" Value="0 10 28 0 #33000000" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.cowork-pill:pointerover">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+
+        <Style Selector="Button.cowork-pill-cta">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="11,0" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Accent}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentForeground}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Bg"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Bg">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+            </Style>
+        </Style>
+
+        <Style Selector="Button.cowork-pill-close">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_CloseBg"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusPill}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+            <Style Selector="^:pointerover /template/ Border#PART_CloseBg">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            </Style>
+        </Style>
+    </UserControl.Styles>
+
+    <!-- Compact floating pill at bottom-right with a quiet snooze / dismiss choice bar above it. -->
+    <StackPanel x:Name="PillContainer" Spacing="6" HorizontalAlignment="Right">
+        <StackPanel.RenderTransform>
+            <TranslateTransform Y="0" />
+        </StackPanel.RenderTransform>
+
+        <!-- Secondary choice bar revealed when clicking the pill's close button. -->
+        <Border x:Name="CloseMenuCard"
+                IsVisible="{Binding IsCloseMenuOpen}"
+                HorizontalAlignment="Right"
+                Background="{arc:ArcDesignTokenResource Background}"
+                BorderBrush="{arc:ArcDesignTokenResource Border}"
+                BorderThickness="1"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}"
+                BoxShadow="0 8 24 0 #2B000000"
+                Padding="4">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <arc:Button x:Name="SnoozeButton"
+                            Variant="Ghost"
+                            Size="Small"
+                            IsVisible="{Binding CanSnooze}"
+                            Command="{Binding SnoozeCommand}"
+                            Content="{Binding SnoozeLabel}" />
+                <arc:Button x:Name="DismissForeverButton"
+                            Variant="Ghost"
+                            Size="Small"
+                            Command="{Binding DismissForeverCommand}"
+                            Content="{l:AppLangResource CoWorkPromptDismissForever}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Primary floating pill. -->
+        <Border x:Name="PromptPill"
+                Classes="cowork-pill"
+                IsVisible="{Binding IsPromptVisible}"
+                Padding="10,6,7,6">
+            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <Border Width="26" Height="26"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                        Background="#2438BDF8"
+                        VerticalAlignment="Center">
+                    <lucide:LucideIcon Kind="Link2" Size="13"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+
+                <StackPanel Spacing="1" VerticalAlignment="Center" Margin="0,0,2,0">
+                    <TextBlock x:Name="TitleText"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               Text="{l:AppLangResource CoWorkPromptTitle}" />
+                    <TextBlock x:Name="SubtitleText"
+                               FontSize="10.5"
+                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                               Text="{l:AppLangResource CoWorkPromptSubtitle}" />
+                </StackPanel>
+
+                <Button x:Name="LinkButton"
+                        Classes="cowork-pill-cta"
+                        VerticalAlignment="Center"
+                        Command="{Binding LinkNowCommand}"
+                        AutomationProperties.Name="{l:AppLangResource CoWorkPromptLink}">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="ExternalLink" Size="11.5" VerticalAlignment="Center" />
+                        <TextBlock x:Name="LinkButtonLabel"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Text="{l:AppLangResource CoWorkPromptLink}" />
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="CloseButton"
+                        Classes="cowork-pill-close"
+                        VerticalAlignment="Center"
+                        Command="{Binding ToggleCloseMenuCommand}"
+                        AutomationProperties.Name="{l:AppLangResource CoWorkPromptClose}"
+                        arc:Tooltip.Tip="{l:AppLangResource CoWorkPromptClose}"
+                        arc:Tooltip.Side="Top">
+                    <lucide:LucideIcon Kind="X" Size="13" />
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!-- Brief confirmation pill shown right after clicking Link Now. -->
+        <Border x:Name="OpenedNoticePill"
+                IsVisible="{Binding IsOpenedNoticeVisible}"
+                Background="{arc:ArcDesignTokenResource Background}"
+                BorderBrush="{arc:ArcDesignTokenResource Success}"
+                BorderThickness="1"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                BoxShadow="0 10 28 0 #33000000"
+                Padding="10,6,14,6">
+            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <Border Width="26" Height="26"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                        Background="#242F9E63"
+                        VerticalAlignment="Center">
+                    <lucide:LucideIcon Kind="Check" Size="13"
+                                       Foreground="{arc:ArcDesignTokenResource Success}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Spacing="1" VerticalAlignment="Center">
+                    <TextBlock FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               Text="{l:AppLangResource CoWorkPromptOpenedTitle}" />
+                    <TextBlock FontSize="10.5"
+                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                               Text="{l:AppLangResource CoWorkPromptOpenedDetail}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

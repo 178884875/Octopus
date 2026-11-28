@@ -52,8 +52,9 @@ public sealed partial class ProjectGroupViewModel : ObservableObject
         var tint = Avalonia.Media.Color.TryParse(group.Color, out var color) ? color : Colors.Gray;
         Tint = new SolidColorBrush(tint);
         FolderBackground = new SolidColorBrush(tint, 0.26);
+        FolderBorder = new SolidColorBrush(tint, 0.58);
         CapsuleBackground = new SolidColorBrush(tint, 0.14);
-        CapsuleBorder = new SolidColorBrush(tint, 0.30);
+        CapsuleBorder = new SolidColorBrush(tint, 0.52);
         Previews = Enumerable.Range(0, 4)
             .Select(i => i < chips.Count ? new GroupPreviewTile(chips[i].Background, chips[i].Image) : new GroupPreviewTile(EmptyTile, null))
             .ToList();
@@ -115,6 +116,8 @@ public sealed partial class ProjectGroupViewModel : ObservableObject
     /// <summary>The group's color (data, like a project's color): the open folder icon.</summary>
     public IBrush Tint { get; }
     public IBrush FolderBackground { get; }
+    /// <summary>Crisp tinted border around the closed folder slot on the project rail.</summary>
+    public IBrush FolderBorder { get; }
     public IBrush CapsuleBackground { get; }
     public IBrush CapsuleBorder { get; }
 

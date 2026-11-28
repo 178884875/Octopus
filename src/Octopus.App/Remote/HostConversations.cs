@@ -29,11 +29,16 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     private const int MessageBudget = 768 * 1024;
     private const int EntryBudget = 256 * 1024;
 
-    // Ids for the life of a timeline item on this computer, the same for every device and every attachment.
+    // Ids for the life of a timeline item or queued prompt on this computer, the same for every device and every attachment.
     private static readonly ConditionalWeakTable<AgentTimelineItem, string> Ids = new();
+    private static readonly ConditionalWeakTable<QueuedPrompt, string> QueuedIds = new();
     private static long s_lastId;
+    private static long s_lastQueuedId;
 
     private readonly Dictionary<string, Conversation> _conversations = new(StringComparer.Ordinal);
+
+    /// <summary>True when any attached GUI agent conversation currently has an active turn running.</summary>
+    public bool HasActiveAgentTurns => _conversations.Values.Any(static c => c.IsTurnActive);
 
     public IAcpAttachment Attach(Project project, ProjectItem item, Action<AcpUpdateMessage> updated)
     {
@@ -189,6 +194,102 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         }
     }
 
+    public async Task ManageQueueAsync(Project project, ProjectItem item, AcpQueueActionMessage action)
+    {
+        var model = ModelOf(project, item);
+        switch (action.Action)
+        {
+            case AcpQueueActions.Clear:
+                model.ClearQueuedPromptsCommand.Execute(null);
+                return;
+            case AcpQueueActions.SendNow:
+            case AcpQueueActions.MoveUp:
+            case AcpQueueActions.MoveDown:
+            case AcpQueueActions.Remove:
+            {
+                var target = model.QueuedPrompts.FirstOrDefault(q => QueuedIds.TryGetValue(q, out var id) && id == action.PromptId);
+                if (target is null) return;
+                switch (action.Action)
+                {
+                    case AcpQueueActions.SendNow:
+                        await model.SendQueuedPromptNowAsync(target);
+                        break;
+                    case AcpQueueActions.MoveUp:
+                        model.MoveQueuedPromptUp(target);
+                        break;
+                    case AcpQueueActions.MoveDown:
+                        model.MoveQueuedPromptDown(target);
+                        break;
+                    case AcpQueueActions.Remove:
+                        model.RemoveQueuedPrompt(target);
+                        break;
+                }
+                return;
+            }
+            default:
+                throw new RemoteException(RemoteProtocol.InvalidParams, $"Unknown queue action '{action.Action}'.");
+        }
+    }
+
+    /// <summary>
+    /// Enumerates all unresolved permission and plan-approval cards across already-open GUI conversations without
+    /// starting any new tabs, using the exact same timeline entry ids accepted by <see cref="Respond"/>.
+    /// </summary>
+    public List<PendingApprovalMessage> ListPendingApprovals(IReadOnlyList<Project> projects)
+    {
+        var result = new List<PendingApprovalMessage>();
+        var byItemId = new Dictionary<string, (Project Project, ProjectItem Item)>(StringComparer.Ordinal);
+        foreach (var project in projects)
+        {
+            foreach (var item in project.Items)
+            {
+                byItemId[item.Id] = (project, item);
+            }
+        }
+        foreach (var model in tabs.GetOpenAgentGuis())
+        {
+            if (!byItemId.TryGetValue(model.Item.Id, out var pair)) continue;
+            foreach (var timelineItem in model.Timeline)
+            {
+                switch (timelineItem)
+                {
+                    case PermissionCardItem { IsResolved: false } card:
+                        result.Add(new PendingApprovalMessage
+                        {
+                            ItemId = pair.Item.Id,
+                            ProjectId = pair.Project.Id,
+                            ProjectName = pair.Project.Name,
+                            SessionTitle = pair.Item.Title,
+                            AgentId = pair.Item.AgentId,
+                            EntryId = IdOf(card),
+                            Kind = "permission",
+                            Title = card.Title,
+                            Detail = Tail(Blank(card.ActionDetail), 600),
+                            Warning = Blank(card.WarningMessage),
+                            Options = [.. card.Actions.Select(ToOption)],
+                        });
+                        break;
+                    case PlanApprovalCardItem { IsResolved: false } plan:
+                        result.Add(new PendingApprovalMessage
+                        {
+                            ItemId = pair.Item.Id,
+                            ProjectId = pair.Project.Id,
+                            ProjectName = pair.Project.Name,
+                            SessionTitle = pair.Item.Title,
+                            AgentId = pair.Item.AgentId,
+                            EntryId = IdOf(plan),
+                            Kind = "plan",
+                            Title = plan.Title,
+                            Detail = Tail(Blank(plan.PlanMarkdown), 600),
+                            Options = [.. plan.Actions.Select(ToOption)],
+                        });
+                        break;
+                }
+            }
+        }
+        return result;
+    }
+
     private AgentGuiTabViewModel ModelOf(Project project, ProjectItem item)
     {
         var tab = tabs.GetOrCreate(project, item);
@@ -221,12 +322,16 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     private static string IdOf(AgentTimelineItem item) =>
         Ids.GetValue(item, static _ => "e" + Interlocked.Increment(ref s_lastId).ToString(System.Globalization.CultureInfo.InvariantCulture));
 
+    private static string QueuedIdOf(QueuedPrompt item) =>
+        QueuedIds.GetValue(item, static _ => "q" + Interlocked.Increment(ref s_lastQueuedId).ToString(System.Globalization.CultureInfo.InvariantCulture));
+
     /// <summary>
     /// One tab's conversation while at least one device looks at it: watches the timeline, its items and the composer,
     /// and every <see cref="CoalesceDelay"/> sends what changed since the last time to every device.
     /// </summary>
     private sealed class Conversation
     {
+        public bool IsTurnActive => Model.IsTurnActive || Model.IsBusy;
         // Properties that move on their own while a turn runs (a clock, live ticker) or only fold the view here.
         private static readonly HashSet<string> Ignored = new(StringComparer.Ordinal)
         {
@@ -263,6 +368,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         private int _sentComposerLength;
         private ulong _sentTasksHash;
         private int _sentTasksLength;
+        private ulong _sentQueuedHash;
+        private int _sentQueuedLength;
         private bool _structureChanged;
         private bool _scheduled;
         private int _generation;
@@ -296,6 +403,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             Model.Timeline.CollectionChanged -= OnTimelineChanged;
             Model.WorkflowTasks.CollectionChanged -= OnWorkflowTasksChanged;
+            Model.QueuedPrompts.CollectionChanged -= OnQueuedPromptsChanged;
             Model.PropertyChanged -= OnModelChanged;
             Model.Composer.PropertyChanged -= OnComposerChanged;
             Model.Composer.ModelChoices.CollectionChanged -= OnComposerChoicesChanged;
@@ -318,6 +426,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             Model.Timeline.CollectionChanged += OnTimelineChanged;
             Model.WorkflowTasks.CollectionChanged += OnWorkflowTasksChanged;
+            Model.QueuedPrompts.CollectionChanged += OnQueuedPromptsChanged;
             Model.PropertyChanged += OnModelChanged;
             Model.Composer.PropertyChanged += OnComposerChanged;
             Model.Composer.ModelChoices.CollectionChanged += OnComposerChoicesChanged;
@@ -340,6 +449,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             _sentHeader = HeaderNow();
             (_sentComposerLength, _sentComposerHash) = Fingerprint(ComposerNow());
             (_sentTasksLength, _sentTasksHash) = Fingerprint(TasksNow());
+            (_sentQueuedLength, _sentQueuedHash) = Fingerprint(QueuedPromptsNow());
             _dirty.Clear();
             _structureChanged = false;
         }
@@ -348,6 +458,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             var (state, statusDetail, errorText, queued) = _sentHeader;
             var tasks = TasksNow();
+            var queuedPrompts = QueuedPromptsNow();
             var snapshot = new AcpSnapshotMessage
             {
                 ItemId = ItemId,
@@ -356,6 +467,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 ErrorText = errorText,
                 AgentName = Model.AgentName,
                 QueuedCount = queued,
+                QueuedPrompts = queuedPrompts,
                 Composer = ComposerNow(),
                 Tasks = tasks.Count > 0 ? tasks : null,
             };
@@ -420,8 +532,10 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 switch (item)
                 {
                     case AssistantTurnItem assistant:
+                        assistant.Segments.CollectionChanged += OnNestedCollectionChanged;
                         assistant.ToolCalls.CollectionChanged += OnToolCallsChanged;
                         assistant.PlanEntries.CollectionChanged += OnNestedCollectionChanged;
+                        assistant.GeneratedImages.CollectionChanged += OnNestedCollectionChanged;
                         SyncTools(assistant);
                         break;
                     case UserTurnItem user:
@@ -436,8 +550,10 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 switch (_item)
                 {
                     case AssistantTurnItem assistant:
+                        assistant.Segments.CollectionChanged -= OnNestedCollectionChanged;
                         assistant.ToolCalls.CollectionChanged -= OnToolCallsChanged;
                         assistant.PlanEntries.CollectionChanged -= OnNestedCollectionChanged;
+                        assistant.GeneratedImages.CollectionChanged -= OnNestedCollectionChanged;
                         foreach (var tool in _tools) UnwatchTool(tool);
                         _tools.Clear();
                         break;
@@ -505,6 +621,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Schedule();
         }
 
+        private void OnQueuedPromptsChanged(object? sender, NotifyCollectionChangedEventArgs e) => Schedule();
+
         private void OnWorkflowTaskChanged(object? sender, PropertyChangedEventArgs e) => Schedule();
 
         private void WatchWorkflowTasks()
@@ -556,10 +674,23 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                         var (len, hash) = Fingerprint(entry);
                         if (!known || prevSent.ByteLength != len || prevSent.Hash != hash)
                         {
+                            var prevEntry = known ? prevSent.Entry : null;
                             _sent[id] = (entry, len, hash);
-                            // A device that has the entry ignores this; one that lacks it (it was older than its
-                            // snapshot) puts it in its place.
-                            update.Upserts.Add(Positioned(entry, previous));
+                            if (prevEntry is not null && TryComputeBlockDeltas(prevEntry, entry) is { Count: > 0 } deltas)
+                            {
+                                // ACP 2.0 streaming fast path: ship tiny append deltas to v2 peers while keeping
+                                // the full v1 upsert in [JsonIgnore] LegacyFallbackUpserts for 1.x peers.
+                                update.BlockDeltas ??= [];
+                                update.BlockDeltas.AddRange(deltas);
+                                update.LegacyFallbackUpserts ??= [];
+                                update.LegacyFallbackUpserts.Add(Positioned(entry, previous));
+                            }
+                            else
+                            {
+                                // A device that has the entry ignores this; one that lacks it (it was older than its
+                                // snapshot) puts it in its place.
+                                update.Upserts.Add(Positioned(entry, previous));
+                            }
                         }
                     }
                     order.Add(id);
@@ -574,7 +705,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 _sentOrder = order;
                 _dirty.Clear();
                 _structureChanged = false;
-                changed = update.Upserts.Count > 0 || update.Removed.Count > 0;
+                changed = update.Upserts.Count > 0 || (update.BlockDeltas?.Count ?? 0) > 0 || update.Removed.Count > 0;
             }
 
             var header = HeaderNow();
@@ -605,6 +736,16 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 _sentTasksHash = tasksHash;
             }
 
+            var queuedPrompts = QueuedPromptsNow();
+            var (queuedLen, queuedHash) = Fingerprint(queuedPrompts);
+            if (queuedLen != _sentQueuedLength || queuedHash != _sentQueuedHash)
+            {
+                update.QueuedPrompts = queuedPrompts;
+                changed = true;
+                _sentQueuedLength = queuedLen;
+                _sentQueuedHash = queuedHash;
+            }
+
             if (!changed) return;
             foreach (var part in Split(update))
             {
@@ -627,6 +768,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Tools = entry.Tools,
             Notes = entry.Notes,
             Plan = entry.Plan,
+            Blocks = entry.Blocks,
             Permission = entry.Permission,
             Question = entry.Question,
         };
@@ -660,11 +802,14 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
 
         private static AcpUpdateMessage WithHeader(AcpUpdateMessage part, AcpUpdateMessage whole)
         {
+            part.BlockDeltas = whole.BlockDeltas;
+            part.LegacyFallbackUpserts = whole.LegacyFallbackUpserts;
             part.Removed = whole.Removed;
             part.State = whole.State;
             part.StatusDetail = whole.StatusDetail;
             part.ErrorText = whole.ErrorText;
             part.QueuedCount = whole.QueuedCount;
+            part.QueuedPrompts = whole.QueuedPrompts;
             part.Composer = whole.Composer;
             part.Tasks = whole.Tasks;
             return part;
@@ -727,6 +872,18 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 BlockedBy = t.BlockedBy.Count > 0 ? [.. t.BlockedBy] : null,
             })];
 
+        private List<AcpQueuedPromptMessage> QueuedPromptsNow() =>
+            [.. Model.QueuedPrompts.Select(q => new AcpQueuedPromptMessage
+            {
+                Id = QueuedIdOf(q),
+                Text = Tail(q.Text, AcpLimits.TextChars) ?? "",
+                Attachments = q.Attachments.Count > 0
+                    ? [.. q.Attachments
+                        .Where(a => a.Kind is not ("session" or "agent"))
+                        .Select(a => string.IsNullOrWhiteSpace(a.DisplayName) ? Path.GetFileName(a.Path) : a.DisplayName)]
+                    : null,
+            })];
+
         private static AcpOptionMessage Option(ComposerChoiceItem choice) => new() { Id = choice.Id, Label = choice.Label, Detail = Blank(choice.Description) };
 
         private sealed class Attachment(Conversation owner, Action<AcpUpdateMessage> updated, AcpSnapshotMessage snapshot) : IAcpAttachment
@@ -770,6 +927,12 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         return (utf8.Length, HashFnv1a64(utf8));
     }
 
+    private static (int ByteLength, ulong Hash) Fingerprint(List<AcpQueuedPromptMessage> queuedPrompts)
+    {
+        var utf8 = JsonSerializer.SerializeToUtf8Bytes(queuedPrompts, RemoteJsonContext.Default.ListAcpQueuedPromptMessage);
+        return (utf8.Length, HashFnv1a64(utf8));
+    }
+
     private static int SerializeLength(AcpEntryMessage entry) => JsonSerializer.SerializeToUtf8Bytes(entry, RemoteJsonContext.Default.AcpEntryMessage).Length;
 
     private static int Serialize(AcpUpdateMessage update) => JsonSerializer.SerializeToUtf8Bytes(update, RemoteJsonContext.Default.AcpUpdateMessage).Length;
@@ -798,18 +961,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 Text = Tail(user.Text, AcpLimits.TextChars),
                 Attachments = user.Attachments.Count > 0 ? [.. user.Attachments.Select(a => a.Label)] : null,
             },
-            AssistantTurnItem turn => new AcpEntryMessage
-            {
-                Kind = AcpEntryKinds.Assistant,
-                Text = Tail(Blank(turn.MarkdownText), AcpLimits.TextChars),
-                Thought = Tail(Blank(turn.ThoughtText), AcpLimits.TextChars),
-                IsStreaming = turn.IsStreaming,
-                ErrorText = Blank(turn.ErrorText),
-                Duration = Blank(turn.DurationText),
-                Tools = turn.ToolCalls.Count > 0 ? [.. turn.ToolCalls.Select(ToTool)] : null,
-                Notes = ExtractWorkNotes(turn),
-                Plan = turn.PlanEntries.Count > 0 ? [.. turn.PlanEntries.Select(p => new AcpPlanEntryMessage { Content = p.Content, Status = p.Status })] : null,
-            },
+            AssistantTurnItem turn => CreateAssistantEntry(turn),
             PermissionCardItem card => new AcpEntryMessage
             {
                 Kind = AcpEntryKinds.Permission,
@@ -882,33 +1034,300 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Removed = tool.RemovedLines,
             ExitCode = tool.ExitCode,
             Output = Tail(Blank(output), AcpLimits.ToolOutputChars),
-            Diff = tool.DiffLines.Count > 0 ? [.. tool.DiffLines.Take(AcpLimits.DiffLines).Select(line => line.Prefix + line.Text)] : null,
+            Diff = tool.GetRemoteDiffLines(AcpLimits.DiffLines),
         };
     }
 
-    private static List<AcpWorkNoteMessage>? ExtractWorkNotes(AssistantTurnItem turn)
+    private static readonly ConditionalWeakTable<object, string> BlockIds = new();
+    private static long s_nextBlockId;
+
+    private static string BlockIdOf(object block) =>
+        BlockIds.GetValue(block, static _ => $"b{Interlocked.Increment(ref s_nextBlockId)}");
+
+    private static AcpEntryMessage CreateAssistantEntry(AssistantTurnItem turn)
     {
-        List<AcpWorkNoteMessage>? notes = null;
-        var toolIndex = 0;
-        var steps = turn.WorkSteps;
-        for (var i = 0; i < steps.Count; i++)
+        var (finalText, notes) = turn.GetRemoteTextAndNotes(AcpLimits.TextChars);
+        var blocks = BuildBlocks(turn);
+        return new AcpEntryMessage
         {
-            var step = steps[i];
-            if (step.StepKind == WorkStepKind.Tool)
+            Kind = AcpEntryKinds.Assistant,
+            Text = Tail(Blank(finalText), AcpLimits.TextChars),
+            Thought = Tail(Blank(turn.ThoughtText), AcpLimits.TextChars),
+            IsStreaming = turn.IsStreaming,
+            ErrorText = Blank(turn.ErrorText),
+            Duration = Blank(turn.DurationText),
+            Tools = turn.ToolCalls.Count > 0 ? [.. turn.ToolCalls.Select(ToTool)] : null,
+            Notes = notes,
+            Plan = turn.PlanEntries.Count > 0 ? [.. turn.PlanEntries.Select(p => new AcpPlanEntryMessage { Content = p.Content, Status = p.Status })] : null,
+            Blocks = blocks.Count > 0 ? blocks : null,
+        };
+    }
+
+    private static List<AcpBlockMessage> BuildBlocks(AssistantTurnItem turn)
+    {
+        var blocks = new List<AcpBlockMessage>(turn.Segments.Count + 4);
+        for (var i = 0; i < turn.Segments.Count; i++)
+        {
+            switch (turn.Segments[i])
             {
-                toolIndex++;
-            }
-            else if (step.StepKind == WorkStepKind.Text && !string.IsNullOrWhiteSpace(step.NoteText))
-            {
-                notes ??= [];
-                notes.Add(new AcpWorkNoteMessage
-                {
-                    Text = Tail(step.NoteText, AcpLimits.TextChars)!,
-                    BeforeToolIndex = toolIndex,
-                });
+                case WorkClusterSegment cluster:
+                    for (var j = 0; j < cluster.Steps.Count; j++)
+                    {
+                        var step = cluster.Steps[j];
+                        switch (step.StepKind)
+                        {
+                            case WorkStepKind.Thought:
+                                if (Blank(step.ThoughtText) is { } thoughtText)
+                                {
+                                    blocks.Add(new AcpBlockMessage
+                                    {
+                                        Id = BlockIdOf(step),
+                                        Kind = AcpBlockKinds.Thought,
+                                        Text = Tail(thoughtText, AcpLimits.TextChars),
+                                        IsStreaming = step.IsRunning,
+                                    });
+                                }
+                                break;
+                            case WorkStepKind.Tool when step.Tool is { } tool:
+                                blocks.Add(new AcpBlockMessage
+                                {
+                                    Id = BlockIdOf(step),
+                                    Kind = AcpBlockKinds.Tool,
+                                    ToolId = tool.ToolCallId,
+                                    IsStreaming = step.IsRunning,
+                                });
+                                break;
+                            case WorkStepKind.Plan:
+                                blocks.Add(new AcpBlockMessage
+                                {
+                                    Id = BlockIdOf(step),
+                                    Kind = AcpBlockKinds.Plan,
+                                    Text = Tail(Blank(step.PlanMarkdown), AcpLimits.TextChars),
+                                });
+                                break;
+                            case WorkStepKind.Text:
+                                if (Blank(step.NoteText) is { } noteText)
+                                {
+                                    blocks.Add(new AcpBlockMessage
+                                    {
+                                        Id = BlockIdOf(step),
+                                        Kind = AcpBlockKinds.Markdown,
+                                        Text = Tail(noteText, AcpLimits.TextChars),
+                                    });
+                                }
+                                break;
+                        }
+                    }
+                    break;
+
+                case MarkdownSegment md:
+                    if (Blank(md.Block.Text) is { } mdText)
+                    {
+                        blocks.Add(new AcpBlockMessage
+                        {
+                            Id = BlockIdOf(md),
+                            Kind = AcpBlockKinds.Markdown,
+                            Text = Tail(mdText, AcpLimits.TextChars),
+                            IsStreaming = turn.IsStreaming && md.Block.StaticText is null,
+                        });
+                    }
+                    break;
+
+                case ImageSegment imgSeg:
+                    for (var j = 0; j < imgSeg.Images.Count; j++)
+                    {
+                        var img = imgSeg.Images[j];
+                        var status = img.RevealStatus switch
+                        {
+                            TKCode.Arc.ImageRevealStatus.Queued => "queued",
+                            TKCode.Arc.ImageRevealStatus.Generating => "generating",
+                            TKCode.Arc.ImageRevealStatus.Error => "error",
+                            _ => "done",
+                        };
+                        blocks.Add(new AcpBlockMessage
+                        {
+                            Id = BlockIdOf(img),
+                            Kind = AcpBlockKinds.Image,
+                            IsStreaming = status is "queued" or "generating",
+                            Image = new AcpImageMessage
+                            {
+                                Id = img.Id,
+                                Status = status,
+                                Progress = img.Progress,
+                                AspectRatio = img.AspectRatio,
+                                Prompt = Blank(img.Prompt),
+                                AltText = Blank(img.AltText),
+                                FilePath = Blank(img.FilePath),
+                                ErrorMessage = Blank(img.ErrorMessage),
+                            },
+                        });
+                    }
+                    break;
             }
         }
-        return notes;
+
+        if (Blank(turn.CompactionNotice) is { } compact)
+        {
+            blocks.Add(new AcpBlockMessage
+            {
+                Id = $"notice-compact-{IdOf(turn)}",
+                Kind = AcpBlockKinds.Notice,
+                NoticeKind = AcpNoticeKinds.Compaction,
+                Text = compact,
+            });
+        }
+        if (Blank(turn.StopReasonNotice) is { } stopReason)
+        {
+            blocks.Add(new AcpBlockMessage
+            {
+                Id = $"notice-stop-{IdOf(turn)}",
+                Kind = AcpBlockKinds.Notice,
+                NoticeKind = AcpNoticeKinds.StopReason,
+                Text = stopReason,
+            });
+        }
+        return blocks;
+    }
+
+    /// <summary>
+    /// Computes lightweight ACP 2.0 append deltas when an assistant entry changed ONLY by monotonically
+    /// growing or appending streaming Markdown / Thought blocks (zero tool/plan/image/error/state changes).
+    /// Returns null whenever a full upsert is required.
+    /// </summary>
+    internal static List<AcpBlockDeltaMessage>? TryComputeBlockDeltas(AcpEntryMessage prev, AcpEntryMessage next)
+    {
+        if (prev.Kind != AcpEntryKinds.Assistant || next.Kind != AcpEntryKinds.Assistant) return null;
+        if (prev.IsStreaming != next.IsStreaming
+            || !string.Equals(prev.ErrorText, next.ErrorText, StringComparison.Ordinal)
+            || !string.Equals(prev.Duration, next.Duration, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        if (!ToolsEqual(prev.Tools, next.Tools) || !PlanEqual(prev.Plan, next.Plan)) return null;
+        if (prev.Blocks is not { Count: > 0 } prevBlocks || next.Blocks is not { Count: > 0 } nextBlocks) return null;
+        if (nextBlocks.Count < prevBlocks.Count) return null;
+
+        List<AcpBlockDeltaMessage>? deltas = null;
+        for (var i = 0; i < prevBlocks.Count; i++)
+        {
+            var pb = prevBlocks[i];
+            var nb = nextBlocks[i];
+            if (!string.Equals(pb.Id, nb.Id, StringComparison.Ordinal)
+                || !string.Equals(pb.Kind, nb.Kind, StringComparison.Ordinal)
+                || !string.Equals(pb.ToolId, nb.ToolId, StringComparison.Ordinal)
+                || !string.Equals(pb.NoticeKind, nb.NoticeKind, StringComparison.Ordinal))
+            {
+                return null;
+            }
+            if (pb.Kind is AcpBlockKinds.Markdown or AcpBlockKinds.Thought)
+            {
+                var pt = pb.Text ?? "";
+                var nt = nb.Text ?? "";
+                if (string.Equals(pt, nt, StringComparison.Ordinal) && pb.IsStreaming == nb.IsStreaming) continue;
+                if (nt.Length < pt.Length || !nt.StartsWith(pt, StringComparison.Ordinal)) return null;
+                deltas ??= [];
+                deltas.Add(new AcpBlockDeltaMessage
+                {
+                    EntryId = next.Id,
+                    BlockId = nb.Id,
+                    Kind = nb.Kind,
+                    AppendText = nt.Length > pt.Length ? nt[pt.Length..] : null,
+                    IsStreaming = pb.IsStreaming != nb.IsStreaming ? nb.IsStreaming : null,
+                });
+            }
+            else
+            {
+                if (!string.Equals(pb.Text, nb.Text, StringComparison.Ordinal)
+                    || pb.IsStreaming != nb.IsStreaming
+                    || !ImageEqual(pb.Image, nb.Image))
+                {
+                    return null;
+                }
+            }
+        }
+
+        var prevId = prevBlocks[^1].Id;
+        for (var i = prevBlocks.Count; i < nextBlocks.Count; i++)
+        {
+            var nb = nextBlocks[i];
+            if (nb.Kind is not (AcpBlockKinds.Markdown or AcpBlockKinds.Thought)) return null;
+            deltas ??= [];
+            deltas.Add(new AcpBlockDeltaMessage
+            {
+                EntryId = next.Id,
+                BlockId = nb.Id,
+                Kind = nb.Kind,
+                AfterBlockId = prevId,
+                AppendText = nb.Text,
+                IsStreaming = nb.IsStreaming,
+            });
+            prevId = nb.Id;
+        }
+
+        return deltas;
+    }
+
+    private static bool ToolsEqual(List<AcpToolMessage>? a, List<AcpToolMessage>? b)
+    {
+        var ac = a?.Count ?? 0;
+        var bc = b?.Count ?? 0;
+        if (ac != bc) return false;
+        for (var i = 0; i < ac; i++)
+        {
+            var x = a![i];
+            var y = b![i];
+            if (!string.Equals(x.Id, y.Id, StringComparison.Ordinal)
+                || !string.Equals(x.Title, y.Title, StringComparison.Ordinal)
+                || !string.Equals(x.Kind, y.Kind, StringComparison.Ordinal)
+                || !string.Equals(x.Status, y.Status, StringComparison.Ordinal)
+                || !string.Equals(x.Command, y.Command, StringComparison.Ordinal)
+                || !string.Equals(x.Path, y.Path, StringComparison.Ordinal)
+                || x.Added != y.Added
+                || x.Removed != y.Removed
+                || x.ExitCode != y.ExitCode
+                || !string.Equals(x.Output, y.Output, StringComparison.Ordinal))
+            {
+                return false;
+            }
+            var ad = x.Diff?.Count ?? 0;
+            var bd = y.Diff?.Count ?? 0;
+            if (ad != bd) return false;
+            for (var j = 0; j < ad; j++)
+            {
+                if (!string.Equals(x.Diff![j], y.Diff![j], StringComparison.Ordinal)) return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool PlanEqual(List<AcpPlanEntryMessage>? a, List<AcpPlanEntryMessage>? b)
+    {
+        var ac = a?.Count ?? 0;
+        var bc = b?.Count ?? 0;
+        if (ac != bc) return false;
+        for (var i = 0; i < ac; i++)
+        {
+            if (!string.Equals(a![i].Content, b![i].Content, StringComparison.Ordinal)
+                || !string.Equals(a[i].Status, b[i].Status, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool ImageEqual(AcpImageMessage? a, AcpImageMessage? b)
+    {
+        if (a is null && b is null) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+            && string.Equals(a.Status, b.Status, StringComparison.Ordinal)
+            && a.Progress == b.Progress
+            && Math.Abs(a.AspectRatio - b.AspectRatio) < 0.001
+            && string.Equals(a.Prompt, b.Prompt, StringComparison.Ordinal)
+            && string.Equals(a.AltText, b.AltText, StringComparison.Ordinal)
+            && string.Equals(a.FilePath, b.FilePath, StringComparison.Ordinal)
+            && string.Equals(a.ErrorMessage, b.ErrorMessage, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -929,6 +1348,10 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             note.Text = Tail(note.Text, 1024) ?? "";
         }
+        foreach (var block in entry.Blocks ?? [])
+        {
+            if (block.Kind == AcpBlockKinds.Thought) block.Text = Tail(block.Text, 2 * 1024);
+        }
         foreach (var tool in entry.Tools ?? [])
         {
             tool.Output = null;
@@ -939,6 +1362,11 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         entry.Text = Tail(entry.Text, 8 * 1024);
         entry.Thought = null;
         entry.Notes = null;
+        foreach (var block in entry.Blocks ?? [])
+        {
+            if (block.Kind == AcpBlockKinds.Markdown) block.Text = Tail(block.Text, 4 * 1024);
+            else if (block.Kind == AcpBlockKinds.Thought) block.Text = Tail(block.Text, 512);
+        }
         if (entry.Tools is { Count: > 100 } tools) entry.Tools = tools[^100..];
         return entry;
     }

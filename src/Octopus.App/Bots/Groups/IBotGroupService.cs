@@ -34,7 +34,20 @@ public sealed record UpdateBotGroupRequest(
     string? Name = null,
     IReadOnlyList<string>? BotIds = null,
     BotGroupReplyMode? ReplyMode = null,
-    int? MaxHops = null);
+    int? MaxHops = null,
+    string? PermissionMode = null,
+    bool UpdatePermissionMode = false);
+
+public sealed record BotGroupImpactedFile(
+    string Path,
+    string Kind,
+    string BotId,
+    string BotName,
+    string BotColor,
+    string ChatId,
+    int AddedLines,
+    int RemovedLines,
+    DateTimeOffset UpdatedAt);
 
 public sealed record BotGroupRoomPage(
     BotGroupDefinition Group,
@@ -91,6 +104,7 @@ public interface IBotGroupService
     BotGroupDefinition? FindGroup(string groupId);
     BotGroupDefinition CreateGroup(CreateBotGroupRequest request);
     Task<BotGroupDefinition> UpdateGroupAsync(UpdateBotGroupRequest request, CancellationToken cancellationToken = default);
+    Task<BotGroupDefinition> SetPermissionModeAsync(string groupId, string? permissionMode, CancellationToken cancellationToken = default);
     Task DeleteGroupAsync(string groupId, CancellationToken cancellationToken = default);
     Task<BotGroupThread> CreateThreadAsync(string groupId, CancellationToken cancellationToken = default);
     Task DeleteThreadAsync(string groupId, string threadId, CancellationToken cancellationToken = default);
@@ -117,6 +131,7 @@ public interface IBotGroupService
     bool RespondApproval(string approvalId, string? optionId);
 
     string? GetStreamingPreview(string operationId);
+    IReadOnlyList<BotGroupImpactedFile> GetImpactedFiles(string groupId, string? threadId = null);
     int TotalPendingApprovalCount();
     bool HasWorkingGroups();
     bool IsGroupWorking(string groupId);

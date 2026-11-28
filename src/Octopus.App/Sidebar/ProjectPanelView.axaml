@@ -53,7 +53,7 @@
                             Command="{Binding Devices.ReconnectCurrentCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <lucide:LucideIcon Kind="RefreshCw" Size="12" />
-                        <TextBlock Text="{l:AppLangResource DeviceReconnect}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Devices.CurrentDevice.ReconnectLabel}" VerticalAlignment="Center" />
                     </StackPanel>
                 </arc:Button>
             </StackPanel>

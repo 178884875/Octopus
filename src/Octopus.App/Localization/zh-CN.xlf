@@ -1815,5 +1815,81 @@
     <unit id="BackendOtherProvidersGroup"><segment><source>From other providers</source><target state="translated">来自其他兼容提供商</target></segment></unit>
     <unit id="BotSettingsDefaultModel"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
     <unit id="BotSettingsModelFollowAgent"><segment><source>Agent default</source><target state="translated">跟随智能体默认</target></segment></unit>
+    <unit id="AccountCloudSectionTitle"><segment><source>Octopus Cloud</source><target state="translated">Octopus Cloud 云主机</target></segment></unit>
+    <unit id="AccountCloudSectionHint"><segment><source>Your managed remote cloud computer running headless Octopus.</source><target state="translated">由平台托管的无界面远程云主机，默认信任同账号设备。</target></segment></unit>
+    <unit id="AccountCloudFreeTitle"><segment><source>Free Cloud Computer</source><target state="translated">免费云主机</target></segment></unit>
+    <unit id="AccountCloudFreeSpec"><segment><source>2 vCPU · 4 GB RAM · 20 GB disk · 100 GB/mo · auto-hibernates after 30 min idle</source><target state="translated">2 核 · 4G 内存 · 20G 磁盘 · 100G/月流量 · 空闲 30 分钟自动休眠</target></segment></unit>
+    <unit id="AccountCloudProvision"><segment><source>Provision Free Cloud</source><target state="translated">免费开通云主机</target></segment></unit>
+    <unit id="AccountCloudStart"><segment><source>Start</source><target state="translated">启动</target></segment></unit>
+    <unit id="AccountCloudStop"><segment><source>Hibernate</source><target state="translated">休眠</target></segment></unit>
+    <unit id="AccountCloudReset"><segment><source>Reset OS</source><target state="translated">重置系统</target></segment></unit>
+    <unit id="AccountCloudDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="AccountCloudConfirmReset"><segment><source>Resetting reinstalls the system layer while preserving /home/octo. Continue?</source><target state="translated">重置将用最新镜像重建系统层，/home/octo 数据会保留，确认继续？</target></segment></unit>
+    <unit id="AccountCloudConfirmDelete"><segment><source>Deleting permanently removes this cloud computer and all its files. Continue?</source><target state="translated">删除将永久清除该云主机及全部文件，无法恢复，确认继续？</target></segment></unit>
+    <unit id="AccountCloudConfirmAction"><segment><source>Confirm</source><target state="translated">确认</target></segment></unit>
+    <unit id="AccountCloudStateRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="AccountCloudStateHibernated"><segment><source>Hibernated</source><target state="translated">已休眠</target></segment></unit>
+    <unit id="AccountCloudStateStarting"><segment><source>Starting…</source><target state="translated">正在唤醒…</target></segment></unit>
+    <unit id="AccountCloudStateProvisioning"><segment><source>Provisioning…</source><target state="translated">正在开通…</target></segment></unit>
+    <unit id="AccountCloudStateStopping"><segment><source>Hibernating…</source><target state="translated">正在休眠…</target></segment></unit>
+    <unit id="AccountCloudStateFailed"><segment><source>Failed</source><target state="translated">异常</target></segment></unit>
+    <unit id="AccountCloudStateSuspended"><segment><source>Suspended</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="AccountCloudThrottled"><segment><source>Throttled</source><target state="translated">已限速</target></segment></unit>
+    <unit id="AccountCloudUsageSummary"><segment><source>Traffic {0} / {1} · Disk {2} / {3}</source><target state="translated">本月流量 {0} / {1} · 磁盘 {2} / {3}</target></segment></unit>
+    <unit id="AccountCloudWakeDevice"><segment><source>Wake</source><target state="translated">唤醒</target></segment></unit>
+    <unit id="AccountCloudDeviceBadge"><segment><source>Cloud</source><target state="translated">云主机</target></segment></unit>
+    <unit id="AccountCloudActionFailed"><segment><source>Cloud request failed: {0}</source><target state="translated">云主机操作失败：{0}</target></segment></unit>
+    <unit id="AccountCloudAutoStart"><segment><source>Auto-start Cloud when signed in</source><target state="translated">登录账号时默认启动云主机</target></segment></unit>
+    <unit id="AccountCloudAutoStartHint"><segment><source>Automatically start your Octopus Cloud computer on launch or sign-in.</source><target state="translated">打开客户端或登录账号后自动预热/唤醒你的 Octopus Cloud 云主机。</target></segment></unit>
+    <unit id="AccountCloudConnectDevice"><segment><source>Connect</source><target state="translated">直接连接</target></segment></unit>
+    <unit id="AccountCloudOpenWorkspace"><segment><source>Open workspace</source><target state="translated">打开工作区</target></segment></unit>
+    <unit id="AccountCloudStageScheduling"><segment><source>Scheduling sandbox node…</source><target state="translated">正在调度云节点…</target></segment></unit>
+    <unit id="AccountCloudStageStartingContainer"><segment><source>Starting cloud container…</source><target state="translated">正在启动云容器…</target></segment></unit>
+    <unit id="AccountCloudStageWaitingHost"><segment><source>Waiting for Octopus Host to come online…</source><target state="translated">正在等待云主机上线…</target></segment></unit>
+    <unit id="AccountCloudStageStoppingContainer"><segment><source>Saving workspace &amp; hibernating…</source><target state="translated">正在保存数据并休眠…</target></segment></unit>
+    <unit id="DeviceCloudHibernated"><segment><source>Hibernated · Click to wake</source><target state="translated">已休眠 · 点击唤醒</target></segment></unit>
+    <unit id="DeviceCloudStarting"><segment><source>Waking cloud computer…</source><target state="translated">正在唤醒云主机…</target></segment></unit>
+    <unit id="DeviceCloudProvisioning"><segment><source>Provisioning cloud computer…</source><target state="translated">正在开通云主机…</target></segment></unit>
+    <unit id="DeviceCloudStopping"><segment><source>Hibernating…</source><target state="translated">正在休眠…</target></segment></unit>
+    <unit id="DeviceCloudTapToWake"><segment><source>Wake &amp; Connect</source><target state="translated">唤醒并连接</target></segment></unit>
+    <unit id="DeviceCloudWakingBanner"><segment><source>Waking Octopus Cloud ({0})…</source><target state="translated">正在唤醒云主机（{0}）…</target></segment></unit>
+    <unit id="DeviceCloudIdleWarning"><segment><source>Cloud computer will hibernate in {0} min due to inactivity.</source><target state="translated">云主机因空闲将在 {0} 分钟后休眠。</target></segment></unit>
+    <unit id="DeviceCloudKeepRunning"><segment><source>Keep running</source><target state="translated">保持运行</target></segment></unit>
+    <unit id="CoWorkPromptTitle"><segment><source>Link CoWork to unlock model quota</source><target state="translated">绑定 CoWork，直接使用模型额度</target></segment></unit>
+    <unit id="CoWorkPromptSubtitle"><segment><source>Share your CoWork balance across all agents automatically</source><target state="translated">无需手动配 Key，所有智能体自动共享余额</target></segment></unit>
+    <unit id="CoWorkPromptLink"><segment><source>Link Now</source><target state="translated">立即绑定</target></segment></unit>
+    <unit id="CoWorkPromptClose"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
+    <unit id="CoWorkPromptSnoozeDays"><segment><source>Remind in {0}d</source><target state="translated">{0} 天后再提醒</target></segment></unit>
+    <unit id="CoWorkPromptDismissForever"><segment><source>Don't show again</source><target state="translated">不再提示</target></segment></unit>
+    <unit id="CoWorkPromptOpenedTitle"><segment><source>Opening CoWork linking page…</source><target state="translated">已打开 CoWork 绑定页面</target></segment></unit>
+    <unit id="CoWorkPromptOpenedDetail"><segment><source>Model quota activates automatically once linked</source><target state="translated">完成授权后，模型额度将自动同步生效</target></segment></unit>
+    <unit id="ProvidersWizardPickTemplateTitle"><segment><source>Choose a Provider Template</source><target state="translated">选择模版提供商</target></segment></unit>
+    <unit id="ProvidersWizardPickTemplateSubtitle"><segment><source>Pick a pre-configured template to auto-fill protocol, endpoint, and models, or start from a blank custom provider.</source><target state="translated">选择预置模版自动填充协议、端点与推荐模型，或从空白自定义网关开始。</target></segment></unit>
+    <unit id="ProvidersWizardStep1"><segment><source>1. Pick Template</source><target state="translated">1. 选择模版</target></segment></unit>
+    <unit id="ProvidersWizardStep2"><segment><source>2. Key &amp; Models</source><target state="translated">2. 填写密钥与模型</target></segment></unit>
+    <unit id="ProvidersWizardBackToList"><segment><source>Back to Providers</source><target state="translated">返回列表</target></segment></unit>
+    <unit id="ProvidersWizardChangeTemplate"><segment><source>Change Template</source><target state="translated">更换模版</target></segment></unit>
+    <unit id="ProvidersWizardUseTemplate"><segment><source>Use Template →</source><target state="translated">使用模版 →</target></segment></unit>
+    <unit id="ProvidersWizardSearchPlaceholder"><segment><source>Search templates, models, or endpoints…</source><target state="translated">搜索模版名称、模型 ID 或地址…</target></segment></unit>
+    <unit id="ProvidersWizardFilterByAgent"><segment><source>Agent:</source><target state="translated">兼容智能体：</target></segment></unit>
+    <unit id="ProvidersWizardResetFilters"><segment><source>Reset Filters</source><target state="translated">重置筛选</target></segment></unit>
+    <unit id="ProvidersWizardNoMatchTitle"><segment><source>No matching provider templates</source><target state="translated">未找到匹配的模版提供商</target></segment></unit>
+    <unit id="ProvidersWizardNoMatchHint"><segment><source>Try another keyword or reset filters, or start with a custom gateway below.</source><target state="translated">试试更换关键词或重置筛选，也可以直接使用下方自定义网关创建。</target></segment></unit>
+    <unit id="ProvidersWizardBlankTitle"><segment><source>Blank Custom Provider</source><target state="translated">从空白自定义创建</target></segment></unit>
+    <unit id="ProvidersWizardBlankSubtitle"><segment><source>For corporate gateways, NewAPI / OneAPI, LiteLLM, or any private API endpoint.</source><target state="translated">适用于企业内网网关、NewAPI / OneAPI、LiteLLM 或其他私有协议端点。</target></segment></unit>
+    <unit id="ProvidersWizardBlankAction"><segment><source>Create Custom →</source><target state="translated">立即创建 →</target></segment></unit>
+    <unit id="ProvidersWizardFeaturedBadge"><segment><source>Popular</source><target state="translated">推荐</target></segment></unit>
+    <unit id="ProvidersWizardNoKeyBadge"><segment><source>No Key</source><target state="translated">免 Key</target></segment></unit>
+    <unit id="ProvidersWizardGetApiKey"><segment><source>Get API Key ↗</source><target state="translated">获取 API Key ↗</target></segment></unit>
+    <unit id="ProvidersWizardConnectionHeading"><segment><source>Connection &amp; Credentials</source><target state="translated">连接与凭证</target></segment></unit>
+    <unit id="ProvidersWizardAdvancedHeading"><segment><source>Advanced, Isolation &amp; Tunnel</source><target state="translated">高级配置、安全隔离与远程隧道</target></segment></unit>
+    <unit id="ProvidersWizardAppliesToHeading"><segment><source>Compatible Agents</source><target state="translated">保存后将生效于</target></segment></unit>
+    <unit id="ProvidersWizardAppliesToHint"><segment><source>Once saved, this provider appears in the source picker when launching any of these agents.</source><target state="translated">保存后，在工作区点击「+」启动上述智能体时将立即可选此提供商。</target></segment></unit>
+    <unit id="ProvidersWizardPinHeading"><segment><source>Quick Launch Pin</source><target state="translated">快捷启动置顶</target></segment></unit>
+    <unit id="ProvidersWizardPinLabel"><segment><source>Pin to "+" quick launch menu</source><target state="translated">加入「+」菜单置顶区</target></segment></unit>
+    <unit id="ProvidersWizardPinHint"><segment><source>One-click launch with the first compatible agent and default model.</source><target state="translated">自动以首个兼容智能体与默认模型生成一键秒开入口。</target></segment></unit>
+    <unit id="ProvidersWizardPreviewHeading"><segment><source>Live Materialization Preview</source><target state="translated">物化环境实时预览</target></segment></unit>
+    <unit id="ProvidersWizardSaveAndEnable"><segment><source>Save &amp; Enable</source><target state="translated">完成并保存</target></segment></unit>
+    <unit id="ProvidersWizardPreviousStep"><segment><source>Previous</source><target state="translated">上一步</target></segment></unit>
   </file>
 </xliff>

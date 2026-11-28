@@ -25,10 +25,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public const double MaxPanelWidth = 420;
     public const double MinRightPanelWidth = 220;
     public const double MinSubagentPanelWidth = 400;
-    public const double MaxRightPanelWidth = 680;
+    public const double MaxRightPanelWidth = 900;
 
     private readonly ISettingsStore _settings;
     private readonly ThemeService _theme;
+    private readonly double _baseLeftInset;
     private readonly IAppKeymap _keymap;
     private readonly IItemOpener _opener;
     private readonly IWorkspaceCommands _workspaceCommands;
@@ -55,6 +56,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         LauncherViewModel launcher,
         Octopus.App.Updates.UpdateCardViewModel updateCard,
         Octopus.App.StarPrompt.StarPromptViewModel starPrompt,
+        Octopus.App.CoWorkPrompt.CoWorkPromptViewModel coWorkPrompt,
         Octopus.App.Plugins.PluginPanels? pluginPanels = null,
         ISubagentService? subagents = null,
         IBotService? bots = null,
@@ -117,6 +119,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
                 PluginPanelOpenRequested?.Invoke(this, panelId);
             };
         DeviceSwitcher = deviceSwitcher;
+        DeviceSwitcher.Changed += (_, _) =>
+        {
+            OnPropertyChanged(nameof(StatusDeviceName));
+            OnPropertyChanged(nameof(StatusModeText));
+        };
         Account = account;
         Rail = rail;
         Panel = panel;
@@ -124,7 +131,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Launcher = launcher;
         UpdateCard = updateCard;
         StarPrompt = starPrompt;
-        LeftInset = chrome.LeftInset;
+        CoWorkPrompt = coWorkPrompt;
+        _baseLeftInset = chrome.LeftInset;
+        LeftInset = _baseLeftInset;
         ShowsCaptionButtons = chrome.ShowsCaptionButtons;
         IsSidebarCollapsed = settings.Current.Sidebar.IsCollapsed;
         PanelWidth = Math.Clamp(settings.Current.Sidebar.Width, MinPanelWidth, MaxPanelWidth);
@@ -147,13 +156,15 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public Octopus.App.Updates.UpdateCardViewModel UpdateCard { get; }
     /// <summary>The non-intrusive GitHub Star floating pill at the bottom right (Scheme C).</summary>
     public Octopus.App.StarPrompt.StarPromptViewModel StarPrompt { get; }
+    /// <summary>The non-intrusive CoWork binding reminder pill at the bottom right.</summary>
+    public Octopus.App.CoWorkPrompt.CoWorkPromptViewModel CoWorkPrompt { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
     public partial bool IsBotMode { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
     public partial bool IsBotGroupActive { get; private set; }
 
     public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive;
@@ -163,11 +174,25 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         IsBotMode = _bots?.IsBotMode == true;
         IsBotGroupActive = IsBotMode && _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null;
+        OnPropertyChanged(nameof(StatusContextName));
+        OnPropertyChanged(nameof(HasStatusContext));
+        OnPropertyChanged(nameof(HasCurrentWorkspaceBranch));
+        OnPropertyChanged(nameof(StatusModeText));
     }
 
-    /// <summary>Room kept free at the top left for the system's window buttons.</summary>
-    public double LeftInset { get; }
+    /// <summary>True while the host window is in fullscreen mode (macOS traffic lights hidden).</summary>
+    [ObservableProperty] public partial bool IsFullScreen { get; private set; }
+
+    /// <summary>Room kept free at the top left for the system's window buttons (0 in fullscreen).</summary>
+    [ObservableProperty] public partial double LeftInset { get; private set; }
     public bool ShowsCaptionButtons { get; }
+
+    /// <summary>Updates top-left traffic-light clearance when entering or leaving fullscreen.</summary>
+    public void SetFullScreen(bool isFullScreen)
+    {
+        IsFullScreen = isFullScreen;
+        LeftInset = isFullScreen ? 0 : _baseLeftInset;
+    }
 
     [ObservableProperty] public partial bool IsSidebarCollapsed { get; set; }
     [ObservableProperty] public partial double PanelWidth { get; set; }
@@ -179,14 +204,47 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     /// <summary>The project's main root folder (always the project root even when viewing a worktree tab), used by the Sessions tab.</summary>
     [ObservableProperty] public partial string? CurrentProjectRootPath { get; private set; }
     /// <summary>The branch name of the active worktree workspace; null when on the project's default folder.</summary>
-    [ObservableProperty] public partial string? CurrentWorkspaceBranch { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCurrentWorkspaceBranch))]
+    public partial string? CurrentWorkspaceBranch { get; private set; }
 
     /// <summary>The SSH host of the current project; null when its folder is on this computer.</summary>
-    [ObservableProperty] public partial string? CurrentProjectSshHost { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusModeText))]
+    public partial string? CurrentProjectSshHost { get; private set; }
 
     /// <summary>The device id of the Octopus host the current project lives on; null otherwise.</summary>
-    [ObservableProperty] public partial string? CurrentProjectRemoteHost { get; private set; }
-    [ObservableProperty] public partial string? CurrentProjectName { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusModeText))]
+    public partial string? CurrentProjectRemoteHost { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusContextName), nameof(HasStatusContext))]
+    public partial string? CurrentProjectName { get; private set; }
+
+    /// <summary>Display name of the active device in the bottom status bar.</summary>
+    public string StatusDeviceName => DeviceSwitcher?.CurrentDevice?.Name ?? Environment.MachineName;
+
+    /// <summary>Active project, bot, or bot group name shown in the bottom status bar.</summary>
+    public string? StatusContextName => IsBotMode
+        ? (IsBotGroupActive ? _botGroups?.CurrentGroup?.Name : _bots?.CurrentBot?.Name)
+        : CurrentProjectName;
+
+    public bool HasStatusContext => !string.IsNullOrWhiteSpace(StatusContextName);
+
+    public bool HasCurrentWorkspaceBranch => !IsBotMode && !string.IsNullOrWhiteSpace(CurrentWorkspaceBranch);
+
+    /// <summary>Concise active mode or connection status shown on the right side of the bottom status bar.</summary>
+    public string StatusModeText
+    {
+        get
+        {
+            if (IsBotGroupActive) return Octopus.App.Plugins.PluginText.Get("Bot 群组", "Bot Group");
+            if (IsBotMode) return Octopus.App.Plugins.PluginText.Get("Bot 模式", "Bot Mode");
+            if (!string.IsNullOrWhiteSpace(CurrentProjectSshHost)) return $"SSH · {CurrentProjectSshHost}";
+            if (!string.IsNullOrWhiteSpace(CurrentProjectRemoteHost)) return Octopus.App.Plugins.PluginText.Get("远程主机", "Remote");
+            return Octopus.App.Plugins.PluginText.Get("就绪", "Ready");
+        }
+    }
 
     public GridLength RightColumnWidth => IsRightPanelOpen ? new GridLength(RightPanelWidth) : new GridLength(0);
     public string ToggleRightPanelHint => _keymap.Hint(AppCommand.ToggleRightPanel);

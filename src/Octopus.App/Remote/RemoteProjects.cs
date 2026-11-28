@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.Services;
@@ -23,21 +24,37 @@ public sealed class RemoteProjects : IDisposable
     private readonly RemoteClientRuntime _runtime;
     private readonly IItemActivityService _activity;
     private readonly IModelProviderService? _providers;
+    private readonly IAgentCatalog? _catalog;
     // The names the person gave, as last sent or received: only a change of one is sent to the host.
     private readonly Dictionary<string, string?> _customTitles = new(StringComparer.Ordinal);
     private bool _applying;
 
-    public RemoteProjects(IProjectService projects, RemoteClientRuntime runtime, IItemActivityService activity, IModelProviderService? providers = null)
+    public RemoteProjects(
+        IProjectService projects,
+        RemoteClientRuntime runtime,
+        IItemActivityService activity,
+        IModelProviderService? providers = null,
+        IAgentCatalog? catalog = null)
     {
         _projects = projects;
         _runtime = runtime;
         _activity = activity;
         _providers = providers;
+        _catalog = catalog;
         projects.Changed += OnProjectsChanged;
         runtime.StateChanged += OnHostStateChanged;
         runtime.WorkspaceChanged += OnHostWorkspaceChanged;
         runtime.ItemChanged += OnHostItemChanged;
     }
+
+    /// <summary>Set by <see cref="CloudAutoStartService"/> to identify Octopus Cloud host IDs without circular DI.</summary>
+    internal Func<string, bool>? IsCloudHostCheck { get; set; }
+
+    /// <summary>The client runtime managing live connections to paired remote hosts and Octopus Cloud.</summary>
+    internal RemoteClientRuntime Runtime => _runtime;
+
+    /// <summary>True when <paramref name="hostId"/> belongs to the user's Octopus Cloud computer.</summary>
+    internal bool IsCloudHost(string hostId) => IsCloudHostCheck?.Invoke(hostId) == true;
 
     /// <summary>The last sync of each project, for tests to wait on.</summary>
     internal Task LastSync { get; private set; } = Task.CompletedTask;
@@ -48,22 +65,102 @@ public sealed class RemoteProjects : IDisposable
     /// </summary>
     public async Task<Project> AddAsync(string hostId, string path, string? name)
     {
-        var client = await _runtime.ConnectAsync(hostId);
+        var client = _runtime.Hosts.Find(hostId) is not null
+            ? await _runtime.ConnectAsync(hostId)
+            : await _runtime.ConnectCloudAsync(hostId);
         var created = await client.CreateProjectAsync(path, string.IsNullOrWhiteSpace(name) ? null : name, createFolder: true);
         var project = _projects.AddRemoteProject(hostId, created.Id, created.Path, string.IsNullOrWhiteSpace(name) ? created.Name : name!.Trim());
         await SyncAsync(project);
         return project;
     }
 
+    /// <summary>
+    /// Pulls existing projects from a connected remote/cloud host (such as a newly provisioned Cloud machine's
+    /// default <c>~/workspace</c> project) when this desktop does not yet list any projects for that host.
+    /// </summary>
+    public async Task<int> ImportHostProjectsAsync(string hostId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) return 0;
+        var client = _runtime.ClientOf(hostId);
+        if (client is null)
+        {
+            try
+            {
+                client = _runtime.Hosts.Find(hostId) is not null
+                    ? await _runtime.ConnectAsync(hostId).WaitAsync(cancellationToken).ConfigureAwait(false)
+                    : await _runtime.ConnectCloudAsync(hostId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+            {
+                return 0;
+            }
+        }
+
+        IReadOnlyList<ProjectMessage> remoteList;
+        try
+        {
+            remoteList = await client.ListProjectsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            return 0;
+        }
+
+        if (remoteList.Count == 0) return 0;
+
+        var added = new List<Project>();
+        await OnUi(() =>
+        {
+            var existingIds = _projects.Projects
+                .Where(p => string.Equals(p.RemoteHost, hostId, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(p.RemoteId))
+                .Select(p => p.RemoteId!)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var remote in remoteList)
+            {
+                if (existingIds.Contains(remote.Id)) continue;
+                var proj = _projects.AddRemoteProject(hostId, remote.Id, remote.Path, remote.Name);
+                added.Add(proj);
+            }
+        }).ConfigureAwait(false);
+
+        if (added.Count > 0)
+        {
+            await Task.WhenAll(added.Select(SyncAsync)).ConfigureAwait(false);
+        }
+        return added.Count;
+    }
+
     /// <summary>Starts a terminal or agent in a project on its host; it becomes the tab in front here.</summary>
     public async Task<ProjectItem?> CreateItemAsync(Project project, string? agentId = null, AgentLaunchOptions? launch = null)
     {
         if (project.RemoteHost is not { } hostId || project.RemoteId is not { } remoteId) return null;
-        var client = await _runtime.ConnectAsync(hostId);
+        var client = _runtime.Hosts.Find(hostId) is not null
+            ? await _runtime.ConnectAsync(hostId)
+            : await _runtime.ConnectCloudAsync(hostId);
 
         LlmTunnelProviderMessage? tunnelProvider = null;
+        string? requestedSurface = null;
         if (agentId is not null)
         {
+            if (launch?.Surface == AgentSurface.Gui && client.SupportsAcpGui)
+            {
+                requestedSurface = ItemSurfaces.Gui;
+            }
+            else if (launch?.Surface == AgentSurface.Terminal)
+            {
+                requestedSurface = ItemSurfaces.Terminal;
+            }
+            else if (launch?.Surface is null && client.SupportsAcpGui)
+            {
+                var remoteAgent = _runtime.AgentsOf(hostId)
+                    .FirstOrDefault(a => string.Equals(a.Id, agentId, StringComparison.OrdinalIgnoreCase));
+                if (remoteAgent is { SupportsAcp: true, DefaultSurface: ItemSurfaces.Gui })
+                {
+                    requestedSurface = ItemSurfaces.Gui;
+                }
+            }
+
+            var isCloudHost = IsCloudHostCheck?.Invoke(hostId) == true;
             var effectiveRef = launch?.BackendRef;
             if (string.IsNullOrWhiteSpace(effectiveRef)
                 && project.AgentBackends is not null
@@ -71,6 +168,25 @@ public sealed class RemoteProjects : IDisposable
             {
                 effectiveRef = projectRef;
             }
+
+            if (isCloudHost)
+            {
+                // Cloud hosts temporarily require CoWork providers exclusively.
+                if (!AgentBackendRefs.TryParseTunnel(effectiveRef, out var requestedPid)
+                    || !CoWorkProviderIds.IsCoWorkProvider(requestedPid))
+                {
+                    var def = _catalog?.Find(agentId);
+                    var coworkProvider = (def is { SupportsManagedProviders: true } && _providers is not null
+                        ? _providers.ListCompatibleProviders(def, requireRemoteTunnel: true)
+                            .FirstOrDefault(p => CoWorkProviderIds.IsCoWorkProvider(p.Id))
+                        : null)
+                        ?? throw new RemoteException(
+                            RemoteMethods.NotAllowed,
+                            "Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号并同步模型。");
+                    effectiveRef = AgentBackendRefs.Tunnel(coworkProvider.Id);
+                }
+            }
+
             if (AgentBackendRefs.TryParseTunnel(effectiveRef, out var providerId)
                 && _providers is not null
                 && _runtime.LlmProxy is not null)
@@ -83,6 +199,12 @@ public sealed class RemoteProjects : IDisposable
                 if (provider is null || !provider.Enabled || !provider.AllowRemoteTunnel)
                 {
                     throw new RemoteException(RemoteMethods.NotAllowed, "The selected local model provider is disabled or does not allow remote tunneling.");
+                }
+                if (isCloudHost && !CoWorkProviderIds.IsCoWorkProvider(provider.Id))
+                {
+                    throw new RemoteException(
+                        RemoteMethods.NotAllowed,
+                        "Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号并同步模型。");
                 }
                 var grantToken = _runtime.LlmProxy.IssueGrant(hostId, provider.Id);
                 tunnelProvider = new LlmTunnelProviderMessage
@@ -114,6 +236,7 @@ public sealed class RemoteProjects : IDisposable
             Model = launch?.Model,
             Effort = launch?.Effort,
             Prompt = launch?.Prompt,
+            Surface = requestedSurface,
             TunnelProvider = tunnelProvider,
         });
         await SyncAsync(project);
@@ -165,13 +288,15 @@ public sealed class RemoteProjects : IDisposable
                 {
                     if (_projects.FindItem(message.Id) is null)
                     {
+                        var parsedSurface = ParseSurface(message.Surface);
                         _projects.AddItem(project, new ProjectItem
                         {
                             Id = message.Id,
                             Kind = message.Kind == ItemKinds.Agent ? ProjectItemKind.Agent : ProjectItemKind.Terminal,
                             Title = message.Title,
                             AgentId = message.AgentId,
-                            Launch = message.Kind == ItemKinds.Agent ? new AgentLaunchOptions { Model = message.Model, Effort = message.Effort } : null,
+                            Surface = parsedSurface,
+                            Launch = message.Kind == ItemKinds.Agent ? new AgentLaunchOptions { Model = message.Model, Effort = message.Effort, Surface = parsedSurface } : null,
                             ParentItemId = message.ParentItemId,
                             CollabOriginDevice = message.OriginDevice,
                             CollabOriginSession = message.OriginSession,
@@ -199,6 +324,7 @@ public sealed class RemoteProjects : IDisposable
             item.CollabOriginDevice = device;
             item.CollabOriginSession = message.OriginSession;
         }
+        if (ParseSurface(message.Surface) is { } surface) item.Surface = surface;
         if (item.Title != message.Title && string.IsNullOrEmpty(item.CustomTitle)) _projects.SetItemTitle(item.Id, message.Title);
         _activity.ReportRemote(item.Id, message.Activity switch
         {
@@ -208,6 +334,13 @@ public sealed class RemoteProjects : IDisposable
             _ => ItemActivity.Idle,
         });
     }
+
+    private static AgentSurface? ParseSurface(string? surface) => surface switch
+    {
+        ItemSurfaces.Gui => AgentSurface.Gui,
+        ItemSurfaces.Terminal => AgentSurface.Terminal,
+        _ => null,
+    };
 
     private void OnHostStateChanged(string hostId)
     {
@@ -249,8 +382,12 @@ public sealed class RemoteProjects : IDisposable
     /// <summary>Connects a host in the background: a failure only shows in the host's state, and is retried.</summary>
     public async Task ConnectQuietlyAsync(string hostId)
     {
-        try { await _runtime.ConnectAsync(hostId); }
-        catch (Exception e) when (e is IOException or ObjectDisposedException) { /* shown by the host's state; retried in the background */ }
+        try
+        {
+            if (_runtime.Hosts.Find(hostId) is not null) await _runtime.ConnectAsync(hostId);
+            else await _runtime.ConnectCloudAsync(hostId);
+        }
+        catch (Exception e) when (e is IOException or Octopus.Remote.Security.HandshakeException or ObjectDisposedException) { /* shown by the host's state; retried in the background */ }
     }
 
     private async Task OnHostAsync(string hostId, Func<RemoteHostClient, Task> action)

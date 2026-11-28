@@ -26,6 +26,7 @@ public sealed class RemoteHostRuntime : IDisposable
     private readonly SemaphoreSlim _starting = new(1, 1);
     private readonly SemaphoreSlim _applying = new(1, 1);
     private readonly SemaphoreSlim _passwordGate = new(1, 1);
+    private readonly Lock _autoTrustGate = new();
     /// <summary>The keystore entry of the access password (design/16).</summary>
     internal const string AccessPasswordName = "access-password";
     private string? _accessPassword;
@@ -50,6 +51,31 @@ public sealed class RemoteHostRuntime : IDisposable
     /// <summary>The service, once something needed it.</summary>
     public RemoteHostService? Service => _service;
 
+    /// <summary>Whether any hosted agent conversation is currently running an active turn.</summary>
+    public bool HasActiveAgentTurns => _workspace.HasActiveAgentTurns;
+
+    /// <summary>Reports cloud host activity (<c>busy</c>, <c>lastInputAt</c>) to the relay when online.</summary>
+    public Task ReportRelayActivityAsync(bool busy, DateTimeOffset lastInputAt, CancellationToken cancellationToken = default) =>
+        _relayLink is { } link ? link.ReportActivityAsync(busy, lastInputAt, cancellationToken) : Task.CompletedTask;
+
+    /// <summary>
+    /// Optional async policy invoked for an unpaired peer (used by cloud hosts to trust devices of the same account).
+    /// Applied to the host service immediately if already created, or when first created.
+    /// </summary>
+    public Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? AutoTrustPeer
+    {
+        get { lock (_autoTrustGate) return _autoTrustPeer; }
+        set
+        {
+            lock (_autoTrustGate)
+            {
+                _autoTrustPeer = value;
+                if (_service is { } service) service.AutoTrustPeer = value;
+            }
+        }
+    }
+    private Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? _autoTrustPeer;
+
     /// <summary>Why listening did not start, as the system said it; null when it did or was not asked to.</summary>
     public string? ListenError { get; private set; }
 
@@ -64,6 +90,10 @@ public sealed class RemoteHostRuntime : IDisposable
 
     /// <summary>The listening state, the relay's state or an error changed. Raised on any thread.</summary>
     public event Action? Changed;
+    /// <summary>Raised when the relay reports that an account device was removed and should be disconnected immediately.</summary>
+    public event Action<string>? RelayDeviceRemoved;
+    /// <summary>Raised when the relay warns that this cloud host is approaching idle auto-hibernation.</summary>
+    public event Action<int>? RelayIdleWarning;
 
     /// <summary>The name other devices see: the one from the settings, or the computer's.</summary>
     public string DeviceName => string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName) ? Environment.MachineName : _settings.Current.Remote.DeviceName!.Trim();
@@ -79,12 +109,14 @@ public sealed class RemoteHostRuntime : IDisposable
         [
             RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilityFiles,
             RemoteMethods.CapabilityGit, RemoteMethods.CapabilitySizeRelease, RemoteMethods.CapabilityBrowse,
-            RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpMentions, RemoteMethods.CapabilityUpload,
+            RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions, RemoteMethods.CapabilityUpload,
             RemoteMethods.CapabilitySystemMetrics, RemoteMethods.CapabilitySystemSignal, RemoteMethods.CapabilityProcessRun,
             RemoteMethods.CapabilityProtocolV2, RemoteMethods.CapabilityCompression, RemoteMethods.CapabilityFileStream,
             RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
+            RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
+            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings,
         ],
         TerminalBuild = typeof(TKCode.Terminal.Core.TerminalCore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
         Transport = TransportNegotiation.CreateDefault(),
@@ -104,7 +136,12 @@ public sealed class RemoteHostRuntime : IDisposable
             service.PasswordAccessSuspendedChanged += OnPasswordAccessChanged;
             var password = await LoadAccessPasswordAsync().ConfigureAwait(false);
             if (_settings.Current.Remote.PasswordAccessEnabled) service.SetAccessPassword(password);
-            return _service = service;
+            lock (_autoTrustGate)
+            {
+                service.AutoTrustPeer = _autoTrustPeer;
+                _service = service;
+            }
+            return service;
         }
         finally
         {
@@ -168,6 +205,8 @@ public sealed class RemoteHostRuntime : IDisposable
         {
             (_relayLink, _relayLinkFor) = (null, null);
             current.Changed -= OnRelayChanged;
+            current.DeviceRemoved -= OnRelayDeviceRemoved;
+            current.IdleWarning -= OnRelayIdleWarning;
             await current.DisposeAsync().ConfigureAwait(false);
         }
         if (wanted is null || _relayLink is not null) return;
@@ -178,9 +217,25 @@ public sealed class RemoteHostRuntime : IDisposable
             Features = RelayFeatures,
         };
         link.Changed += OnRelayChanged;
+        link.DeviceRemoved += OnRelayDeviceRemoved;
+        link.IdleWarning += OnRelayIdleWarning;
         (_relayLink, _relayLinkFor) = (link, wanted);
         link.Start();
     }
+
+    private void OnRelayDeviceRemoved(string deviceId)
+    {
+        if (_service is { } service)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await service.DisconnectDeviceAsync(deviceId).ConfigureAwait(false); }
+                catch { }
+            });
+        }
+        RelayDeviceRemoved?.Invoke(deviceId);
+    }
+    private void OnRelayIdleWarning(int secondsRemaining) => RelayIdleWarning?.Invoke(secondsRemaining);
 
     private void OnRelayChanged()
     {

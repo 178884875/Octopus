@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:ex="using:Octopus.App.Explorer"
@@ -126,28 +127,31 @@
                     <TextBlock Classes="caption" Margin="2,0" Text="{l:AppLangResource BotGroupRightSectionSettings}" />
                     <Border Classes="bot-settings-group">
                         <StackPanel>
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7">
+                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,7">
                                 <lucide:LucideIcon Kind="AtSign" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotGroupDialogReplyModeLabel}" VerticalAlignment="Center" />
-                                <arc:Select Grid.Column="2" Size="Small" MinWidth="118" MaxWidth="156" AutoScrollToSelectedItem="False"
-                                            ItemsSource="{Binding ReplyModeOptions}"
-                                            SelectedValue="{Binding SelectedReplyModeKind, Mode=TwoWay}" />
+                                <common:SearchableSelect Grid.Column="2" HorizontalAlignment="Stretch" MinWidth="104"
+                                                         EnableSearch="True" Alignment="End"
+                                                         ItemsSource="{Binding ReplyModeOptions}"
+                                                         SelectedValue="{Binding SelectedReplyModeKind, Mode=TwoWay}" />
                             </Grid>
                             <Border Classes="bot-settings-sep" IsVisible="{Binding ShowDefaultBotPicker}" />
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7" IsVisible="{Binding ShowDefaultBotPicker}">
+                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,7" IsVisible="{Binding ShowDefaultBotPicker}">
                                 <lucide:LucideIcon Kind="Bot" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotGroupDialogDefaultBotLabel}" VerticalAlignment="Center" />
-                                <arc:Select Grid.Column="2" Size="Small" MinWidth="118" MaxWidth="156" AutoScrollToSelectedItem="False"
-                                            ItemsSource="{Binding DefaultBotOptions}"
-                                            SelectedValue="{Binding SelectedDefaultBotId, Mode=TwoWay}" />
+                                <common:SearchableSelect Grid.Column="2" HorizontalAlignment="Stretch" MinWidth="104"
+                                                         EnableSearch="True" Alignment="End"
+                                                         ItemsSource="{Binding DefaultBotOptions}"
+                                                         SelectedValue="{Binding SelectedDefaultBotId, Mode=TwoWay}" />
                             </Grid>
                             <Border Classes="bot-settings-sep" />
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7">
+                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,7">
                                 <lucide:LucideIcon Kind="GitFork" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
                                 <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotGroupDialogMaxHopsLabel}" VerticalAlignment="Center" />
-                                <arc:Select Grid.Column="2" Size="Small" MinWidth="84" MaxWidth="112" AutoScrollToSelectedItem="False"
-                                            ItemsSource="{Binding MaxHopsOptions}"
-                                            SelectedValue="{Binding SelectedMaxHopsKey, Mode=TwoWay}" />
+                                <common:SearchableSelect Grid.Column="2" HorizontalAlignment="Stretch" MinWidth="84"
+                                                         EnableSearch="True" Alignment="End" PopupMinWidth="180"
+                                                         ItemsSource="{Binding MaxHopsOptions}"
+                                                         SelectedValue="{Binding SelectedMaxHopsKey, Mode=TwoWay}" />
                             </Grid>
                         </StackPanel>
                     </Border>

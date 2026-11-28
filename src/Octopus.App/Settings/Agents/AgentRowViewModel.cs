@@ -111,6 +111,9 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
         {
             return;
         }
+        var accountsGroup = AppLangResources.Get(AppLangResourceKind.BackendAccountsGroup);
+        var providersGroup = AppLangResources.Get(AppLangResourceKind.BackendProvidersGroup);
+
         BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal)));
         if (Definition.Accounts is not null && _services.Accounts is { } accounts)
         {
@@ -119,21 +122,22 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
                 var label = acc.IsDefaultOrigin && acc.Label == "Default"
                     ? AppLangResources.Get(AppLangResourceKind.AccountDefaultName)
                     : acc.Label;
-                if (!string.IsNullOrWhiteSpace(acc.Identity))
+                BackendOptions.Add(new SelectOption(AgentBackendRefs.Account(acc.Id), label)
                 {
-                    label = $"{label} ({acc.Identity})";
-                }
-                BackendOptions.Add(new SelectOption(AgentBackendRefs.Account(acc.Id), label));
+                    Group = accountsGroup,
+                    Meta = string.IsNullOrWhiteSpace(acc.Identity) ? null : acc.Identity,
+                });
             }
         }
         if (_services.Providers is { } providers)
         {
             foreach (var provider in providers.ListCompatibleProviders(Definition))
             {
-                var tag = ProviderProtocolNames.DisplayLabel(provider.Protocol);
-                BackendOptions.Add(new SelectOption(
-                    AgentBackendRefs.Provider(provider.Id),
-                    $"{provider.Name} ({tag})"));
+                BackendOptions.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), provider.Name)
+                {
+                    Group = providersGroup,
+                    Meta = ProviderProtocolNames.DisplayLabel(provider.Protocol),
+                });
             }
         }
         OnPropertyChanged(nameof(SelectedBackendRef));

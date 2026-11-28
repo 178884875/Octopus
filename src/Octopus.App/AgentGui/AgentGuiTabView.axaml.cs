@@ -7,6 +7,8 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Octopus.App.Workspace;
 using Octopus.Terminal.Avalonia;
+using StreamMark.Avalonia.Extensions;
+using StreamMark.Avalonia.Rendering;
 
 namespace Octopus.App.AgentGui;
 
@@ -21,9 +23,13 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         // Expose the shared timeline DataTemplates on AgentGuiTabView too (zero extra controls; preserves template discovery).
         DataTemplates.AddRange(TimelineView.DataTemplates);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
         TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
+        TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
+        MarkdownServices.SetServices(PlanPreviewModal, AgentMarkdownLinks.Services);
+        PlanPreviewModal.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPlanModalMarkdownLinkClicked);
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, OnDragOver);
@@ -33,6 +39,48 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     }
 
     private void OnTimelineLinkOpenRequested(object? sender, string path) => _model?.OpenToolFile(path);
+
+    private void OnTimelinePlanPreviewRequested(object? sender, PlanPreviewRequest request) =>
+        _model?.OpenPlanPreview(request.Title, request.Markdown);
+
+    private void OnPlanModalMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
+    {
+        if (_model is null) return;
+        if (AgentMarkdownLinks.ResolvePath(e.Url, _model.WorkingDirectory) is not { } path) return;
+        e.Handled = true;
+        _model.OpenToolFile(path);
+    }
+
+    private void OnPlanPreviewBackdropPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (ReferenceEquals(e.Source, PlanPreviewModal) && _model?.PlanPreview.IsOpen == true)
+        {
+            e.Handled = true;
+            _model.PlanPreview.Close();
+        }
+    }
+
+    private void OnTabKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_model is null || e.Key != Key.Escape) return;
+        if (_model.PlanPreview.IsOpen)
+        {
+            e.Handled = true;
+            _model.PlanPreview.Close();
+            return;
+        }
+        if (_model.ScriptPreview.IsOpen)
+        {
+            e.Handled = true;
+            _model.ScriptPreview.Close();
+            return;
+        }
+        if (_model.IsImpactedFilesOpen)
+        {
+            e.Handled = true;
+            _model.IsImpactedFilesOpen = false;
+        }
+    }
 
     private void OnModelPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
@@ -81,6 +129,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     {
         base.OnAttachedToVisualTree(e);
         _isAttached = true;
+        _model?.SetViewVisible(IsVisible);
         // First time on screen: only now does the ACP process start (a restored tab that is never shown never runs).
         TryStartIfVisible();
         // Every time the user enters this GUI tab, keep the timeline pinned to the very bottom.
@@ -92,11 +141,14 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         base.OnDetachedFromVisualTree(e);
         _isAttached = false;
         DropOverlay.IsVisible = false;
-        // Release transient overlays when switching away from this tab.
+        // Release transient overlays and pause background UI tick loops when switching away from this tab.
         if (_model is not null)
         {
+            _model.SetViewVisible(false);
             _model.IsCommandPopupOpen = false;
             _model.IsFilePopupOpen = false;
+            _model.IsImpactedFilesOpen = false;
+            if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
             if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }
     }
@@ -104,9 +156,14 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == IsVisibleProperty && _isAttached && change.GetNewValue<bool>())
+        if (change.Property == IsVisibleProperty && _isAttached)
         {
-            PinAndScrollToBottomOnEntry();
+            var visible = change.GetNewValue<bool>();
+            _model?.SetViewVisible(visible);
+            if (visible)
+            {
+                PinAndScrollToBottomOnEntry();
+            }
         }
     }
 
@@ -158,6 +215,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
 
         if (e.Key == Key.Escape)
         {
+            if (_model.PlanPreview.IsOpen)
+            {
+                e.Handled = true;
+                _model.PlanPreview.Close();
+                return;
+            }
             if (_model.ScriptPreview.IsOpen)
             {
                 e.Handled = true;

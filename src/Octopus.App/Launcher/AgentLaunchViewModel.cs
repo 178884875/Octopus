@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.App.Settings;
 using Octopus.Core.Agents;
 using TKCode.Arc;
@@ -32,9 +33,11 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     private readonly IReadOnlyList<AgentAccountRecord> _accounts;
     private readonly IReadOnlyList<ModelProviderRecord> _providers;
     private readonly bool _isRemoteHostProject;
+    private readonly bool _requireTunnelProvider;
     private readonly string _permissionId;
     private int _discoverGeneration;
     private bool _syncingSelection;
+    private bool _rebuildingModels;
 
     public AgentLaunchViewModel(
         AgentDefinition definition,
@@ -52,7 +55,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         string? preferredBackendRef = null,
         bool isRemoteHostProject = false,
         Action<PinnedLaunchPreset>? onPin = null,
-        Action? onOpenProviders = null)
+        Action? onOpenProviders = null,
+        bool requireTunnelProvider = false)
     {
         _definition = definition;
         _profile = profile;
@@ -63,6 +67,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         _accounts = accounts ?? [];
         _providers = compatibleProviders ?? [];
         _isRemoteHostProject = isRemoteHostProject;
+        _requireTunnelProvider = requireTunnelProvider;
         _onPin = onPin;
         _onOpenProviders = onOpenProviders;
 
@@ -123,11 +128,15 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         ?? PermissionLabel(_permissionId);
 
     public ObservableCollection<ModelOptionViewModel> Models { get; } = [];
+    public ObservableCollection<SearchableSelectTagChip> ModelProviderTags { get; } = [];
     public ObservableCollection<EffortChoiceViewModel> Efforts { get; } = [];
     public ObservableCollection<SelectOption> AccountOptions { get; } = [];
     public ObservableCollection<SelectOption> BackendOptions { get; } = [];
 
+    public bool HasModelProviderTags => ModelProviderTags.Count > 2;
+
     [ObservableProperty] public partial string ModelQuery { get; set; } = "";
+    [ObservableProperty] public partial string? SelectedModelTag { get; set; }
     [ObservableProperty] public partial string? SelectedModelId { get; set; }
     [ObservableProperty] public partial string SelectedEffortId { get; set; } = "";
     [ObservableProperty] public partial string? SelectedAccountId { get; set; }
@@ -140,6 +149,13 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     public bool IsTunnelSelected => SelectedBackendRef is not null && AgentBackendRefs.TryParseTunnel(SelectedBackendRef, out _);
 
     partial void OnModelQueryChanged(string value) => RebuildModels();
+    partial void OnSelectedModelTagChanged(string? value)
+    {
+        if (!_rebuildingModels)
+        {
+            RebuildModels();
+        }
+    }
 
     partial void OnSelectedModelIdChanged(string? value)
     {
@@ -208,6 +224,10 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
             var acc = _accounts.FirstOrDefault(a => a.Id == preferredAccountId) ?? _accounts[0];
             return AgentBackendRefs.Account(acc.Id);
         }
+        if (_isRemoteHostProject && _requireTunnelProvider && _providers.Count > 0)
+        {
+            return AgentBackendRefs.Tunnel(_providers[0].Id);
+        }
         return "";
     }
 
@@ -252,6 +272,9 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
 
     private void ApplyActiveBackendModels(bool allowDiscovery)
     {
+        _rebuildingModels = true;
+        SelectedModelTag = null;
+        _rebuildingModels = false;
         var provider = ActiveProvider();
         if (provider is not null)
         {
@@ -288,7 +311,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
 
     private void SelectModel(ModelOptionViewModel? option)
     {
-        if (option is null)
+        if (option is null || option.IsGroupHeader)
         {
             return;
         }
@@ -432,16 +455,24 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
 
         if (_isRemoteHostProject)
         {
-            BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal)));
+            var tunnelGroup = AppLangResources.Get(AppLangResourceKind.BackendRemoteTunnelGroup);
+            if (!_requireTunnelProvider)
+            {
+                BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal)));
+            }
             foreach (var provider in _providers)
             {
-                var tag = ProviderProtocolNames.DisplayLabel(provider.Protocol);
-                BackendOptions.Add(new SelectOption(
-                    AgentBackendRefs.Tunnel(provider.Id),
-                    $"⚡ {provider.Name} ({tag})"));
+                BackendOptions.Add(new SelectOption(AgentBackendRefs.Tunnel(provider.Id), $"⚡ {provider.Name}")
+                {
+                    Group = tunnelGroup,
+                    Meta = ProviderProtocolNames.DisplayLabel(provider.Protocol),
+                });
             }
             return;
         }
+
+        var accountsGroup = AppLangResources.Get(AppLangResourceKind.BackendAccountsGroup);
+        var providersGroup = AppLangResources.Get(AppLangResourceKind.BackendProvidersGroup);
 
         if (_accounts.Count > 0)
         {
@@ -450,58 +481,203 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
                 var label = account.IsDefaultOrigin && account.Label == "Default"
                     ? AppLangResources.Get(AppLangResourceKind.AccountDefaultName)
                     : account.Label;
-                if (!string.IsNullOrWhiteSpace(account.Identity))
+                BackendOptions.Add(new SelectOption(AgentBackendRefs.Account(account.Id), label)
                 {
-                    label = $"{label} ({account.Identity})";
-                }
-                BackendOptions.Add(new SelectOption(AgentBackendRefs.Account(account.Id), label));
+                    Group = accountsGroup,
+                    Meta = string.IsNullOrWhiteSpace(account.Identity) ? null : account.Identity,
+                });
             }
         }
         else
         {
-            BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.AgentDefault)));
+            BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.AgentDefault))
+            {
+                Group = accountsGroup,
+            });
         }
 
         foreach (var provider in _providers)
         {
-            var tag = ProviderProtocolNames.DisplayLabel(provider.Protocol);
-            BackendOptions.Add(new SelectOption(
-                AgentBackendRefs.Provider(provider.Id),
-                $"{provider.Name} ({tag})"));
+            BackendOptions.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), provider.Name)
+            {
+                Group = providersGroup,
+                Meta = ProviderProtocolNames.DisplayLabel(provider.Protocol),
+            });
         }
     }
 
+    private void SelectModelTag(string? tag)
+    {
+        SelectedModelTag = tag is not null && string.Equals(SelectedModelTag, tag, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : tag;
+    }
+
     private void RebuildModels()
+    {
+        if (_rebuildingModels)
+        {
+            return;
+        }
+        _rebuildingModels = true;
+        try
+        {
+            RebuildModelsCore();
+        }
+        finally
+        {
+            _rebuildingModels = false;
+        }
+    }
+
+    private void RebuildModelsCore()
     {
         Models.Clear();
         var query = ModelQuery.Trim();
         var language = AgentLanguage.Current;
         var activeProvider = ActiveProvider();
 
+        // Cluster models by provider tag in first-seen provider order so discovered third-party models keep priority
+        // while models from the same provider stay grouped together (#48).
+        var entries = new List<(int Index, AgentOption Option, string Label, string? Note, string? Tag)>(_known.Count);
+        var tagOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var tagCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var orderedTags = new List<string>();
+        var untaggedCount = 0;
+
+        for (var i = 0; i < _known.Count; i++)
+        {
+            var option = _known[i];
+            var label = option.LabelFor(language);
+            var note = option.NoteFor(language);
+            var tag = SearchableSelect.InferProviderTag(option.Id, label, activeProvider?.Name, note);
+            entries.Add((i, option, label, note, tag));
+
+            if (!string.IsNullOrWhiteSpace(tag))
+            {
+                if (tagCounts.TryGetValue(tag, out var c))
+                {
+                    tagCounts[tag] = c + 1;
+                }
+                else
+                {
+                    tagOrder[tag] = orderedTags.Count;
+                    tagCounts[tag] = 1;
+                    orderedTags.Add(tag);
+                }
+            }
+            else
+            {
+                untaggedCount++;
+            }
+        }
+
+        // Rebuild provider tag filter chips when 2+ providers are present
+        ModelProviderTags.Clear();
+        var distinctProviderCount = orderedTags.Count + (untaggedCount > 0 && orderedTags.Count > 0 ? 1 : 0);
+        var activeTag = SelectedModelTag;
+        if (distinctProviderCount >= 2)
+        {
+            if (activeTag is not null
+                && !string.Equals(activeTag, SearchableSelect.OtherTagKey, StringComparison.Ordinal)
+                && !tagCounts.ContainsKey(activeTag))
+            {
+                activeTag = null;
+                SelectedModelTag = null;
+            }
+
+            ModelProviderTags.Add(new SearchableSelectTagChip(
+                null,
+                PluginText.Get("全部", "All"),
+                entries.Count,
+                activeTag is null,
+                SelectModelTag));
+            foreach (var tag in orderedTags)
+            {
+                ModelProviderTags.Add(new SearchableSelectTagChip(
+                    tag,
+                    tag,
+                    tagCounts[tag],
+                    string.Equals(activeTag, tag, StringComparison.OrdinalIgnoreCase),
+                    SelectModelTag));
+            }
+            if (untaggedCount > 0)
+            {
+                ModelProviderTags.Add(new SearchableSelectTagChip(
+                    SearchableSelect.OtherTagKey,
+                    PluginText.Get("其他", "Other"),
+                    untaggedCount,
+                    string.Equals(activeTag, SearchableSelect.OtherTagKey, StringComparison.Ordinal),
+                    SelectModelTag));
+            }
+        }
+        else if (activeTag is not null)
+        {
+            activeTag = null;
+            SelectedModelTag = null;
+        }
+        OnPropertyChanged(nameof(HasModelProviderTags));
+
+        if (orderedTags.Count >= 2)
+        {
+            entries.Sort((a, b) =>
+            {
+                var aOrder = !string.IsNullOrWhiteSpace(a.Tag) && tagOrder.TryGetValue(a.Tag, out var ao) ? ao : int.MaxValue;
+                var bOrder = !string.IsNullOrWhiteSpace(b.Tag) && tagOrder.TryGetValue(b.Tag, out var bo) ? bo : int.MaxValue;
+                var cmp = aOrder.CompareTo(bOrder);
+                return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+            });
+        }
+
         Models.Add(new ModelOptionViewModel(null, AppLangResources.Get(AppLangResourceKind.AgentDefault), select: SelectModel)
         {
             IsSelected = SelectedModelId is null,
         });
-        foreach (var option in _known)
+
+        var showInlineTagBadge = distinctProviderCount >= 2 && activeTag is null;
+        foreach (var entry in entries)
         {
+            if (activeTag is not null)
+            {
+                if (string.Equals(activeTag, SearchableSelect.OtherTagKey, StringComparison.Ordinal))
+                {
+                    if (!string.IsNullOrWhiteSpace(entry.Tag)) continue;
+                }
+                else if (!string.Equals(entry.Tag, activeTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
             if (query.Length > 0
-                && !option.LabelFor(language).Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !option.Id.Contains(query, StringComparison.OrdinalIgnoreCase))
+                && !entry.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !entry.Option.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !(entry.Tag?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
             {
                 continue;
             }
-            var label = option.LabelFor(language);
-            var note = option.NoteFor(language);
-            var iconKey = ModelIcons.KeyFor(option.Id, label, note, _definition.Id);
-            Models.Add(new ModelOptionViewModel(option.Id, label, note, select: SelectModel, iconKey: iconKey)
+            var iconKey = ModelIcons.KeyFor(entry.Option.Id, entry.Label, entry.Note, _definition.Id);
+            var badge = showInlineTagBadge
+                && !string.IsNullOrWhiteSpace(entry.Tag)
+                && !entry.Label.Contains($"· {entry.Tag}", StringComparison.OrdinalIgnoreCase)
+                    ? entry.Tag
+                    : null;
+            Models.Add(new ModelOptionViewModel(
+                entry.Option.Id,
+                entry.Label,
+                entry.Note,
+                select: SelectModel,
+                iconKey: iconKey,
+                sourceBadge: badge)
             {
-                IsSelected = option.Id == SelectedModelId,
+                IsSelected = entry.Option.Id == SelectedModelId,
             });
         }
 
-        // Cross-provider model search: when user types a query, also match models from other compatible providers.
+        // Cross-provider model search: when user types a query, also match models from other compatible providers under a group header.
         if (query.Length > 0 && _providers.Count > 0)
         {
+            var crossMatches = new List<ModelOptionViewModel>();
             foreach (var other in _providers)
             {
                 if (activeProvider is not null && other.Id == activeProvider.Id) continue;
@@ -518,7 +694,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
                         continue;
                     }
                     var iconKey = ModelIcons.KeyFor(spec.Id, display, null, _definition.Id);
-                    Models.Add(new ModelOptionViewModel(
+                    crossMatches.Add(new ModelOptionViewModel(
                         spec.Id,
                         display,
                         note: null,
@@ -526,6 +702,17 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
                         iconKey: iconKey,
                         switchBackendRef: targetRef,
                         sourceBadge: badge));
+                }
+            }
+            if (crossMatches.Count > 0)
+            {
+                Models.Add(new ModelOptionViewModel(
+                    null,
+                    AppLangResources.Get(AppLangResourceKind.BackendOtherProvidersGroup),
+                    isGroupHeader: true));
+                foreach (var match in crossMatches)
+                {
+                    Models.Add(match);
                 }
             }
         }

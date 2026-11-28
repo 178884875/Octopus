@@ -7,36 +7,49 @@
              xmlns:vm="using:Octopus.App.Workspace"
              x:Class="Octopus.App.Workspace.WorkspaceView"
              x:DataType="vm:WorkspaceViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border#NonDockTopChrome">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border#NonDockTopChrome.tinted">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+    </UserControl.Styles>
     <Grid Background="{arc:ArcDesignTokenResource Background}">
         <ContentControl Content="{Binding CurrentLayout}" IsVisible="{Binding ShowDockLayout}"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-        <Panel IsVisible="{Binding IsGroupRoomActive}">
-            <grp:BotGroupRoomView DataContext="{Binding GroupRoom}" />
-        </Panel>
-        <Panel IsVisible="{Binding ShowNoProjectEmpty}">
-            <vm:NoProjectView DataContext="{Binding EmptyState}" />
-        </Panel>
-        <!-- Dedicated Bot empty workspace (independent of Projects) -->
-        <StackPanel IsVisible="{Binding ShowNoBotEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                    Margin="24" MaxWidth="360" Spacing="10">
-            <Border Width="56" Height="56" CornerRadius="16" HorizontalAlignment="Center"
-                    Background="{arc:ArcDesignTokenResource AccentSubtle}">
-                <lucide:LucideIcon Kind="Bot" Size="28" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
-            <TextBlock Classes="body" Margin="0,6,0,0" HorizontalAlignment="Center"
-                       FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold"
-                       Text="{l:AppLangResource BotEmptyTitle}" />
-            <TextBlock FontSize="{arc:ArcDesignTokenResource TypeSM}" TextWrapping="Wrap"
-                       TextAlignment="Center" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                       Text="{l:AppLangResource BotEmptyDescription}" />
-            <arc:Button Margin="0,12,0,0" HorizontalAlignment="Center" Variant="Primary"
-                        Command="{Binding NewBotCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <lucide:LucideIcon Kind="Plus" Size="14" VerticalAlignment="Center" />
-                    <TextBlock Text="{l:AppLangResource BotNewButton}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </StackPanel>
-            </arc:Button>
-        </StackPanel>
+        <Grid x:Name="NonDockHost" RowDefinitions="Auto,*" IsVisible="{Binding !ShowDockLayout}">
+            <!-- Reserves top chrome room for floating CollapsedLead / TopRight controls on non-dock views (#47). -->
+            <Border x:Name="NonDockTopChrome" Grid.Row="0" Height="{DynamicResource OctopusTopRowHeight}"
+                    IsVisible="False" IsHitTestVisible="False" />
+            <Panel Grid.Row="1" IsVisible="{Binding IsGroupRoomActive}">
+                <grp:BotGroupRoomView DataContext="{Binding GroupRoom}" />
+            </Panel>
+            <Panel Grid.Row="1" IsVisible="{Binding ShowNoProjectEmpty}">
+                <vm:NoProjectView DataContext="{Binding EmptyState}" />
+            </Panel>
+            <!-- Dedicated Bot empty workspace (independent of Projects) -->
+            <StackPanel Grid.Row="1" IsVisible="{Binding ShowNoBotEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Margin="24" MaxWidth="360" Spacing="10">
+                <Border Width="56" Height="56" CornerRadius="16" HorizontalAlignment="Center"
+                        Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                    <lucide:LucideIcon Kind="Bot" Size="28" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Classes="body" Margin="0,6,0,0" HorizontalAlignment="Center"
+                           FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold"
+                           Text="{l:AppLangResource BotEmptyTitle}" />
+                <TextBlock FontSize="{arc:ArcDesignTokenResource TypeSM}" TextWrapping="Wrap"
+                           TextAlignment="Center" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                           Text="{l:AppLangResource BotEmptyDescription}" />
+                <arc:Button Margin="0,12,0,0" HorizontalAlignment="Center" Variant="Primary"
+                            Command="{Binding NewBotCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Plus" Size="14" VerticalAlignment="Center" />
+                        <TextBlock Text="{l:AppLangResource BotNewButton}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </StackPanel>
+        </Grid>
     </Grid>
 </UserControl>

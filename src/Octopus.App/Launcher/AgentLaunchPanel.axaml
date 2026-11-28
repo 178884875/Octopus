@@ -7,6 +7,44 @@
              xmlns:vm="using:Octopus.App.Launcher"
              x:Class="Octopus.App.Launcher.AgentLaunchPanel"
              x:DataType="vm:AgentLaunchViewModel">
+    <UserControl.Styles>
+        <Style Selector="Button.launcher-tag-chip">
+            <Setter Property="Height" Value="20" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Chip"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Chip">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            </Style>
+            <Style Selector="^.selected">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+            </Style>
+        </Style>
+    </UserControl.Styles>
+
     <StackPanel Spacing="0">
         <!-- Scheme C: unified Source selector (Accounts / Managed Providers / Local Tunnel) sits at the TOP -->
         <StackPanel Margin="8,8,8,2" Spacing="4" IsVisible="{Binding HasBackends}">
@@ -19,12 +57,12 @@
                             Command="{Binding OpenProvidersCommand}"
                             Content="{l:AppLangResource ProvidersManageMenu}" />
             </Grid>
-            <arc:Select AutoScrollToSelectedItem="False"
-                        Size="Small"
-                        HorizontalAlignment="Stretch"
-                        AutomationProperties.Name="{l:AppLangResource BackendSourceLabel}"
-                        ItemsSource="{Binding BackendOptions}"
-                        SelectedValue="{Binding SelectedBackendRef, Mode=TwoWay}" />
+            <common:SearchableSelect HorizontalAlignment="Stretch"
+                                     EnableSearch="True"
+                                     GroupByTag="True"
+                                     AutomationProperties.Name="{l:AppLangResource BackendSourceLabel}"
+                                     ItemsSource="{Binding BackendOptions}"
+                                     SelectedValue="{Binding SelectedBackendRef, Mode=TwoWay}" />
             <Border Padding="6,3"
                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                     Background="{arc:ArcDesignTokenResource AccentSubtle}"
@@ -42,7 +80,30 @@
                              Label="{l:AppLangResource SearchModels}"
                              Placeholder="{l:AppLangResource SearchModels}"
                              Text="{Binding ModelQuery, Mode=TwoWay}" x:Name="ModelSearch" />
-            <arc:ScrollArea MaxHeight="176" Margin="4,0,4,4">
+            <!-- Clickable provider tag filter chips (#48) -->
+            <Border IsVisible="{Binding HasModelProviderTags}" Margin="6,0,6,4">
+                <ItemsControl ItemsSource="{Binding ModelProviderTags}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="common:SearchableSelectTagChip">
+                            <Button Classes="launcher-tag-chip"
+                                    Classes.selected="{Binding IsSelected}"
+                                    Command="{Binding PickCommand}"
+                                    AutomationProperties.Name="{Binding Label}">
+                                <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Label}" FontSize="10.5" FontWeight="Medium" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding CountText}" IsVisible="{Binding HasCount}" FontSize="9.5" Opacity="0.72" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+            <arc:ScrollArea MaxHeight="220" Margin="4,0,4,4">
                 <ItemsControl ItemsSource="{Binding Models}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -51,28 +112,41 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:ModelOptionViewModel">
-                            <Button Classes="row" Height="{DynamicResource OctopusLauncherModelRowHeight}" Command="{Binding SelectCommand}"
-                                    AutomationProperties.Name="{Binding Label}">
-                                <Grid ColumnDefinitions="Auto,*,Auto,Auto,20" ColumnSpacing="6" Margin="8,0,4,0">
-                                    <common:ModelIconView Grid.Column="0" IconKey="{Binding IconKey}" Size="14" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{Binding Label}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <Border Grid.Column="2"
-                                            IsVisible="{Binding HasSourceBadge}"
-                                            VerticalAlignment="Center"
-                                            Padding="5,1"
-                                            CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}">
-                                        <TextBlock FontSize="10"
-                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                   Text="{Binding SourceBadge}" />
-                                    </Border>
-                                    <TextBlock Grid.Column="3" Classes="hint" VerticalAlignment="Center"
-                                               Text="{Binding Note}" TextTrimming="CharacterEllipsis" MaxWidth="96" />
-                                    <lucide:LucideIcon Grid.Column="4" Kind="Check" Size="14" HorizontalAlignment="Right"
-                                                       IsVisible="{Binding IsSelected}" />
-                                </Grid>
-                            </Button>
+                            <Panel>
+                                <!-- Cross-provider group header row -->
+                                <StackPanel IsVisible="{Binding IsGroupHeader}" Margin="4,6,4,2" Spacing="4">
+                                    <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                    <TextBlock Classes="hint" FontSize="11" Margin="4,0" Text="{Binding Label}" />
+                                </StackPanel>
+                                <!-- Selectable model row -->
+                                <Button Classes="row" IsVisible="{Binding IsSelectable}"
+                                        MinHeight="{DynamicResource OctopusLauncherModelRowHeight}"
+                                        Padding="0,3"
+                                        Command="{Binding SelectCommand}"
+                                        AutomationProperties.Name="{Binding Label}"
+                                        ToolTip.Tip="{Binding Label}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,18" ColumnSpacing="6" Margin="8,0,4,0">
+                                        <common:ModelIconView Grid.Column="0" IconKey="{Binding IconKey}" Size="14" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{Binding Label}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <Border Grid.Column="2"
+                                                IsVisible="{Binding HasSourceBadge}"
+                                                VerticalAlignment="Center"
+                                                Padding="5,1"
+                                                CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                            <TextBlock FontSize="10"
+                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                       Text="{Binding SourceBadge}" />
+                                        </Border>
+                                        <TextBlock Grid.Column="3" Classes="hint" VerticalAlignment="Center"
+                                                   IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                                   Text="{Binding Note}" TextTrimming="CharacterEllipsis" MaxWidth="88" />
+                                        <lucide:LucideIcon Grid.Column="4" Kind="Check" Size="14" HorizontalAlignment="Right"
+                                                           IsVisible="{Binding IsSelected}" />
+                                    </Grid>
+                                </Button>
+                            </Panel>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

@@ -14,7 +14,12 @@
                 <Grid x:Name="Folder" Width="{DynamicResource OctopusProjectSlotSize}" Height="{DynamicResource OctopusProjectSlotSize}" HorizontalAlignment="Center" VerticalAlignment="Top">
                     <Border x:Name="FolderDropMark" IsVisible="False" Background="{arc:ArcDesignTokenResource Accent}" Opacity="0.22"
                             CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}" />
-                    <Border IsVisible="{Binding HasCurrent}" BorderThickness="2"
+                    <!-- Resting 1px border so every closed project group stands out cleanly on the rail. -->
+                    <Border x:Name="FolderFrameBorder" IsVisible="{Binding !HasCurrent}" IsHitTestVisible="False"
+                            BorderThickness="1"
+                            BorderBrush="{Binding FolderBorder}"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}" />
+                    <Border IsVisible="{Binding HasCurrent}" IsHitTestVisible="False" BorderThickness="2"
                             BorderBrush="{arc:ArcDesignTokenResource Accent}"
                             CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}" />
                     <Button x:Name="FolderButton" Classes="chip" Width="{DynamicResource OctopusProjectChipSize}" Height="{DynamicResource OctopusProjectChipSize}" Command="{Binding ToggleCommand}"
@@ -65,7 +70,7 @@
 
                 <!-- Open: the projects in a tinted capsule; the folder icon on top closes it. -->
                 <Panel x:Name="Capsule" Width="{DynamicResource OctopusGroupCapsuleWidth}" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <Border CornerRadius="12" Background="{Binding CapsuleBackground}"
+                    <Border x:Name="CapsuleFrameBorder" CornerRadius="12" Background="{Binding CapsuleBackground}"
                             BorderBrush="{Binding CapsuleBorder}" BorderThickness="1" />
                     <Border x:Name="CapsuleDropMark" IsVisible="False" CornerRadius="12" BorderThickness="2"
                             BorderBrush="{arc:ArcDesignTokenResource Accent}" />

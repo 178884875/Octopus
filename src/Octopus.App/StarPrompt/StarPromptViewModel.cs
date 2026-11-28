@@ -38,6 +38,7 @@ public sealed partial class StarPromptViewModel : ObservableObject, IDisposable
     private bool _started;
     private bool _shownInThisRun;
     private bool _isSettingsOpen;
+    private bool _isExternalPromptOpen;
     private bool _isWindowActive = true;
     private double _windowWidth = 1280;
     private bool _disposed;
@@ -141,6 +142,14 @@ public sealed partial class StarPromptViewModel : ObservableObject, IDisposable
     {
         if (_disposed || _isSettingsOpen == open) return;
         _isSettingsOpen = open;
+        if (open) YieldToConflict();
+    }
+
+    /// <summary>Tracks whether another bottom-right prompt (such as the CoWork bind reminder) is currently visible.</summary>
+    public void SetExternalPromptOpen(bool open)
+    {
+        if (_disposed || _isExternalPromptOpen == open) return;
+        _isExternalPromptOpen = open;
         if (open) YieldToConflict();
     }
 
@@ -352,6 +361,7 @@ public sealed partial class StarPromptViewModel : ObservableObject, IDisposable
         if (_updateCard.IsOpen) return false;
         if (_account.IsSignInDialogOpen) return false;
         if (_isSettingsOpen) return false;
+        if (_isExternalPromptOpen) return false;
         if (!_isWindowActive) return false;
         if (_windowWidth < _options.MinWindowWidth) return false;
 

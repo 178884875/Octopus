@@ -12,9 +12,11 @@ public sealed class HostFolderBrowser(
     RemoteClientRuntime runtime,
     string hostId,
     string hostDisplayName,
-    string unsupportedMessage) : IFolderBrowser
+    string unsupportedMessage,
+    bool isCloud = false) : IFolderBrowser
 {
     private static readonly TimeSpan CallLimit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan CloudCallLimit = TimeSpan.FromSeconds(65);
     private IReadOnlyList<FolderBrowseProject>? _projects;
 
     public string HostDisplayName { get; } = hostDisplayName;
@@ -61,10 +63,12 @@ public sealed class HostFolderBrowser(
     private async Task<T> RunAsync<T>(Func<RemoteHostClient, Task<T>> action, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        linked.CancelAfter(CallLimit);
+        linked.CancelAfter(isCloud ? CloudCallLimit : CallLimit);
         try
         {
-            var client = await runtime.ConnectAsync(hostId).WaitAsync(linked.Token).ConfigureAwait(false);
+            var client = isCloud || runtime.Hosts.Find(hostId) is null
+                ? await runtime.ConnectCloudAsync(hostId, linked.Token).ConfigureAwait(false)
+                : await runtime.ConnectAsync(hostId).WaitAsync(linked.Token).ConfigureAwait(false);
             return await action(client).WaitAsync(linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

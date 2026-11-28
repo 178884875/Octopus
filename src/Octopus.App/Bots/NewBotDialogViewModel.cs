@@ -4,7 +4,9 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
+using Octopus.Agents.Providers;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.App.Settings;
@@ -55,6 +57,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     private readonly IPickerService? _pickers;
     private readonly IProjectIconStore? _icons;
     private readonly IModelDiscovery? _modelDiscovery;
+    private readonly IModelProviderService? _providers;
     private readonly Dictionary<string, IReadOnlyList<AgentOption>> _discoveredModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _draftId = Guid.NewGuid().ToString("N");
     private readonly List<string> _createdImages = [];
@@ -74,7 +77,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         RemoteHostConnections? remoteHosts = null,
         IPickerService? pickers = null,
         IProjectIconStore? icons = null,
-        IModelDiscovery? modelDiscovery = null)
+        IModelDiscovery? modelDiscovery = null,
+        IModelProviderService? providers = null)
     {
         _catalog = catalog;
         _scanner = scanner;
@@ -83,6 +87,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         _pickers = pickers;
         _icons = icons;
         _modelDiscovery = modelDiscovery;
+        _providers = providers ?? TryResolveProviders();
 
         _selectedTemplate = BotCatalog.FindTemplate(initialTemplateId);
         SelectedColor = _selectedTemplate.Color;
@@ -249,9 +254,12 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
         var profile = definition is null ? null : _settings.Current.Agents.ProfileOf(definition.Id);
         var discovered = definition is not null && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
+        var compatibleProviders = definition is not null && _providers is not null && IsLocalHostKey(SelectedHostKey)
+            ? _providers.ListCompatibleProviders(definition)
+            : null;
         var currentModel = resetSelection ? null : SelectedModelId;
 
-        var options = BuildModelSelectOptions(definition, profile, discovered, currentModel);
+        var options = BuildModelSelectOptions(definition, profile, discovered, currentModel, compatibleProviders);
         ModelOptions = options;
         if (options.Count == 0 || resetSelection)
         {
@@ -344,7 +352,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         AgentDefinition? definition,
         AgentProfile? profile,
         IReadOnlyList<AgentOption>? discovered,
-        string? currentModel)
+        string? currentModel,
+        IReadOnlyList<ModelProviderRecord>? compatibleProviders = null)
     {
         if (definition?.Capabilities.Model is not { } modelCap)
         {
@@ -356,46 +365,113 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         {
             new("", AppLangResources.Get(AppLangResourceKind.BotSettingsModelFollowAgent)),
         };
+        var collected = new List<(int Order, SelectOption Option)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var order = 0;
+
+        void AddModel(string id, string label, string? providerTag, string? meta = null)
+        {
+            var trimmedId = id.Trim();
+            if (trimmedId.Length == 0 || !seen.Add(trimmedId))
+            {
+                return;
+            }
+            var trimmedLabel = string.IsNullOrWhiteSpace(label) ? trimmedId : label.Trim();
+            var resolvedTag = SearchableSelect.InferProviderTag(trimmedId, trimmedLabel, providerTag, meta)
+                ?? definition.Name;
+            var keywords = resolvedTag is not null
+                ? $"{resolvedTag} {trimmedId} {trimmedLabel}"
+                : $"{trimmedId} {trimmedLabel}";
+            collected.Add((order++, new SelectOption(trimmedId, trimmedLabel)
+            {
+                Group = resolvedTag,
+                Meta = !string.IsNullOrWhiteSpace(meta) ? meta.Trim()
+                    : (!string.Equals(trimmedLabel, trimmedId, StringComparison.OrdinalIgnoreCase) ? trimmedId : null),
+                Keywords = keywords,
+            }));
+        }
+
+        if (compatibleProviders is not null)
+        {
+            foreach (var provider in compatibleProviders)
+            {
+                if (!provider.Enabled) continue;
+                foreach (var spec in provider.Models)
+                {
+                    if (!spec.Enabled || string.IsNullOrWhiteSpace(spec.Id)) continue;
+                    var tierMeta = spec.Tier != ModelSlotTier.None ? spec.Tier.ToString() : null;
+                    AddModel(spec.Id, spec.EffectiveLabel, provider.Name, tierMeta);
+                }
+            }
+        }
 
         if (discovered is not null)
         {
             foreach (var opt in discovered)
             {
-                if (!string.IsNullOrWhiteSpace(opt.Id) && seen.Add(opt.Id))
+                if (!string.IsNullOrWhiteSpace(opt.Id))
                 {
-                    options.Add(new SelectOption(opt.Id, opt.LabelFor(language)));
+                    AddModel(opt.Id, opt.LabelFor(language), null, opt.NoteFor(language));
                 }
             }
         }
 
         foreach (var opt in modelCap.Options)
         {
-            if (!string.IsNullOrWhiteSpace(opt.Id) && seen.Add(opt.Id))
+            if (!string.IsNullOrWhiteSpace(opt.Id))
             {
-                options.Add(new SelectOption(opt.Id, opt.LabelFor(language)));
+                AddModel(opt.Id, opt.LabelFor(language), null, opt.NoteFor(language));
             }
         }
 
         if (!string.IsNullOrWhiteSpace(profile?.Model))
         {
             var profileModel = profile.Model.Trim();
-            if (seen.Add(profileModel))
-            {
-                options.Add(new SelectOption(profileModel, profileModel));
-            }
+            AddModel(profileModel, profileModel, null);
         }
 
         if (!string.IsNullOrWhiteSpace(currentModel))
         {
             var savedModel = currentModel.Trim();
-            if (seen.Add(savedModel))
+            AddModel(savedModel, savedModel, null);
+        }
+
+        // Default sort by Provider Tag (Issue #48), preserving priority order within each provider.
+        collected.Sort((a, b) =>
+        {
+            var aHas = !string.IsNullOrWhiteSpace(a.Option.Group);
+            var bHas = !string.IsNullOrWhiteSpace(b.Option.Group);
+            if (aHas != bHas) return aHas ? -1 : 1;
+            if (aHas && bHas)
             {
-                options.Add(new SelectOption(savedModel, savedModel));
+                var cmp = StringComparer.OrdinalIgnoreCase.Compare(a.Option.Group, b.Option.Group);
+                if (cmp != 0) return cmp;
             }
+            return a.Order.CompareTo(b.Order);
+        });
+
+        foreach (var entry in collected)
+        {
+            options.Add(entry.Option);
         }
 
         return options;
+    }
+
+    internal static bool IsLocalHostKey(string? hostDeviceKey) =>
+        string.IsNullOrWhiteSpace(hostDeviceKey)
+        || string.Equals(hostDeviceKey, "local", StringComparison.OrdinalIgnoreCase);
+
+    private static IModelProviderService? TryResolveProviders()
+    {
+        try
+        {
+            return AppHost.Services.GetService(typeof(IModelProviderService)) as IModelProviderService;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     internal static bool CanDiscoverModels(

@@ -53,7 +53,7 @@ public partial class ProjectChipView : UserControl
             Children = agent.Options.Select((opt, idx) => new MenuFactory.Entry(
                 opt.Label,
                 chip.SetAgentAccountCommand,
-                SeparatorBefore: idx == 1)
+                SeparatorBefore: opt.SeparatorBefore || idx == 1)
             {
                 CommandParameter = new ProjectAgentAccountSelection(agent.AgentId, opt.AccountId),
                 IsChecked = opt.IsChecked,

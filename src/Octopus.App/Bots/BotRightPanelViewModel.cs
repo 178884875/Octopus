@@ -4,6 +4,7 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
+using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.Common;
 using Octopus.App.Explorer.Files;
@@ -405,6 +406,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private readonly IAgentScanner? _scanner;
     private readonly ISettingsStore? _settings;
     private readonly IModelDiscovery? _modelDiscovery;
+    private readonly IModelProviderService? _providers;
     private readonly Dictionary<string, IReadOnlyList<AgentOption>> _discoveredModels = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _modelDiscoveryCts;
     private string? _modelDiscoveryKey;
@@ -425,7 +427,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         IAgentScanner? scanner = null,
         ISettingsStore? settings = null,
         BotScheduler? scheduler = null,
-        IModelDiscovery? modelDiscovery = null)
+        IModelDiscovery? modelDiscovery = null,
+        IModelProviderService? providers = null)
     {
         _bots = bots;
         _scheduler = scheduler;
@@ -439,12 +442,14 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _scanner = scanner;
         _settings = settings;
         _modelDiscovery = modelDiscovery;
+        _providers = providers;
 
         Files.OpenRequested += (_, path) => OpenBotFile(path);
         Search.OpenRequested += (_, path) => OpenBotFile(path);
 
         _bots.Changed += OnBotsChanged;
         _activity?.Changed += (_, _) => UiContext.Run(RefreshStatusAndChats);
+        _providers?.Changed += OnProvidersChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
         BuildStaleDayOptions();
@@ -487,10 +492,30 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         Refresh();
     });
 
+    private void OnProvidersChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        if (_disposed || _bots.CurrentBot is not { } bot)
+        {
+            return;
+        }
+        var wasHydrating = _hydrating;
+        _hydrating = true;
+        try
+        {
+            BuildModelOptions(bot.AgentId, bot.Model);
+            SelectedModelId = HasModelOptions ? (bot.Model ?? "") : "";
+        }
+        finally
+        {
+            _hydrating = wasHydrating;
+        }
+    });
+
     public void Dispose()
     {
         _disposed = true;
         _bots.Changed -= OnBotsChanged;
+        _providers?.Changed -= OnProvidersChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         CancelModelDiscovery();
     }
@@ -760,11 +785,19 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
         var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
         var discovered = definition is not null && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
-        var next = NewBotDialogViewModel.BuildModelSelectOptions(definition, profile, discovered, currentModel);
+        var hostKey = _bots.CurrentBot?.HostDeviceKey;
+        var compatibleProviders = definition is not null && _providers is not null && NewBotDialogViewModel.IsLocalHostKey(hostKey)
+            ? _providers.ListCompatibleProviders(definition)
+            : null;
+        var next = NewBotDialogViewModel.BuildModelSelectOptions(definition, profile, discovered, currentModel, compatibleProviders);
 
         HasModelOptions = next.Count > 0;
         if (ModelOptions.Count == next.Count
-            && !ModelOptions.Where((opt, i) => !Equals(opt.Value, next[i].Value) || opt.Label != next[i].Label).Any())
+            && !ModelOptions.Where((opt, i) =>
+                !Equals(opt.Value, next[i].Value)
+                || opt.Label != next[i].Label
+                || opt.Group != next[i].Group
+                || opt.Meta != next[i].Meta).Any())
         {
             return;
         }
