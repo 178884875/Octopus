@@ -6,7 +6,17 @@ namespace Octopus.Agents.Providers;
 /// <summary>Result of testing connectivity against a managed provider endpoint.</summary>
 public sealed record ProviderTestResult(bool Succeeded, int LatencyMs, string? ErrorMessage = null, int? DiscoveredModelCount = null);
 
-/// <summary>One built-in quick preset template shown in the "Model Providers" settings page (Scheme B).</summary>
+/// <summary>Logical grouping for built-in provider templates in the Add Provider gallery.</summary>
+public enum ProviderPresetCategory
+{
+    Domestic,
+    Official,
+    Gateway,
+    Local,
+    Custom,
+}
+
+/// <summary>One built-in provider template shown in the "Add Provider" template gallery (Settings Scheme B).</summary>
 public sealed record ProviderPreset(
     string Id,
     string Name,
@@ -14,7 +24,16 @@ public sealed record ProviderPreset(
     ProviderProtocol Protocol,
     string BaseUrl,
     string? AuthEnvPreference,
-    IReadOnlyList<ManagedModelSpec> DefaultModels);
+    IReadOnlyList<ManagedModelSpec> DefaultModels,
+    ProviderPresetCategory Category = ProviderPresetCategory.Custom,
+    string Badge = "AI",
+    string AccentHex = "#5b5bd6",
+    string Description = "",
+    string DescriptionZh = "",
+    bool IsFeatured = false,
+    bool RequiresApiKey = true,
+    string KeyPlaceholder = "sk-...",
+    string? DocsUrl = null);
 
 /// <summary>Output of materializing a managed provider (or remote tunnel descriptor) for a specific agent CLI.</summary>
 public sealed record ProviderMaterialization(

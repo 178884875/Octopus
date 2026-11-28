@@ -221,6 +221,7 @@ public static class ThirdPartyModelDiscovery
             var id = TryStr(item, "id") ?? TryStr(item, "model");
             if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
             var label = TryStr(item, "displayName") ?? TryStr(item, "name");
+            if (!ModelCapabilityFilter.IsChatCapable(id, label, item)) continue;
             var desc = TryStr(item, "description");
             list.Add(new AgentOption
             {
@@ -251,6 +252,7 @@ public static class ThirdPartyModelDiscovery
                 var id = TryStr(item, "slug") ?? TryStr(item, "id") ?? TryStr(item, "model");
                 if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
                 var label = TryStr(item, "display_name") ?? TryStr(item, "displayName") ?? TryStr(item, "name");
+                if (!ModelCapabilityFilter.IsChatCapable(id, label, item)) continue;
                 var desc = TryStr(item, "description");
                 var priority = item.TryGetProperty("priority", out var pEl) && pEl.TryGetInt32(out var p) ? p : int.MaxValue;
                 entries.Add((priority, index, new AgentOption
@@ -280,6 +282,7 @@ public static class ThirdPartyModelDiscovery
                 var id = TryStr(item, "id") ?? TryStr(item, "model") ?? TryStr(item, "slug");
                 if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
                 var label = TryStr(item, "display_name") ?? TryStr(item, "displayName") ?? TryStr(item, "name");
+                if (!ModelCapabilityFilter.IsChatCapable(id, label, item)) continue;
                 var ownedBy = TryStr(item, "owned_by");
                 var note = !string.IsNullOrWhiteSpace(ownedBy)
                     && !string.Equals(ownedBy, "system", StringComparison.OrdinalIgnoreCase)

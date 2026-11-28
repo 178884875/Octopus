@@ -1,4 +1,51 @@
+using Octopus.Core.Agents;
+
 namespace Octopus.Core.Bots;
+
+/// <summary>Work / permission mode overrides applied to all member sessions in a Bot Group.</summary>
+public static class BotGroupPermissionModes
+{
+    /// <summary>Auto-approve tool calls and file edits across member sessions.</summary>
+    public const string Auto = "auto";
+    /// <summary>Auto-approve file reads and edits; ask before running shell commands.</summary>
+    public const string AcceptEdits = "accept_edits";
+    /// <summary>Ask the owner before every tool action.</summary>
+    public const string Ask = "ask";
+    /// <summary>Read-only / plan mode without mutating files.</summary>
+    public const string ReadOnly = "read_only";
+
+    /// <summary>Normalizes persisted or user-supplied values; returns <c>null</c> for default (follow each bot's own setting).</summary>
+    public static string? Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+        return value.Trim().ToLowerInvariant() switch
+        {
+            "auto" or "auto_approve" or "autoapprove" or "full" or "full_access" or "fullaccess" or "bypass" => Auto,
+            "accept_edits" or "acceptedits" => AcceptEdits,
+            "ask" => Ask,
+            "read_only" or "readonly" or "plan" => ReadOnly,
+            "default" or "same_as_chat" or "follow_bot" or "inherit" => null,
+            _ => null,
+        };
+    }
+
+    /// <summary>Resolves the effective ACP <see cref="PermissionModes"/> id from the group override (or fallback bot setting).</summary>
+    public static string? ToAgentPermissionMode(string? groupPermissionMode, string? botPermissionMode = null)
+    {
+        var effective = Normalize(groupPermissionMode) ?? Normalize(botPermissionMode);
+        return effective switch
+        {
+            Auto => PermissionModes.Full,
+            AcceptEdits => PermissionModes.AcceptEdits,
+            Ask => PermissionModes.Default,
+            ReadOnly => PermissionModes.Plan,
+            _ => null,
+        };
+    }
+}
 
 public enum BotGroupReplyModeKind
 {
@@ -61,6 +108,8 @@ public sealed class BotGroupDefinition
     public BotGroupReplyMode ReplyMode { get; set; } = new();
     /// <summary>Maximum automatic bot-to-bot @mention handoff hops per owner request before pausing for confirmation.</summary>
     public int MaxHops { get; set; } = DefaultMaxHops;
+    /// <summary>Optional work / permission mode override for all members (<c>auto</c>, <c>accept_edits</c>, <c>ask</c>, <c>read_only</c>); <c>null</c> follows each bot's own setting.</summary>
+    public string? PermissionMode { get; set; }
     public List<BotGroupMember> Members { get; set; } = [];
     public List<string> FormerChatIds { get; set; } = [];
     public List<BotGroupThread> Threads { get; set; } = [];
@@ -89,6 +138,16 @@ public enum BotGroupTurnStatus
     Failed
 }
 
+/// <summary>A file created, modified, deleted, or moved by a member bot during a group turn.</summary>
+public sealed class BotGroupFileChange
+{
+    public string Path { get; set; } = "";
+    /// <summary>Change kind: <c>edit</c>, <c>create</c>, <c>delete</c>, or <c>move</c>.</summary>
+    public string Kind { get; set; } = "edit";
+    public int AddedLines { get; set; }
+    public int RemovedLines { get; set; }
+}
+
 /// <summary>One bot turn triggered by a <see cref="BotGroupMessage"/>.</summary>
 public sealed class BotGroupTurn
 {
@@ -105,6 +164,8 @@ public sealed class BotGroupTurn
     public string? Error { get; set; }
     /// <summary>Member bot ids woken via @mention handoff from this turn. Non-null means settled (never re-fired on replay).</summary>
     public List<string>? HandedOff { get; set; }
+    /// <summary>Files created, modified, moved, or deleted during this turn; null when none were recorded.</summary>
+    public List<BotGroupFileChange>? ImpactedFiles { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
 }

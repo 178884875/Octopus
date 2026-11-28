@@ -424,6 +424,7 @@ public sealed class ModelProviderService : IModelProviderService
                 var id = rawName.StartsWith("models/", StringComparison.Ordinal) ? rawName["models/".Length..] : rawName;
                 if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
                 var display = item.TryGetProperty("displayName", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
+                if (!ModelCapabilityFilter.IsChatCapable(id, display, item)) continue;
                 list.Add(new ManagedModelSpec
                 {
                     Id = id,

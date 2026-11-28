@@ -80,4 +80,56 @@ public class StarPromptStorageTests
             try { dir.Delete(true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public void CoWorkPromptSettingsRoundTripAndNormalize()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-cowork-storage-");
+        try
+        {
+            var paths = new TestPaths(dir.FullName);
+            var path = Path.Combine(dir.FullName, "settings.json");
+            var snoozeUntil = new DateTimeOffset(2026, 12, 6, 10, 0, 0, TimeSpan.Zero);
+
+            using (var store = new JsonSettingsStore(paths))
+            {
+                store.Update(s =>
+                {
+                    s.CoWorkPrompt.AccountId = "acct-42";
+                    s.CoWorkPrompt.PromptCount = 2;
+                    s.CoWorkPrompt.SnoozeUntilUtc = snoozeUntil;
+                    s.CoWorkPrompt.DismissedForever = false;
+                });
+                store.Flush();
+            }
+
+            using (var reloaded = new JsonSettingsStore(paths))
+            {
+                reloaded.Load();
+                var p = reloaded.Current.CoWorkPrompt;
+                Assert.Equal("acct-42", p.AccountId);
+                Assert.Equal(2, p.PromptCount);
+                Assert.Equal(snoozeUntil, p.SnoozeUntilUtc);
+                Assert.False(p.DismissedForever);
+            }
+
+            File.WriteAllText(path, """
+            {
+              "coWorkPrompt": {
+                "accountId": "   ",
+                "promptCount": -4
+              }
+            }
+            """);
+
+            using var normalized = new JsonSettingsStore(paths);
+            normalized.Load();
+            Assert.Null(normalized.Current.CoWorkPrompt.AccountId);
+            Assert.Equal(0, normalized.Current.CoWorkPrompt.PromptCount);
+        }
+        finally
+        {
+            try { dir.Delete(true); } catch (IOException) { }
+        }
+    }
 }

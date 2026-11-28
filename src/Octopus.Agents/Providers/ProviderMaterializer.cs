@@ -16,6 +16,7 @@ public sealed class ProviderMaterializer
     public const string ProviderKeyEnvName = "OCTOPUS_PROVIDER_KEY";
     public const string OpenCodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT";
     public const string OpenCodeProviderId = "octopus";
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private readonly IAppPaths _paths;
     private readonly string _home;
@@ -410,7 +411,7 @@ public sealed class ProviderMaterializer
         }
 
         var root = new JsonObject { ["models"] = modelsArr };
-        File.WriteAllText(catalogPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+        File.WriteAllText(catalogPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8NoBom);
     }
 
     private void WriteCodexConfig(string configPath, ModelProviderRecord provider, string baseUrl, string catalogPath)
@@ -454,7 +455,7 @@ public sealed class ProviderMaterializer
             sb.Append(preserved);
         }
 
-        File.WriteAllText(configPath, sb.ToString(), Encoding.UTF8);
+        File.WriteAllText(configPath, sb.ToString(), Utf8NoBom);
     }
 
     private static string ExtractCodexSafeSections(string nativeConfigPath)

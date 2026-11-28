@@ -224,6 +224,70 @@ public class ModelDiscoveryTests
         Assert.Equal("GLM 5", options[1].Label);
     }
 
+    [Fact]
+    public void Gateway_model_parser_filters_out_image_video_audio_embedding_and_keeps_chat_models()
+    {
+        const string json = """
+            {
+              "data": [
+                { "id": "claude-opus-5-5", "display_name": "Claude Opus 5.5", "owned_by": "anthropic" },
+                { "id": "deepseek-v4.1-flash", "display_name": "DeepSeek V4.1 Flash", "owned_by": "deepseek" },
+                { "id": "gemini-4-neon", "display_name": "Gemini 4 Neon", "owned_by": "google" },
+                { "id": "gpt-6-astra", "display_name": "GPT-6 Astra", "owned_by": "openai" },
+                { "id": "gpt-5.4-mini", "display_name": "GPT-5.4 mini", "owned_by": "openai" },
+                { "id": "qwen3.8-max", "display_name": "Qwen3.8-Max", "owned_by": "qwen" },
+                { "id": "qwen-vl-max", "display_name": "Qwen VL Max", "owned_by": "qwen" },
+                { "id": "grok-4.7-build-fast", "display_name": "Grok 4.7 Fast", "owned_by": "xai" },
+                { "id": "glm-5.4", "display_name": "GLM-5.4", "owned_by": "zhipu" },
+                { "id": "kimi-k3.1-pro", "display_name": "Kimi K3.1 Pro", "owned_by": "moonshot" },
+                { "id": "mai-code-2-flash", "display_name": "MAI Code 2 Flash", "owned_by": "mai" },
+                { "id": "doubao-1.5-pro-32k", "display_name": "Doubao 1.5 Pro", "owned_by": "doubao" },
+                { "id": "doubao-seedance-2-0-260128", "display_name": "Seedance 2.0", "owned_by": "doubao" },
+                { "id": "doubao-seedance-2-5-flash-261115", "display_name": "Seedance 2.5 Flash", "owned_by": "doubao" },
+                { "id": "seed-tts-2.0", "display_name": "Doubao 语音合成 2.0", "owned_by": "doubao" },
+                { "id": "gpt-image-2.5-flare", "display_name": "GPT Image 2.5 Flare", "owned_by": "openai" },
+                { "id": "gpt-image-2.5-sunburst", "display_name": "GPT Image 2.5 Sunburst", "owned_by": "openai" },
+                { "id": "grok-imagine-image", "display_name": "Grok Imagine Image", "owned_by": "xai" },
+                { "id": "grok-imagine-image-2.0", "display_name": "Imagine Image 2.0", "owned_by": "xai" },
+                { "id": "dall-e-3", "owned_by": "openai" },
+                { "id": "sora-2", "owned_by": "openai" },
+                { "id": "veo-3.0-generate", "owned_by": "google" },
+                { "id": "imagen-3.0-generate-002", "owned_by": "google" },
+                { "id": "gemini-2.5-flash-image", "owned_by": "google" },
+                { "id": "flux-1.1-pro", "owned_by": "bfl" },
+                { "id": "whisper-1", "owned_by": "openai" },
+                { "id": "tts-1-hd", "owned_by": "openai" },
+                { "id": "text-embedding-3-large", "owned_by": "openai" },
+                { "id": "bge-reranker-v2-m3", "owned_by": "baai" },
+                { "id": "omni-moderation-latest", "owned_by": "openai" },
+                { "id": "custom-opaque-1", "type": "video" },
+                { "id": "custom-opaque-2", "output_modalities": ["image"] },
+                { "id": "custom-opaque-3", "architecture": { "output_modalities": ["audio"] } },
+                { "id": "custom-opaque-4", "capabilities": { "chat": false } }
+              ]
+            }
+            """;
+
+        var parsed = ThirdPartyModelDiscovery.ParseGatewayModelsJson(json);
+
+        Assert.Equal(
+            [
+                "claude-opus-5-5",
+                "deepseek-v4.1-flash",
+                "gemini-4-neon",
+                "gpt-6-astra",
+                "gpt-5.4-mini",
+                "qwen3.8-max",
+                "qwen-vl-max",
+                "grok-4.7-build-fast",
+                "glm-5.4",
+                "kimi-k3.1-pro",
+                "mai-code-2-flash",
+                "doubao-1.5-pro-32k",
+            ],
+            parsed.Select(o => o.Id));
+    }
+
     private sealed class FixedProxy(Uri? uri) : ISystemProxy
     {
         public Uri? Resolve() => uri;

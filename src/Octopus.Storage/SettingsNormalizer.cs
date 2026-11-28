@@ -28,6 +28,10 @@ internal static class SettingsNormalizer
         settings.StarPrompt.PromptCount = Math.Max(0, settings.StarPrompt.PromptCount);
         if (string.IsNullOrWhiteSpace(settings.StarPrompt.LastActiveDate))
             settings.StarPrompt.LastActiveDate = null;
+        settings.CoWorkPrompt ??= new();
+        settings.CoWorkPrompt.PromptCount = Math.Max(0, settings.CoWorkPrompt.PromptCount);
+        if (string.IsNullOrWhiteSpace(settings.CoWorkPrompt.AccountId))
+            settings.CoWorkPrompt.AccountId = null;
         settings.WorkspaceCleanup.InactiveDays = settings.WorkspaceCleanup.InactiveDays <= 0
             ? WorkspaceCleanupSettings.DefaultInactiveDays
             : Math.Clamp(settings.WorkspaceCleanup.InactiveDays, WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);

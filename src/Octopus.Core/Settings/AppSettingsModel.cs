@@ -20,6 +20,25 @@ public sealed class AppSettingsModel
     public WorkspaceCleanupSettings WorkspaceCleanup { get; set; } = new();
     public ExperimentalSettings Experiments { get; set; } = new();
     public StarPromptSettings StarPrompt { get; set; } = new();
+    public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
+}
+
+/// <summary>Local-only frequency-control state for the non-intrusive CoWork binding reminder pill.</summary>
+public sealed class CoWorkPromptSettings
+{
+    public const int DefaultFirstSnoozeDays = 7;
+    public const int DefaultSecondSnoozeDays = 14;
+    public const int DefaultThirdSnoozeDays = 30;
+    public const int DefaultMaxPromptCount = 3;
+
+    /// <summary>Octopus account ID this prompt state belongs to; switching accounts resets counters.</summary>
+    public string? AccountId { get; set; }
+    /// <summary>Number of times the reminder has been shown and snoozed/dismissed for this account.</summary>
+    public int PromptCount { get; set; }
+    /// <summary>Earliest UTC timestamp when the reminder may appear again after a snooze.</summary>
+    public DateTimeOffset? SnoozeUntilUtc { get; set; }
+    /// <summary>True once the user dismissed the reminder forever or reached the prompt cap.</summary>
+    public bool DismissedForever { get; set; }
 }
 
 /// <summary>Local-only state for the non-intrusive GitHub Star reminder pill (no telemetry).</summary>
@@ -133,6 +152,12 @@ public sealed class RemoteSettings
     /// the person turns it off; the password itself is in the keystore.
     /// </summary>
     public bool PasswordAccessEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Automatically provision (first time) or wake a hibernated Octopus Cloud machine when signed in to an account
+    /// (design/cloud/01 §8.3). Enabled by default on desktop clients.
+    /// </summary>
+    public bool AutoStartCloud { get; set; } = true;
 }
 
 public static class TrayCloseActions
