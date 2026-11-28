@@ -25,13 +25,18 @@ public sealed record RelayTokens(string AccessToken, string RefreshToken, DateTi
 /// <summary>A sign-in this device started: the code to show the person and the page where they confirm it.</summary>
 public sealed record RelayDeviceLogin(string DeviceCode, string UserCode, Uri VerificationUri, Uri VerificationUriComplete, DateTimeOffset ExpiresAt, TimeSpan Interval);
 
+/// <summary>Cloud machine state attached to a <c>kind = "cloud"</c> device in <c>GET /v1/devices</c>.</summary>
+public sealed record RelayDeviceCloudInfo(string MachineId, string State, string Stage);
+
 /// <summary>A computer or phone signed in to the same account, as the relay lists it.</summary>
-/// <param name="Kind">"desktop" or "phone".</param>
+/// <param name="Kind">"desktop", "phone", or "cloud".</param>
 /// <param name="Online">It is connected to the relay as a host right now.</param>
 /// <param name="Current">It is the device that asks.</param>
 /// <param name="PasswordAccess">While online: the host takes devices of the account that come with its access password (design/16).</param>
 /// <param name="Platform">The system it runs ("macOS", "iOS"…), when it said.</param>
 /// <param name="Features">Live host feature tags advertised while online (relay protocol v2).</param>
+/// <param name="PublicKey">Base64 uncompressed P-256 public key (returned by the relay only to cloud hosts for same-account trust).</param>
+/// <param name="Cloud">Cloud machine metadata when this device is managed by Octopus Cloud.</param>
 public sealed record RelayDevice(
     string Id,
     string Name,
@@ -41,7 +46,9 @@ public sealed record RelayDevice(
     DateTimeOffset LastSeenAt,
     bool PasswordAccess = false,
     string? Platform = null,
-    IReadOnlyList<string>? Features = null);
+    IReadOnlyList<string>? Features = null,
+    string? PublicKey = null,
+    RelayDeviceCloudInfo? Cloud = null);
 
 public enum RelayLoginStatus
 {
@@ -244,6 +251,16 @@ internal sealed class RelayTokenRequest
     public string? RefreshToken { get; set; }
 }
 
+internal sealed class RelayCloudEnrollRequest
+{
+    public string? Token { get; set; }
+    public string? PublicKey { get; set; }
+    public string? Signature { get; set; }
+    public string? DeviceName { get; set; }
+    public string? Platform { get; set; }
+    public string? AppVersion { get; set; }
+}
+
 internal sealed class RelayAccountBody
 {
     public string? Id { get; set; }
@@ -260,6 +277,13 @@ internal sealed class RelayTokenResponse
     public string? Error { get; set; }
 }
 
+internal sealed class RelayDeviceCloudBody
+{
+    public string? MachineId { get; set; }
+    public string? State { get; set; }
+    public string? Stage { get; set; }
+}
+
 internal sealed class RelayDeviceBody
 {
     public string? Id { get; set; }
@@ -271,6 +295,8 @@ internal sealed class RelayDeviceBody
     public bool PasswordAccess { get; set; }
     public string? Platform { get; set; }
     public List<string>? Features { get; set; }
+    public string? PublicKey { get; set; }
+    public RelayDeviceCloudBody? Cloud { get; set; }
 }
 
 internal sealed class RelayDevicesResponse
@@ -282,6 +308,7 @@ internal sealed class RelayDevicesResponse
 [JsonSerializable(typeof(RelayInfoResponse))]
 [JsonSerializable(typeof(RelayKeyChallengeResponse))]
 [JsonSerializable(typeof(RelayKeyLoginRequest))]
+[JsonSerializable(typeof(RelayCloudEnrollRequest))]
 [JsonSerializable(typeof(RelayDevicesResponse))]
 [JsonSerializable(typeof(RelayDeviceLoginRequest))]
 [JsonSerializable(typeof(RelayDeviceLoginResponse))]
@@ -330,6 +357,7 @@ public static class RelayAccountClient
     private static HttpClient Http => HttpClientLazy.Value;
     private static readonly byte[] LoginLabel = Encoding.ASCII.GetBytes("octopus-relay/1 login\n");
     private static readonly byte[] KeyLoginLabel = Encoding.ASCII.GetBytes("octopus-relay/1 key-login\n");
+    private static readonly byte[] CloudEnrollLabel = Encoding.ASCII.GetBytes("octopus-relay/1 cloud-enroll\n");
     private const int MaxAnswerBytes = 16 * 1024;
 
     /// <summary>The relay's address from what a person types (see <see cref="RelayEndpoint.TryCreate"/>); null when it is none.</summary>
@@ -430,6 +458,45 @@ public static class RelayAccountClient
         return hash.GetHashAndReset();
     }
 
+    /// <summary>
+    /// Enrolls a cloud host at the relay by redeeming a single-use enrollment token signed with its P-256 device key
+    /// (<c>POST /v1/auth/cloud-enroll</c>, design/cloud/01 §7.1). Throws <see cref="RelayException"/> on failure.
+    /// </summary>
+    public static async Task<RelayTokens> EnrollCloudAsync(Uri relay, string enrollToken, DeviceIdentity identity, string? deviceName = null, CancellationToken cancellationToken = default)
+    {
+        var token = enrollToken?.Trim() ?? "";
+        if (token.Length == 0) throw new RelayException(RelayFailure.Unauthorized, "Cloud enrollment token is required.");
+
+        var request = new RelayCloudEnrollRequest
+        {
+            Token = token,
+            PublicKey = Convert.ToBase64String(identity.PublicKey.Bytes),
+            Signature = Convert.ToBase64String(identity.Sign(CloudEnrollHash(token))),
+            DeviceName = string.IsNullOrWhiteSpace(deviceName) ? null : deviceName.Trim(),
+            Platform = RelayClientInfo.Platform,
+            AppVersion = RelayClientInfo.AppVersion,
+        };
+        var (status, bytes) = await PostAsync(new Uri(relay, "v1/auth/cloud-enroll"),
+            JsonSerializer.SerializeToUtf8Bytes(request, RelayAccountJsonContext.Default.RelayCloudEnrollRequest), cancellationToken).ConfigureAwait(false);
+        var answer = Parse(bytes, RelayAccountJsonContext.Default.RelayTokenResponse);
+        if (status == HttpStatusCode.OK && Tokens(answer) is { } tokens) return tokens;
+        throw status switch
+        {
+            HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new RelayException(RelayFailure.Unauthorized, $"Cloud enrollment was rejected ({answer?.Error ?? ((int)status).ToString(System.Globalization.CultureInfo.InvariantCulture)})."),
+            HttpStatusCode.TooManyRequests => new RelayException(RelayFailure.Busy, "The relay is busy; try again later."),
+            _ => new RelayException(RelayFailure.Protocol, $"The relay answered {(int)status} to cloud enrollment."),
+        };
+    }
+
+    /// <summary>What a cloud host signs to redeem an enrollment token: SHA-256 of the label and the token bytes.</summary>
+    internal static byte[] CloudEnrollHash(string token)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(CloudEnrollLabel);
+        hash.AppendData(Encoding.ASCII.GetBytes(token));
+        return hash.GetHashAndReset();
+    }
+
     /// <summary>Starts a sign-in for this device. Throws <see cref="RelayException"/>.</summary>
     public static async Task<RelayDeviceLogin> StartLoginAsync(Uri relay, DeviceIdentity identity, string deviceName, string kind = "desktop", CancellationToken cancellationToken = default)
     {
@@ -525,8 +592,10 @@ public static class RelayAccountClient
         if (answer?.Devices is not { } devices) throw new RelayException(RelayFailure.Protocol, $"The relay answered {(int)status} to the request for the account's devices.");
         // Only what looks like a device: an id of the form the apps derive, and a name of a bounded length.
         return [.. devices.Where(d => d.Id is { Length: 26 } id && id.All(char.IsAsciiLetterOrDigit))
-            .Select(d => new RelayDevice(d.Id!, d.Name is { Length: > 0 and <= 128 } name ? name : d.Id!, d.Kind == "phone" ? "phone" : "desktop", d.Online, d.Current, d.LastSeenAt,
-                d.Online && d.PasswordAccess, d.Platform is { Length: > 0 and <= 32 } platform ? platform : null, d.Online ? d.Features : null))];
+            .Select(d => new RelayDevice(d.Id!, d.Name is { Length: > 0 and <= 128 } name ? name : d.Id!, d.Kind is "phone" or "cloud" ? d.Kind : "desktop", d.Online, d.Current, d.LastSeenAt,
+                d.Online && d.PasswordAccess, d.Platform is { Length: > 0 and <= 32 } platform ? platform : null, d.Online ? d.Features : null,
+                d.PublicKey is { Length: > 0 and <= 128 } pk ? pk : null,
+                d.Cloud is { MachineId.Length: > 0, State.Length: > 0 } c ? new RelayDeviceCloudInfo(c.MachineId!, c.State!, c.Stage ?? "") : null))];
     }
 
     /// <summary>Signs this device out at the relay. Best effort: a relay that cannot be reached is not waited for.</summary>

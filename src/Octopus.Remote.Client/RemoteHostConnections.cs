@@ -20,6 +20,8 @@ public enum RemoteHostState
 public class RemoteHostConnections : IDisposable
 {
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(10);
+    /// <summary>Longer budget for relay dials so a hibernated Octopus Cloud host has time to wake (design/cloud/01 §8.3).</summary>
+    private static readonly TimeSpan RelayConnectLimit = TimeSpan.FromSeconds(65);
     /// <summary>The scheme of "this host, through the relay": <c>octopus-relay://&lt;device id&gt;</c>.</summary>
     public const string RelayScheme = "octopus-relay";
     /// <summary>How long each further way to a host waits for the ones before it: the direct ones get a head start over the relay.</summary>
@@ -78,13 +80,13 @@ public class RemoteHostConnections : IDisposable
         var relay = await _relay.GetAsync(false, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer is not signed in to a relay.");
         try
         {
-            return await RelayDialer.ConnectAsync(relay, address.Host, cancellationToken).ConfigureAwait(false);
+            return await RelayDialer.ConnectAsync(relay, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken).ConfigureAwait(false);
         }
         catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
         {
             // The token may only have run out a moment ago: once more with one made anew. Refused again, this computer is signed out.
             relay = await _relay.GetAsync(true, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer was signed out of the relay. Sign in again in the settings.", e);
-            return await RelayDialer.ConnectAsync(relay, address.Host, cancellationToken).ConfigureAwait(false);
+            return await RelayDialer.ConnectAsync(relay, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -123,6 +125,8 @@ public class RemoteHostConnections : IDisposable
 
     /// <summary>A host connected, disconnected or failed to connect; the argument is its id. Raised on any thread.</summary>
     public event Action<string>? StateChanged;
+    /// <summary>A hibernated Octopus Cloud host is waking up in response to a tunnel request.</summary>
+    public event Action<string, CloudWakeProgress>? CloudHostWaking;
     /// <summary>A connected host says its projects or items changed.</summary>
     public event Action<string>? WorkspaceChanged;
     /// <summary>A connected host says one item's title or activity changed.</summary>
@@ -309,6 +313,99 @@ public class RemoteHostConnections : IDisposable
         }
         Adopt(peer.Id, hostLink, client, throughRelay: true);
         return peer;
+    }
+
+    /// <summary>
+    /// Connects to an Octopus Cloud host belonging to the same account without requiring manual pairing or an access
+    /// password (design/cloud/01 §7.2). When already remembered locally, delegates to <see cref="ConnectAsync"/>;
+    /// otherwise dials through the relay (allowing up to 65s for a hibernated container to wake), completes the
+    /// account-trusted handshake, and remembers the host with <see cref="PairedVia.Account"/>.
+    /// </summary>
+    public async Task<RemoteHostClient> ConnectCloudAsync(string hostId, CancellationToken cancellationToken = default)
+    {
+        if (Hosts.Find(hostId) is not null)
+        {
+            return await ConnectAsync(hostId).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (_relay is null || !await _relay.IsUsableAsync().ConfigureAwait(false))
+        {
+            throw new IOException("This device is not signed in: cloud hosts can only be reached through the account's relay.");
+        }
+
+        Task<RemoteHostClient> connecting;
+        Link hostLink;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_links.TryGetValue(hostId, out hostLink!)) _links[hostId] = hostLink = new Link();
+            hostLink.Wanted = true;
+            if (hostLink.Client is { } existingClient) return existingClient;
+            if (hostLink.Connecting is { } pending)
+            {
+                connecting = pending;
+            }
+            else
+            {
+                connecting = hostLink.Connecting = ConnectCloudCoreAsync(hostId, hostLink);
+            }
+        }
+        StateChanged?.Invoke(hostId);
+        return await connecting.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RemoteHostClient> ConnectCloudCoreAsync(string hostId, Link link)
+    {
+        try
+        {
+            var identity = await _identity().ConfigureAwait(false);
+            var address = RelayAddress(hostId);
+            using var limit = new CancellationTokenSource(RelayConnectLimit);
+            IMessageTransport transport;
+            try
+            {
+                transport = await Dial(address, limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new IOException("The cloud host did not answer in time.");
+            }
+            catch (Exception e) when (e is System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)
+            {
+                throw new IOException(e.Message, e);
+            }
+
+            RemoteHostClient client;
+            try
+            {
+                client = await RemoteHostClient.ConnectAsync(
+                    transport,
+                    identity,
+                    Description,
+                    PeerExpectation.WithDeviceId(hostId),
+                    _hello,
+                    new ConnectOptions(),
+                    limit.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is RemoteException or System.Net.WebSockets.WebSocketException)
+            {
+                throw new IOException(e.Message, e);
+            }
+
+            Hosts.Add(client.Host, client.HostDescription, [], PairedVia.Account);
+            Adopt(hostId, link, client, throughRelay: true);
+            return client;
+        }
+        catch (Exception e)
+        {
+            lock (_gate)
+            {
+                link.Connecting = null;
+                link.Error = e.Message;
+            }
+            StateChanged?.Invoke(hostId);
+            throw;
+        }
     }
 
     /// <summary>Ends every connection and stops asking for the hosts; who is paired is kept. Connecting again starts over.</summary>
@@ -498,7 +595,7 @@ public class RemoteHostConnections : IDisposable
                 {
                     if (index > 0) await Task.Delay(Stagger * index, all.Token).ConfigureAwait(false);
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(all.Token);
-                    limit.CancelAfter(ConnectLimit);
+                    limit.CancelAfter(address.Scheme == RelayScheme ? RelayConnectLimit : ConnectLimit);
                     var transport = await Dial(address, limit.Token).ConfigureAwait(false);
                     var client = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(key), _hello, null, limit.Token).ConfigureAwait(false);
                     return (client, text, address);

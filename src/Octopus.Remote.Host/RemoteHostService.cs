@@ -109,8 +109,17 @@ public sealed class RemoteHostService : IAsyncDisposable
     /// <summary>Optional STUN server used when gathering server-reflexive candidates for WebRTC P2P upgrades.</summary>
     public IPEndPoint? StunServer { get; set; }
 
+    /// <summary>
+    /// Optional async policy invoked for an unpaired peer that did not present an access password (used by cloud
+    /// hosts to trust devices belonging to the same account via the relay, design/cloud/01 §7.2).
+    /// </summary>
+    public Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? AutoTrustPeer { get; set; }
+
     /// <summary>Connections, pairing requests or the listening state changed. Raised on any thread.</summary>
     public event Action? Changed;
+
+    /// <summary>Raised on any thread whenever a connected device sends terminal input, an agent prompt, or a file write.</summary>
+    public event Action? UserInputRecorded;
 
     public DeviceIdentity Identity => _identity;
     public PairedPeerStore Devices => _devices;
@@ -384,7 +393,7 @@ public sealed class RemoteHostService : IAsyncDisposable
             Transport = _hello.Transport,
             HostInfo = _hello.HostInfo ?? _workspace.Info,
         };
-        var connection = new HostConnection(new RemoteConnection(channel), _workspace, helloWithInfo, HandleP2pHandshakeAsync, _llmProxy);
+        var connection = new HostConnection(new RemoteConnection(channel), _workspace, helloWithInfo, HandleP2pHandshakeAsync, _llmProxy, () => UserInputRecorded?.Invoke());
         lock (_gate) _connections.Add((connection, remote));
         connection.Start();
         Changed?.Invoke();
@@ -399,6 +408,26 @@ public sealed class RemoteHostService : IAsyncDisposable
             await connection.DisposeAsync().ConfigureAwait(false);
             Changed?.Invoke();
         }
+    }
+
+    /// <summary>Immediately disconnects all active remote sessions belonging to <paramref name="deviceId"/> (for example on <c>device-removed</c>).</summary>
+    public async Task<int> DisconnectDeviceAsync(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return 0;
+        List<HostConnection> matching;
+        lock (_gate)
+        {
+            matching = [.. _connections
+                .Where(c => string.Equals(c.Connection.Peer.DeviceId, deviceId, StringComparison.Ordinal))
+                .Select(c => c.Connection)];
+        }
+
+        foreach (var connection in matching)
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+
+        return matching.Count;
     }
 
     public async ValueTask DisposeAsync()
@@ -493,6 +522,7 @@ public sealed class RemoteHostService : IAsyncDisposable
             // A device with a password is checked even when it is known: it takes only a host that proves the password back.
             if (offer.RequestsPasswordAccess) return host.DecideByPassword(offer);
             if (host._devices.Find(offer.Key) is not null) return AcceptDecision.Accept;
+            if (host.AutoTrustPeer is { } trust) return AcceptDecision.AskPerson(host.EvaluateAutoTrustAsync(trust, offer, deadline.Token));
             if (!offer.RequestsPairing) return AcceptDecision.Reject(HandshakeStatus.UnknownDevice);
             PairingRequest request;
             lock (host._gate)
@@ -515,6 +545,28 @@ public sealed class RemoteHostService : IAsyncDisposable
             host.Changed?.Invoke();
             return AcceptDecision.AskPerson(request.Answer);
         }
+    }
+
+    private async Task<bool> EvaluateAutoTrustAsync(
+        Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>> trust,
+        PeerOffer offer,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (!await trust(offer.Key, offer.Description, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        _devices.Add(offer.Key, offer.Description, via: PairedVia.Account);
+        _ = Task.Run(() => Changed?.Invoke());
+        return true;
     }
 
     // design/16-账号设备与访问密码.md §4: a device waits after five wrong passwords; ten from anyone within an hour

@@ -85,8 +85,31 @@ public interface IHostWorkspace
     Task RespondAsync(AcpRespondMessage answer) => throw NoConversations();
     /// <summary>Chooses a model, mode or effort above the input.</summary>
     Task SetConversationOptionAsync(AcpSetOptionMessage option) => throw NoConversations();
+    /// <summary>Manages queued follow-up prompts (send now, reorder, remove, clear).</summary>
+    Task ManageQueueAsync(AcpQueueActionMessage action) => throw NoConversations();
     /// <summary>Sessions and agents a prompt of the conversation may @-mention (<see cref="RemoteMethods.AcpMentionTargets"/>).</summary>
     Task<AcpMentionTargetsMessage> ListMentionTargetsAsync(AcpMentionTargetsRequestMessage request) => throw NoConversations();
+    /// <summary>All unresolved permission / plan approval cards across open GUI conversations on this host.</summary>
+    Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync() => Task.FromResult<IReadOnlyList<PendingApprovalMessage>>([]);
+
+    // Usage & multi-account quota summary.
+    Task<HostUsageSummaryMessage> GetUsageSummaryAsync(UsageSummaryRequestMessage request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new HostUsageSummaryMessage());
+
+    // SSH hosts & port-forwarding tunnels.
+    Task<IReadOnlyList<SshHostMessage>> ListSshHostsAsync() => Task.FromResult<IReadOnlyList<SshHostMessage>>([]);
+    Task<SshHostTestResultMessage> TestSshHostAsync(string alias, CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "SSH host testing is not supported by this host.");
+    Task<IReadOnlyList<TunnelItemMessage>> ListTunnelsAsync() => Task.FromResult<IReadOnlyList<TunnelItemMessage>>([]);
+    Task<TunnelItemMessage> CreateTunnelAsync(CreateTunnelMessage request) => throw NoSshTunnels();
+    Task<TunnelItemMessage> StartTunnelAsync(TunnelRefMessage request) => throw NoSshTunnels();
+    Task<TunnelItemMessage> StopTunnelAsync(TunnelRefMessage request) => throw NoSshTunnels();
+    Task DeleteTunnelAsync(TunnelRefMessage request) => throw NoSshTunnels();
+
+    // Remote Desktop settings & workspace cleanup.
+    Task<HostSettingsSnapshotMessage> GetHostSettingsAsync(CancellationToken cancellationToken = default) => throw NoHostSettings();
+    Task<HostSettingsSnapshotMessage> UpdateHostSettingsAsync(UpdateHostSettingsMessage request, CancellationToken cancellationToken = default) => throw NoHostSettings();
+    Task<CleanupRunResultMessage> RunWorkspaceCleanupAsync(CancellationToken cancellationToken = default) => throw NoHostSettings();
 
     /// <summary>
     /// Takes one piece of a picture for a session (<see cref="RemoteMethods.FsUpload"/>): the pieces collect in the
@@ -138,6 +161,10 @@ public interface IHostWorkspace
     private static RemoteException NoBotGroups() => new(RemoteProtocol.MethodNotFound, "Bot Groups are not supported by this host.");
 
     private static RemoteException NoConversations() => new(RemoteMethods.NotAllowed, "This host shows no GUI conversations.");
+
+    private static RemoteException NoSshTunnels() => new(RemoteProtocol.MethodNotFound, "SSH tunnels are not supported by this host.");
+
+    private static RemoteException NoHostSettings() => new(RemoteProtocol.MethodNotFound, "Remote host settings are not supported by this host.");
 
     /// <summary>Projects or their items were added, removed or reordered.</summary>
     event Action? Changed;

@@ -22,6 +22,7 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly Dictionary<string, long> _conversationSequences = new(StringComparer.Ordinal);
     private readonly Func<HostConnection, P2pHandshakeMessage, CancellationToken, Task<P2pHandshakeMessage>>? _onP2pHandshake;
     private readonly RemoteLlmLoopbackProxy? _llmProxy;
+    private readonly Action? _onUserInput;
     private volatile HelloMessage? _theirs;
 
     public HostConnection(
@@ -29,13 +30,15 @@ internal sealed class HostConnection : IAsyncDisposable
         IHostWorkspace workspace,
         HelloMessage hello,
         Func<HostConnection, P2pHandshakeMessage, CancellationToken, Task<P2pHandshakeMessage>>? onP2pHandshake = null,
-        RemoteLlmLoopbackProxy? llmProxy = null)
+        RemoteLlmLoopbackProxy? llmProxy = null,
+        Action? onUserInput = null)
     {
         _connection = connection;
         _workspace = workspace;
         _hello = hello;
         _onP2pHandshake = onP2pHandshake;
         _llmProxy = llmProxy;
+        _onUserInput = onUserInput;
     }
 
     public RemoteConnection Connection => _connection;
@@ -141,6 +144,7 @@ internal sealed class HostConnection : IAsyncDisposable
         RegisterConversations(json);
         RegisterBots(json);
         RegisterBotGroups(json);
+        RegisterPlatform(json);
         _connection.Handle(RemoteMethods.SystemMetrics, json.SystemMetricsRequestMessage, json.SystemMetricsSnapshotMessage,
             (request, ct) => _workspace.GetSystemMetricsAsync(request, ct));
         _connection.Handle(RemoteMethods.SystemSignalProcess, json.SignalProcessMessage, json.SignalProcessResultMessage,
@@ -213,6 +217,7 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.FsWrite, json.WriteFileMessage, json.Nothing, async (request, _) =>
         {
+            _onUserInput?.Invoke();
             byte[] data;
             try { data = Convert.FromBase64String(request.Data); }
             catch (FormatException) { throw new RemoteException(RemoteProtocol.InvalidParams, "The data is not base64."); }
@@ -222,6 +227,7 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.FsUpload, json.UploadMessage, json.UploadedMessage, async (request, _) =>
         {
+            _onUserInput?.Invoke();
             byte[] data;
             try { data = Convert.FromBase64String(request.Data); }
             catch (FormatException) { throw new RemoteException(RemoteProtocol.InvalidParams, "The data is not base64."); }
@@ -230,21 +236,25 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.FsCreateFile, json.PathMessage, json.Nothing, async (request, _) =>
         {
+            _onUserInput?.Invoke();
             await _workspace.CreateFileAsync(request.Path).ConfigureAwait(false);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.FsCreateDirectory, json.PathMessage, json.Nothing, async (request, _) =>
         {
+            _onUserInput?.Invoke();
             await _workspace.CreateDirectoryAsync(request.Path).ConfigureAwait(false);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.FsRename, json.MoveMessage, json.Nothing, async (request, _) =>
         {
+            _onUserInput?.Invoke();
             await _workspace.RenameAsync(request.Path, request.NewPath).ConfigureAwait(false);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.FsDelete, json.DeleteMessage, json.Nothing, async (request, _) =>
         {
+            _onUserInput?.Invoke();
             await _workspace.DeleteAsync(request.Path, request.IsDirectory).ConfigureAwait(false);
             return new Nothing();
         });
@@ -286,6 +296,7 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.AcpPrompt, json.AcpPromptMessage, json.Nothing, async (request, _) =>
         {
+            _onUserInput?.Invoke();
             await _workspace.PromptAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
@@ -302,6 +313,11 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.AcpSetOption, json.AcpSetOptionMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.SetConversationOptionAsync(request).ConfigureAwait(false);
+            return new Nothing();
+        });
+        _connection.Handle(RemoteMethods.AcpQueueAction, json.AcpQueueActionMessage, json.Nothing, async (request, _) =>
+        {
+            await _workspace.ManageQueueAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.AcpMentionTargets, json.AcpMentionTargetsRequestMessage, json.AcpMentionTargetsMessage,
@@ -390,6 +406,37 @@ internal sealed class HostConnection : IAsyncDisposable
         });
     }
 
+    private void RegisterPlatform(RemoteJsonContext json)
+    {
+        _connection.Handle(RemoteMethods.AcpPendingApprovals, json.Nothing, json.PendingApprovalListMessage,
+            async (_, _) => new PendingApprovalListMessage { Approvals = [.. await _workspace.ListPendingApprovalsAsync().ConfigureAwait(false)] });
+        _connection.Handle(RemoteMethods.UsageSummary, json.UsageSummaryRequestMessage, json.HostUsageSummaryMessage,
+            (request, ct) => _workspace.GetUsageSummaryAsync(request, ct));
+        _connection.Handle(RemoteMethods.SshHostList, json.Nothing, json.SshHostListMessage,
+            async (_, _) => new SshHostListMessage { Hosts = [.. await _workspace.ListSshHostsAsync().ConfigureAwait(false)] });
+        _connection.Handle(RemoteMethods.SshHostTest, json.SshHostTestRequestMessage, json.SshHostTestResultMessage,
+            (request, ct) => _workspace.TestSshHostAsync(request.Alias, ct));
+        _connection.Handle(RemoteMethods.TunnelList, json.Nothing, json.TunnelListMessage,
+            async (_, _) => new TunnelListMessage { Tunnels = [.. await _workspace.ListTunnelsAsync().ConfigureAwait(false)] });
+        _connection.Handle(RemoteMethods.TunnelCreate, json.CreateTunnelMessage, json.TunnelItemMessage,
+            (request, _) => _workspace.CreateTunnelAsync(request));
+        _connection.Handle(RemoteMethods.TunnelStart, json.TunnelRefMessage, json.TunnelItemMessage,
+            (request, _) => _workspace.StartTunnelAsync(request));
+        _connection.Handle(RemoteMethods.TunnelStop, json.TunnelRefMessage, json.TunnelItemMessage,
+            (request, _) => _workspace.StopTunnelAsync(request));
+        _connection.Handle(RemoteMethods.TunnelDelete, json.TunnelRefMessage, json.Nothing, async (request, _) =>
+        {
+            await _workspace.DeleteTunnelAsync(request).ConfigureAwait(false);
+            return new Nothing();
+        });
+        _connection.Handle(RemoteMethods.HostSettingsGet, json.Nothing, json.HostSettingsSnapshotMessage,
+            (_, ct) => _workspace.GetHostSettingsAsync(ct));
+        _connection.Handle(RemoteMethods.HostSettingsUpdate, json.UpdateHostSettingsMessage, json.HostSettingsSnapshotMessage,
+            (request, ct) => _workspace.UpdateHostSettingsAsync(request, ct));
+        _connection.Handle(RemoteMethods.HostCleanupRun, json.Nothing, json.CleanupRunResultMessage,
+            (_, ct) => _workspace.RunWorkspaceCleanupAsync(ct));
+    }
+
     private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId)
     {
         if (string.IsNullOrEmpty(itemId)) throw new RemoteException(RemoteProtocol.InvalidParams, "An item is needed.");
@@ -441,6 +488,10 @@ internal sealed class HostConnection : IAsyncDisposable
         if (sequence > _conversationSequences.GetValueOrDefault(itemId)) _conversationSequences[itemId] = sequence;
     }
 
+    /// <summary>True when both this host and the connected peer negotiated <see cref="RemoteMethods.CapabilityAcpV2"/>.</summary>
+    private bool SupportsAcpV2 =>
+        _theirs is not null && RemoteHello.Shared(_hello, _theirs).Contains(RemoteMethods.CapabilityAcpV2);
+
     /// <summary>
     /// What one attached GUI conversation sends to the device: the snapshot as the answer to <c>acp/attach</c>, then
     /// each change as an <c>acp/update</c> numbered one after the other. The workspace only queues here, from whatever
@@ -459,16 +510,18 @@ internal sealed class HostConnection : IAsyncDisposable
         /// <summary>The attachment exists: what was queued since goes out after the snapshot, numbered from it on.</summary>
         public AcpSnapshotMessage Begin(IAcpAttachment attachment, long sequenceFloor)
         {
-            var snapshot = attachment.Snapshot;
-            snapshot.ItemId = itemId;
+            var raw = attachment.Snapshot;
+            var supportsV2 = owner.SupportsAcpV2;
+            long seq;
             bool disposed;
             lock (_gate)
             {
                 _attachment = attachment;
-                snapshot.Sequence = Math.Max(snapshot.Sequence, sequenceFloor);
-                _sequence = snapshot.Sequence;
+                seq = Math.Max(raw.Sequence, sequenceFloor);
+                _sequence = seq;
                 disposed = _disposed;
             }
+            var snapshot = AdaptSnapshotForPeer(raw, itemId, seq, supportsV2);
             if (disposed) attachment.Dispose();
             else _ = Task.Run(SendLoopAsync);
             return snapshot;
@@ -496,6 +549,7 @@ internal sealed class HostConnection : IAsyncDisposable
         {
             try
             {
+                var supportsV2 = owner.SupportsAcpV2;
                 await foreach (var update in _queue.Reader.ReadAllAsync().ConfigureAwait(false))
                 {
                     long sequence;
@@ -504,20 +558,7 @@ internal sealed class HostConnection : IAsyncDisposable
                         if (_disposed) break;
                         sequence = ++_sequence;
                     }
-                    // A copy: the workspace may hand the same update to every device that looks at the conversation.
-                    var numbered = new AcpUpdateMessage
-                    {
-                        ItemId = itemId,
-                        Sequence = sequence,
-                        Upserts = update.Upserts,
-                        Removed = update.Removed,
-                        State = update.State,
-                        StatusDetail = update.StatusDetail,
-                        ErrorText = update.ErrorText,
-                        QueuedCount = update.QueuedCount,
-                        Composer = update.Composer,
-                        Tasks = update.Tasks,
-                    };
+                    var numbered = AdaptUpdateForPeer(update, itemId, sequence, supportsV2);
                     await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, numbered, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
                 }
             }
@@ -526,6 +567,116 @@ internal sealed class HostConnection : IAsyncDisposable
                 // The connection ended; its completion releases everything.
             }
         }
+
+        private static AcpSnapshotMessage AdaptSnapshotForPeer(AcpSnapshotMessage raw, string itemId, long sequence, bool supportsV2) => new()
+        {
+            ItemId = itemId,
+            ProtocolVersion = supportsV2 ? AcpProtocolVersions.V2 : AcpProtocolVersions.V1,
+            Sequence = sequence,
+            State = raw.State,
+            StatusDetail = raw.StatusDetail,
+            ErrorText = raw.ErrorText,
+            AgentName = raw.AgentName,
+            Entries = supportsV2 ? raw.Entries : StripBlocks(raw.Entries),
+            HasEarlier = raw.HasEarlier,
+            QueuedCount = raw.QueuedCount,
+            QueuedPrompts = raw.QueuedPrompts,
+            Composer = raw.Composer,
+            Tasks = raw.Tasks,
+        };
+
+        private static AcpUpdateMessage AdaptUpdateForPeer(AcpUpdateMessage update, string itemId, long sequence, bool supportsV2)
+        {
+            if (supportsV2)
+            {
+                return new AcpUpdateMessage
+                {
+                    ItemId = itemId,
+                    Sequence = sequence,
+                    Upserts = update.Upserts,
+                    BlockDeltas = update.BlockDeltas,
+                    Removed = update.Removed,
+                    State = update.State,
+                    StatusDetail = update.StatusDetail,
+                    ErrorText = update.ErrorText,
+                    QueuedCount = update.QueuedCount,
+                    QueuedPrompts = update.QueuedPrompts,
+                    Composer = update.Composer,
+                    Tasks = update.Tasks,
+                };
+            }
+
+            // 1.x peer downgrade: never send BlockDeltas or Blocks; promote any LegacyFallbackUpserts into full v1 Upserts.
+            List<AcpEntryMessage> v1Upserts;
+            if (update.LegacyFallbackUpserts is { Count: > 0 } fallbacks)
+            {
+                v1Upserts = new List<AcpEntryMessage>(update.Upserts.Count + fallbacks.Count);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var entry in update.Upserts)
+                {
+                    if (seen.Add(entry.Id)) v1Upserts.Add(StripBlocks(entry));
+                }
+                foreach (var fallback in fallbacks)
+                {
+                    if (seen.Add(fallback.Id)) v1Upserts.Add(StripBlocks(fallback));
+                }
+            }
+            else
+            {
+                v1Upserts = StripBlocks(update.Upserts);
+            }
+
+            return new AcpUpdateMessage
+            {
+                ItemId = itemId,
+                Sequence = sequence,
+                Upserts = v1Upserts,
+                Removed = update.Removed,
+                State = update.State,
+                StatusDetail = update.StatusDetail,
+                ErrorText = update.ErrorText,
+                QueuedCount = update.QueuedCount,
+                QueuedPrompts = update.QueuedPrompts,
+                Composer = update.Composer,
+                Tasks = update.Tasks,
+            };
+        }
+
+        private static List<AcpEntryMessage> StripBlocks(List<AcpEntryMessage> entries)
+        {
+            if (entries.Count == 0) return entries;
+            var hasAnyBlocks = false;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (entries[i].Blocks is not null)
+                {
+                    hasAnyBlocks = true;
+                    break;
+                }
+            }
+            if (!hasAnyBlocks) return entries;
+            var copy = new List<AcpEntryMessage>(entries.Count);
+            for (var i = 0; i < entries.Count; i++) copy.Add(StripBlocks(entries[i]));
+            return copy;
+        }
+
+        private static AcpEntryMessage StripBlocks(AcpEntryMessage entry) => entry.Blocks is null ? entry : new AcpEntryMessage
+        {
+            Id = entry.Id,
+            Kind = entry.Kind,
+            AfterId = entry.AfterId,
+            Text = entry.Text,
+            Thought = entry.Thought,
+            IsStreaming = entry.IsStreaming,
+            ErrorText = entry.ErrorText,
+            Duration = entry.Duration,
+            Attachments = entry.Attachments,
+            Tools = entry.Tools,
+            Notes = entry.Notes,
+            Plan = entry.Plan,
+            Permission = entry.Permission,
+            Question = entry.Question,
+        };
     }
 
     private async Task<AttachedMessage> AttachAsync(AttachMessage request)
@@ -574,6 +725,7 @@ internal sealed class HostConnection : IAsyncDisposable
         switch (header.Type)
         {
             case FrameType.Input when _subscribers.TryGetValue(header.Channel, out var subscriber):
+                _onUserInput?.Invoke();
                 subscriber.Attachment?.Input(payload.Span);
                 break;
             case FrameType.Ack when payload.Length >= 8 && _subscribers.TryGetValue(header.Channel, out var subscriber):

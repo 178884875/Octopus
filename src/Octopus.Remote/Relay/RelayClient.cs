@@ -53,6 +53,8 @@ public enum RelayFailure
     Unauthorized,
     /// <summary>The host is not connected to the relay.</summary>
     HostOffline,
+    /// <summary>The cloud host is hibernated and currently waking up.</summary>
+    HostStarting,
     /// <summary>A limit of the relay was reached; later it may work.</summary>
     Busy,
     /// <summary>The account carried all it may this month.</summary>
@@ -66,6 +68,9 @@ public sealed class RelayException(RelayFailure failure, string message, Excepti
     public RelayFailure Failure { get; } = failure;
 }
 
+/// <summary>Progress reported while a hibernated Octopus Cloud host is waking up for a tunnel request.</summary>
+public sealed record CloudWakeProgress(string? MachineId, string Stage, int RetryAfterSeconds);
+
 internal sealed class RelayControlMessage
 {
     public string Type { get; set; } = "";
@@ -77,6 +82,12 @@ internal sealed class RelayControlMessage
     public string? Tunnel { get; set; }
     /// <summary>What a host offers besides being reached by paired devices (<see cref="RelayHostFeatures"/>); in "register" and "features".</summary>
     public List<string>? Features { get; set; }
+    /// <summary>Whether an agent turn is actively running on this cloud host (<c>type == "activity"</c>).</summary>
+    public bool? Busy { get; set; }
+    /// <summary>Unix timestamp in seconds of the most recent user input (<c>type == "activity"</c>).</summary>
+    public long? LastInputAt { get; set; }
+    /// <summary>Seconds remaining before auto-hibernation (<c>type == "idle-warning"</c>).</summary>
+    public int? SecondsRemaining { get; set; }
 }
 
 /// <summary>Names of what a host tells the relay it offers, for the account's device list.</summary>
@@ -100,6 +111,9 @@ internal sealed class RelayOpenTunnel
 internal sealed class RelayOpenedTunnel
 {
     public string? Tunnel { get; set; }
+    public string? Status { get; set; }
+    public string? MachineId { get; set; }
+    public string? Stage { get; set; }
     public string? Error { get; set; }
 }
 
@@ -341,12 +355,23 @@ public static class RelayDialer
     /// <summary>
     /// A transport to the host, through the relay. What goes over it is the same secure channel as on the local
     /// network: the relay carries it without being able to read or change it. Throws <see cref="RelayException"/>.
+    /// Automatically waits and retries when the relay responds <c>202 Accepted</c> (<c>status == "starting"</c>)
+    /// while waking a hibernated Octopus Cloud host (design/cloud/01 §8.3).
     /// </summary>
-    public static async Task<IMessageTransport> ConnectAsync(RelayEndpoint relay, string hostDeviceId, CancellationToken cancellationToken = default)
+    public static Task<IMessageTransport> ConnectAsync(RelayEndpoint relay, string hostDeviceId, CancellationToken cancellationToken = default) =>
+        ConnectAsync(relay, hostDeviceId, onWaking: null, cancellationToken);
+
+    public static async Task<IMessageTransport> ConnectAsync(
+        RelayEndpoint relay,
+        string hostDeviceId,
+        Action<CloudWakeProgress>? onWaking,
+        CancellationToken cancellationToken = default)
     {
+        var wakeDeadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(60);
         string tunnel;
-        using (var request = new HttpRequestMessage(HttpMethod.Post, relay.Http("v1/tunnels")))
+        while (true)
         {
+            using var request = new HttpRequestMessage(HttpMethod.Post, relay.Http("v1/tunnels"));
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", relay.Token);
             request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new RelayOpenTunnel { HostDeviceId = hostDeviceId }, RelayJsonContext.Default.RelayOpenTunnel))
             {
@@ -370,15 +395,35 @@ public static class RelayDialer
                     if (bytes.Length is > 0 and < 4096) body = JsonSerializer.Deserialize(bytes, RelayJsonContext.Default.RelayOpenedTunnel);
                 }
                 catch (Exception e) when (e is JsonException or HttpRequestException or IOException) { }
+
+                if (response.StatusCode == HttpStatusCode.Accepted && string.Equals(body?.Status, "starting", StringComparison.OrdinalIgnoreCase))
+                {
+                    var retrySeconds = response.Headers.RetryAfter?.Delta is { } delta
+                        ? (int)Math.Clamp(Math.Ceiling(delta.TotalSeconds), 1, 5)
+                        : 2;
+                    onWaking?.Invoke(new CloudWakeProgress(body?.MachineId, body?.Stage ?? "starting", retrySeconds));
+                    if (DateTimeOffset.UtcNow >= wakeDeadline)
+                    {
+                        throw new RelayException(RelayFailure.HostStarting, "The cloud host is still waking up; try again shortly.");
+                    }
+
+                    await Task.Delay(TimeSpan.FromSeconds(retrySeconds), cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
                 tunnel = response.StatusCode switch
                 {
                     HttpStatusCode.Created when RelaySockets.IsTunnelId(body?.Tunnel) => body!.Tunnel!,
+                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden when body?.Error == "machine_suspended" => throw new RelayException(RelayFailure.Unauthorized, "This cloud host is suspended."),
                     HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => throw new RelayException(RelayFailure.Unauthorized, "The relay does not accept the access token."),
                     HttpStatusCode.NotFound => throw new RelayException(RelayFailure.HostOffline, "The host is not connected to the relay."),
+                    HttpStatusCode.ServiceUnavailable => throw new RelayException(RelayFailure.Busy, "Cloud capacity is currently full; try again shortly."),
                     HttpStatusCode.TooManyRequests when body?.Error == "quota" => throw new RelayException(RelayFailure.OverQuota, "The account has used up this month's traffic through the relay."),
+                    HttpStatusCode.TooManyRequests when body?.Error == "too_many_wakes" => throw new RelayException(RelayFailure.Busy, "Too many cloud wake requests this hour; try again shortly."),
                     HttpStatusCode.TooManyRequests => throw new RelayException(RelayFailure.Busy, "The relay is busy; try again later."),
                     _ => throw new RelayException(RelayFailure.Protocol, $"The relay answered {(int)response.StatusCode}."),
                 };
+                break;
             }
         }
         if (QuicMessageTransport.IsSupported)
@@ -449,6 +494,10 @@ public sealed class RelayHostLink : IAsyncDisposable
     public RelayServerInfo? ServerInfo { get; private set; }
     /// <summary>The state changed. Raised on a background thread.</summary>
     public event Action? Changed;
+    /// <summary>Raised when the relay notifies this cloud host that an account device was removed (design/cloud/01 §7.2).</summary>
+    public event Action<string>? DeviceRemoved;
+    /// <summary>Raised when the relay warns this cloud host that auto-hibernation is imminent (design/cloud/01 §8.2).</summary>
+    public event Action<int>? IdleWarning;
 
     /// <summary>How long is waited before trying again; shortened in tests.</summary>
     internal TimeSpan? RetryPause { get; set; }
@@ -474,6 +523,36 @@ public sealed class RelayHostLink : IAsyncDisposable
         catch (Exception e) when (e is WebSocketException or IOException or OperationCanceledException or ObjectDisposedException)
         {
             // The connection is going; the next registration says it.
+        }
+        finally
+        {
+            _sending.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reports cloud host user input and agent turn busy state to the relay (<c>{"type":"activity","busy":…,"lastInputAt":…}</c>,
+    /// design/cloud/01 §4.4) so the server's <c>IdleReaper</c> knows when it is safe to hibernate the machine.
+    /// </summary>
+    public async Task ReportActivityAsync(bool busy, DateTimeOffset lastInputAt, CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref _socket) is not { State: WebSocketState.Open } socket) return;
+        var message = new RelayControlMessage
+        {
+            Type = "activity",
+            Busy = busy,
+            LastInputAt = lastInputAt.ToUnixTimeSeconds(),
+        };
+        await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, cancellationToken);
+            limit.CancelAfter(TimeSpan.FromSeconds(10));
+            await socket.SendAsync((ReadOnlyMemory<byte>)JsonSerializer.SerializeToUtf8Bytes(message, RelayJsonContext.Default.RelayControlMessage), WebSocketMessageType.Text, true, limit.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is WebSocketException or IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Control socket is closing or reconnecting; the next heartbeat will report fresh state.
         }
         finally
         {
@@ -510,6 +589,8 @@ public sealed class RelayHostLink : IAsyncDisposable
                     while (await ReceiveAsync(socket, _stop.Token).ConfigureAwait(false) is { } message)
                     {
                         if (message.Type == "connect" && RelaySockets.IsTunnelId(message.Tunnel)) _ = MeetAsync(message.Tunnel!);
+                        else if (message.Type == "device-removed" && !string.IsNullOrWhiteSpace(message.DeviceId)) DeviceRemoved?.Invoke(message.DeviceId);
+                        else if (message.Type == "idle-warning" && message.SecondsRemaining is { } seconds) IdleWarning?.Invoke(seconds);
                     }
                 }
                 finally

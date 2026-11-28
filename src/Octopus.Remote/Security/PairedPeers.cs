@@ -32,6 +32,8 @@ public static class PairedVia
 {
     /// <summary>With the host's access password, by a device of the same account.</summary>
     public const string Password = "password";
+    /// <summary>Automatically trusted because both devices belong to the same account (Octopus Cloud, design/cloud/01 §7.2).</summary>
+    public const string Account = "account";
 }
 
 internal sealed class PairedPeersDocument

@@ -253,6 +253,29 @@ public sealed class RelaySession(Func<string?> url, IRelaySessionStore store, Fu
     }
 
     /// <summary>
+    /// Enrolls a cloud host at the relay using a single-use enrollment token (no browser step).
+    /// Throws <see cref="RelayException"/> (and <see cref="InvalidOperationException"/> when no address is set).
+    /// </summary>
+    public async Task EnrollCloudAsync(string enrollToken, string? deviceName = null, CancellationToken cancellationToken = default)
+    {
+        var url = RelayAccountClient.ParseUrl(Url) ?? throw new InvalidOperationException("No relay address is set.");
+        var device = await identity().ConfigureAwait(false);
+        var tokens = await RelayAccountClient.EnrollCloudAsync(url, enrollToken, device, deviceName, cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await AdoptAsync(url, tokens).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        SignInEnded = false;
+        Changed?.Invoke();
+    }
+
+    /// <summary>
     /// Waits for the person to confirm the code in a browser, asking the relay at the pace it set. Throws
     /// <see cref="RelayException"/> when the relay cannot be reached for good or refuses this device's key.
     /// </summary>

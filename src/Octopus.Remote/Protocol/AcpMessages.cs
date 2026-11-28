@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Octopus.Remote.Protocol;
 
 // A host's agent that runs as an ACP conversation in a GUI tab, shown on a device (design/ui/移动端功能扩展方案.html, G-A).
@@ -51,10 +53,39 @@ public static class AcpEntryKinds
     public const string Question = "question";
 }
 
+/// <summary>Wire schema version of remote ACP GUI snapshots and updates.</summary>
+public static class AcpProtocolVersions
+{
+    /// <summary>v1: flattened single-slot assistant entry (<c>Text</c>, <c>Thought</c>, <c>Tools</c>, <c>Notes</c>, <c>Plan</c>).</summary>
+    public const int V1 = 1;
+    /// <summary>v2: chronological interleaved <see cref="AcpEntryMessage.Blocks"/> and incremental <see cref="AcpUpdateMessage.BlockDeltas"/>.</summary>
+    public const int V2 = 2;
+}
+
+/// <summary>Block kinds carried in <see cref="AcpEntryMessage.Blocks"/> (ACP 2.0 Scheme A chronological stream).</summary>
+public static class AcpBlockKinds
+{
+    public const string Thought = "thought";
+    public const string Tool = "tool";
+    public const string Plan = "plan";
+    public const string Markdown = "markdown";
+    public const string Image = "image";
+    public const string Notice = "notice";
+}
+
+/// <summary>Subtypes of <see cref="AcpBlockKinds.Notice"/> blocks.</summary>
+public static class AcpNoticeKinds
+{
+    public const string Compaction = "compaction";
+    public const string StopReason = "stop_reason";
+}
+
 /// <summary>A conversation as it is when a device attaches.</summary>
 public sealed class AcpSnapshotMessage
 {
     public string ItemId { get; set; } = "";
+    /// <summary>Negotiated remote ACP wire version (<see cref="AcpProtocolVersions.V1"/> or <see cref="AcpProtocolVersions.V2"/>; 0 on older hosts means v1).</summary>
+    public int ProtocolVersion { get; set; } = AcpProtocolVersions.V1;
     /// <summary>The number of the last update included; the next <see cref="AcpUpdateMessage"/> has this plus one.</summary>
     public long Sequence { get; set; }
     /// <summary>One of <see cref="AcpStates"/>.</summary>
@@ -71,6 +102,8 @@ public sealed class AcpSnapshotMessage
     public bool HasEarlier { get; set; }
     /// <summary>Prompts queued while a turn runs.</summary>
     public int QueuedCount { get; set; }
+    /// <summary>Detailed prompts currently queued on the host (in dispatch order); null on older hosts that only send <see cref="QueuedCount"/>.</summary>
+    public List<AcpQueuedPromptMessage>? QueuedPrompts { get; set; }
     public AcpComposerMessage Composer { get; set; } = new();
     /// <summary>Session-level workflow task list (<c>TodoWrite</c>, <c>TaskCreate</c>/<c>TaskUpdate</c>, <c>update_steps</c>, or ACP <c>plan</c>).</summary>
     public List<AcpWorkflowTaskMessage>? Tasks { get; set; }
@@ -83,6 +116,18 @@ public sealed class AcpUpdateMessage
     public long Sequence { get; set; }
     /// <summary>New or changed entries; a new one goes after <see cref="AcpEntryMessage.AfterId"/> (null: at the end).</summary>
     public List<AcpEntryMessage> Upserts { get; set; } = [];
+    /// <summary>
+    /// ACP 2.0 incremental append deltas for streaming text/thought blocks (sent only to peers that negotiated
+    /// <c>acp.v2</c>; avoids re-sending full 32 KB entries on every streaming tick).
+    /// </summary>
+    public List<AcpBlockDeltaMessage>? BlockDeltas { get; set; }
+    /// <summary>
+    /// In-process v1 fallback upserts paired with <see cref="BlockDeltas"/> so <c>HostConnection</c> can
+    /// transparently downgrade delta-only v2 updates to full v1 <see cref="Upserts"/> for 1.x peers without
+    /// serializing them to 2.0 peers.
+    /// </summary>
+    [JsonIgnore]
+    public List<AcpEntryMessage>? LegacyFallbackUpserts { get; set; }
     /// <summary>Ids of entries that left the timeline.</summary>
     public List<string> Removed { get; set; } = [];
     /// <summary>Set when it changed; null when it did not.</summary>
@@ -90,6 +135,8 @@ public sealed class AcpUpdateMessage
     public string? StatusDetail { get; set; }
     public string? ErrorText { get; set; }
     public int? QueuedCount { get; set; }
+    /// <summary>Set when the queued prompt list changed (empty list means cleared; null means unchanged).</summary>
+    public List<AcpQueuedPromptMessage>? QueuedPrompts { get; set; }
     /// <summary>Set when the choices or the chosen values changed.</summary>
     public AcpComposerMessage? Composer { get; set; }
     /// <summary>Set when the session-level task list changed (empty list means cleared; null means unchanged).</summary>
@@ -123,8 +170,62 @@ public sealed class AcpEntryMessage
     public List<AcpWorkNoteMessage>? Notes { get; set; }
     /// <summary>Assistant: its plan, when it made one.</summary>
     public List<AcpPlanEntryMessage>? Plan { get; set; }
+    /// <summary>
+    /// ACP 2.0: chronological interleaved block stream (Scheme A) preserving exact relative order of thoughts,
+    /// tool calls, plans, interleaved Markdown segments, inline images, and notices. Null on v1 hosts or when
+    /// downgraded for v1 clients.
+    /// </summary>
+    public List<AcpBlockMessage>? Blocks { get; set; }
     public AcpPermissionMessage? Permission { get; set; }
     public AcpQuestionMessage? Question { get; set; }
+}
+
+/// <summary>One chronological block inside an ACP 2.0 assistant entry (<see cref="AcpEntryMessage.Blocks"/>).</summary>
+public sealed class AcpBlockMessage
+{
+    /// <summary>Stable per-entry block id used for in-place reconciliation and <see cref="AcpBlockDeltaMessage"/> appends.</summary>
+    public string Id { get; set; } = "";
+    /// <summary>One of <see cref="AcpBlockKinds"/> (unknown kinds are ignored gracefully by older/newer clients).</summary>
+    public string Kind { get; set; } = AcpBlockKinds.Markdown;
+    /// <summary>Markdown or thought text, or notice message.</summary>
+    public string? Text { get; set; }
+    /// <summary>For <see cref="AcpBlockKinds.Tool"/>: references <see cref="AcpToolMessage.Id"/> in <see cref="AcpEntryMessage.Tools"/>.</summary>
+    public string? ToolId { get; set; }
+    /// <summary>True while this block is still actively streaming on the host.</summary>
+    public bool IsStreaming { get; set; }
+    /// <summary>For <see cref="AcpBlockKinds.Image"/>: image generation/output metadata.</summary>
+    public AcpImageMessage? Image { get; set; }
+    /// <summary>For <see cref="AcpBlockKinds.Notice"/>: one of <see cref="AcpNoticeKinds"/>.</summary>
+    public string? NoticeKind { get; set; }
+}
+
+/// <summary>Inline generated image metadata carried in an ACP 2.0 <see cref="AcpBlockKinds.Image"/> block.</summary>
+public sealed class AcpImageMessage
+{
+    public string Id { get; set; } = "";
+    /// <summary><c>queued</c>, <c>generating</c>, <c>done</c>, or <c>error</c>.</summary>
+    public string Status { get; set; } = "done";
+    public double? Progress { get; set; }
+    public double AspectRatio { get; set; } = 1.0;
+    public string? Prompt { get; set; }
+    public string? AltText { get; set; }
+    public string? FilePath { get; set; }
+    public string? ErrorMessage { get; set; }
+}
+
+/// <summary>Incremental append delta for a single ACP 2.0 streaming block.</summary>
+public sealed class AcpBlockDeltaMessage
+{
+    public string EntryId { get; set; } = "";
+    public string BlockId { get; set; } = "";
+    /// <summary>One of <see cref="AcpBlockKinds"/> (<see cref="AcpBlockKinds.Markdown"/> or <see cref="AcpBlockKinds.Thought"/>).</summary>
+    public string Kind { get; set; } = AcpBlockKinds.Markdown;
+    /// <summary>When creating a new block in an existing entry: the preceding block id (null appends to the end).</summary>
+    public string? AfterBlockId { get; set; }
+    /// <summary>Text suffix to append to the block.</summary>
+    public string? AppendText { get; set; }
+    /// <summary>Updated streaming flag of the block (null keeps current flag).</summary>
+    public bool? IsStreaming { get; set; }
 }
 
 /// <summary>One intermediate assistant text segment folded into the work area.</summary>
@@ -311,6 +412,35 @@ public sealed class AcpSetOptionMessage
     /// <summary>One of <see cref="AcpOptionKinds"/>.</summary>
     public string Kind { get; set; } = AcpOptionKinds.Model;
     public string Value { get; set; } = "";
+}
+
+/// <summary>One queued follow-up prompt waiting on the host while a turn runs.</summary>
+public sealed class AcpQueuedPromptMessage
+{
+    public string Id { get; set; } = "";
+    public string Text { get; set; } = "";
+    /// <summary>Display names of attached images/files, when any.</summary>
+    public List<string>? Attachments { get; set; }
+}
+
+/// <summary>Management actions supported by <c>acp/queueAction</c>.</summary>
+public static class AcpQueueActions
+{
+    public const string SendNow = "sendNow";
+    public const string MoveUp = "moveUp";
+    public const string MoveDown = "moveDown";
+    public const string Remove = "remove";
+    public const string Clear = "clear";
+}
+
+/// <summary>Reorders, removes, clears, or immediately dispatches queued prompts on the host.</summary>
+public sealed class AcpQueueActionMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>One of <see cref="AcpQueueActions"/>.</summary>
+    public string Action { get; set; } = "";
+    /// <summary>Target queued prompt id; omitted for <see cref="AcpQueueActions.Clear"/>.</summary>
+    public string? PromptId { get; set; }
 }
 
 /// <summary>How much of a conversation goes over the wire.</summary>

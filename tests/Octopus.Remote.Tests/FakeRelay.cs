@@ -38,11 +38,12 @@ internal sealed class FakeRelay : IAsyncDisposable
     private readonly ConcurrentBag<WebSocket> _sockets = [];
     private readonly ConcurrentDictionary<string, Login> _logins = new();
     private readonly ConcurrentDictionary<string, byte[]> _keyChallenges = new();
+    private readonly ConcurrentDictionary<string, (string Account, string DeviceName)> _cloudEnrollTokens = new();
     // What is signed in: refresh token → (account, device), access token → the same.
     private readonly ConcurrentDictionary<string, (string Account, string DeviceId)> _refresh = new();
     private readonly ConcurrentDictionary<string, (string Account, string DeviceId)> _access = new();
     // The devices that signed in, as an account's list shows them.
-    private readonly ConcurrentDictionary<string, (string Account, string Name, string Kind)> _devices = new();
+    private readonly ConcurrentDictionary<string, (string Account, string Name, string Kind, string? PublicKey)> _devices = new();
     // What each online host said it offers (register.features, then "features" messages).
     private readonly ConcurrentDictionary<string, string[]> _features = new();
 
@@ -85,7 +86,16 @@ internal sealed class FakeRelay : IAsyncDisposable
     public IReadOnlyList<string> FeaturesOf(string deviceId) => _features.TryGetValue(deviceId, out var features) ? features : [];
 
     /// <summary>Puts a device on an account's list as if it had signed in somewhere (a phone, a computer that is off).</summary>
-    public void AddDevice(string deviceId, string name, string kind = "desktop", string account = "ada") => _devices[deviceId] = (account, name, kind);
+    public void AddDevice(string deviceId, string name, string kind = "desktop", string account = "ada", string? publicKey = null) =>
+        _devices[deviceId] = (account, name, kind, publicKey);
+
+    /// <summary>Issues a single-use cloud enrollment token for <paramref name="account"/>.</summary>
+    public string IssueCloudEnrollToken(string account = "ada", string deviceName = "Cloud Host")
+    {
+        var token = "oce1." + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        _cloudEnrollTokens[token] = (account, deviceName);
+        return token;
+    }
 
     /// <summary>How long the access tokens say they live.</summary>
     public int AccessSeconds { get; set; } = 900;
@@ -195,6 +205,9 @@ internal sealed class FakeRelay : IAsyncDisposable
         }
         if (path == "/v1/devices" && context.Request.HttpMethod == "GET")
         {
+            var includePublicKey = caller.DeviceId is not null
+                && _devices.TryGetValue(caller.DeviceId, out var callerDevice)
+                && callerDevice.Kind == "cloud";
             var devices = _devices.Where(device => device.Value.Account == caller.Account).OrderBy(device => device.Value.Name, StringComparer.Ordinal).Select(device =>
             {
                 var online = _hosts.ContainsKey(device.Key);
@@ -210,6 +223,7 @@ internal sealed class FakeRelay : IAsyncDisposable
                     ["lastSeenAt"] = DateTimeOffset.UtcNow,
                 };
                 if (online) row["features"] = FeaturesOf(device.Key);
+                if (includePublicKey && device.Value.PublicKey is { } pk) row["publicKey"] = pk;
                 return row;
             }).ToList();
             Respond(context, 200, JsonSerializer.Serialize(new Dictionary<string, object> { ["devices"] = devices }));
@@ -340,8 +354,25 @@ internal sealed class FakeRelay : IAsyncDisposable
                 var keyKind = Text("kind") == "phone" ? "phone" : "desktop";
                 LoginNames.Enqueue(keyName);
                 LoginClients.Enqueue((Text("platform"), Text("appVersion")));
-                _devices[keyPeer.DeviceId] = ("ada", keyName, keyKind);
+                _devices[keyPeer.DeviceId] = ("ada", keyName, keyKind, Convert.ToBase64String(keyPeer.Bytes));
                 Respond(context, 200, Issue("ada", keyPeer.DeviceId));
+                break;
+            case "/v1/auth/cloud-enroll":
+                if (Text("token") is not { } enrollToken || !_cloudEnrollTokens.TryRemove(enrollToken, out var enrollEntry))
+                {
+                    Respond(context, 401, """{"error":"invalid_token"}""");
+                    break;
+                }
+                var cloudPeer = DevicePublicKey.Parse(Convert.FromBase64String(Text("publicKey")!));
+                var enrollHash = SHA256.HashData([.. Encoding.ASCII.GetBytes("octopus-relay/1 cloud-enroll\n"), .. Encoding.ASCII.GetBytes(enrollToken)]);
+                if (Text("signature") is not { } enrollSig || !cloudPeer.Verify(enrollHash, Convert.FromBase64String(enrollSig)))
+                {
+                    Respond(context, 401, """{"error":"invalid_signature"}""");
+                    break;
+                }
+                var cloudName = string.IsNullOrWhiteSpace(Text("deviceName")) ? enrollEntry.DeviceName : Text("deviceName")!;
+                _devices[cloudPeer.DeviceId] = (enrollEntry.Account, cloudName, "cloud", Convert.ToBase64String(cloudPeer.Bytes));
+                Respond(context, 200, Issue(enrollEntry.Account, cloudPeer.DeviceId));
                 break;
             case "/v1/auth/device":
                 var deviceCode = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
@@ -377,7 +408,7 @@ internal sealed class FakeRelay : IAsyncDisposable
                 else if (pending.ApprovedBy is { } account)
                 {
                     _logins.TryRemove(code, out _);
-                    _devices[pending.Key.DeviceId] = (account, pending.Name, pending.Kind);
+                    _devices[pending.Key.DeviceId] = (account, pending.Name, pending.Kind, Convert.ToBase64String(pending.Key.Bytes));
                     Respond(context, 200, Issue(account, pending.Key.DeviceId));
                 }
                 else

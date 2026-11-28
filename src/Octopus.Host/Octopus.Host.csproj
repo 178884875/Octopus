@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <AssemblyName>octopus-host</AssemblyName>
+        <RootNamespace>Octopus.Host</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Avalonia.Headless" />
+        <PackageReference Include="Avalonia.Skia" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Octopus.App/Octopus.App.csproj" />
+    </ItemGroup>
+
+    <!-- Copy the signal forwarder beside octopus-host so agents launched inside the cloud host report signals. -->
+    <Target Name="CopySignalForwarderToHost" AfterTargets="Build">
+        <ItemGroup>
+            <SignalForwarderFile Include="$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/bin/$(Configuration)/$(TargetFramework)/octopus-signal*" />
+        </ItemGroup>
+        <Copy SourceFiles="@(SignalForwarderFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    </Target>
+</Project>

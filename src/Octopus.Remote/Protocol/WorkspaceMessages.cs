@@ -109,9 +109,29 @@ public static class RemoteMethods
     public const string AcpCancel = "acp/cancel";
     public const string AcpRespond = "acp/respond";
     public const string AcpSetOption = "acp/setOption";
+    public const string AcpQueueAction = "acp/queueAction";
     public const string AcpMentionTargets = "acp/mentionTargets";
+    /// <summary>Enumerates all unresolved permission/plan approval cards across open GUI conversations on this host.</summary>
+    public const string AcpPendingApprovals = "acp/pendingApprovals";
     /// <summary>Event: an attached GUI conversation changed.</summary>
     public const string AcpUpdate = "acp/update";
+
+    // Usage & multi-account quota summary.
+    public const string UsageSummary = "usage/summary";
+
+    // SSH hosts & port-forwarding tunnels.
+    public const string SshHostList = "ssh/hosts";
+    public const string SshHostTest = "ssh/host/test";
+    public const string TunnelList = "tunnel/list";
+    public const string TunnelCreate = "tunnel/create";
+    public const string TunnelStart = "tunnel/start";
+    public const string TunnelStop = "tunnel/stop";
+    public const string TunnelDelete = "tunnel/delete";
+
+    // Remote Desktop settings & workspace cleanup.
+    public const string HostSettingsGet = "host/settings/get";
+    public const string HostSettingsUpdate = "host/settings/update";
+    public const string HostCleanupRun = "host/cleanup/run";
 
     /// <summary>Event: projects or their items changed; the device reads the lists again.</summary>
     public const string WorkspaceChanged = "workspace/changed";
@@ -133,6 +153,8 @@ public static class RemoteMethods
     public const string CapabilityBrowse = "fs.browse";
     /// <summary>The host shows its GUI conversations (<see cref="AcpAttach"/> and the rest of <c>acp/*</c>).</summary>
     public const string CapabilityAcpGui = "acp.gui";
+    /// <summary>Both sides speak ACP 2.0 chronological block streams (<c>AcpEntryMessage.Blocks</c>) and incremental <c>AcpUpdateMessage.BlockDeltas</c>.</summary>
+    public const string CapabilityAcpV2 = "acp.v2";
     /// <summary>The host answers <see cref="AcpMentionTargets"/> and reads <c>AcpPromptMessage.Mentions</c>.</summary>
     public const string CapabilityAcpMentions = "acp.mentions";
     /// <summary>The host exposes branch workspaces (<see cref="WorkspaceOptions"/>, <see cref="WorkspaceCreate"/>, and workspace ids on items).</summary>
@@ -169,6 +191,14 @@ public static class RemoteMethods
     public const string CapabilityBotGroups = "bot.groups";
     /// <summary>Both sides support encrypted reverse LLM API proxy tunneling (<c>llm/proxy/*</c>).</summary>
     public const string CapabilityLlmTunnel = "llm.tunnel";
+    /// <summary>The host exposes cross-session unresolved ACP approval cards (<see cref="AcpPendingApprovals"/>).</summary>
+    public const string CapabilityAcpInbox = "acp.inbox";
+    /// <summary>The host exposes multi-agent usage &amp; quota snapshots (<see cref="UsageSummary"/>).</summary>
+    public const string CapabilityUsageSummary = "usage.summary";
+    /// <summary>The host exposes SSH hosts and port-forwarding tunnel management (<c>ssh/*</c>, <c>tunnel/*</c>).</summary>
+    public const string CapabilitySshTunnels = "ssh.tunnels";
+    /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
+    public const string CapabilityHostSettings = "host.settings";
 
     // Encrypted reverse LLM API tunnel (remote host -> controller -> upstream provider, design/20 §6).
     public const string LlmProxyOpen = "llm/proxy/open";
