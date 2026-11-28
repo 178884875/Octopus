@@ -31,6 +31,20 @@ public partial interface IRemoteWorkspace
     Task<RemoteFileBytes> ReadFileBytesAsync(RemoteProject project, string path, long maxBytes, CancellationToken cancellationToken = default) =>
         throw new IOException("Reading files is not supported.");
 
+    /// <summary>
+    /// Streams a file of the project into <paramref name="destination"/> for local saving/exporting.
+    /// Reports transfer progress from 0 to 1 and returns <see cref="RemoteFileBytesKind.TooLarge"/> when the file
+    /// exceeds <paramref name="maxBytes"/>.
+    /// </summary>
+    async Task<RemoteFileDownloadResult> DownloadFileAsync(RemoteProject project, string path, Stream destination, long maxBytes, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var raw = await ReadFileBytesAsync(project, path, maxBytes, cancellationToken).ConfigureAwait(false);
+        if (raw.Kind == RemoteFileBytesKind.TooLarge) return new RemoteFileDownloadResult(RemoteFileBytesKind.TooLarge, raw.Size);
+        if (raw.Data.Length > 0) await destination.WriteAsync(raw.Data, cancellationToken).ConfigureAwait(false);
+        progress?.Report(1);
+        return new RemoteFileDownloadResult(RemoteFileBytesKind.Ok, raw.Data.Length);
+    }
+
     /// <summary>The uncommitted changes of the repository a folder is in: <paramref name="workspacePath"/>, or the project's own folder when null.</summary>
     Task<RemoteChanges> GetChangesAsync(RemoteProject project, string? workspacePath, CancellationToken cancellationToken = default) =>
         throw new IOException("Reviewing changes is not supported.");

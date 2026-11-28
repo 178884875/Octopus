@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Sessions;
@@ -493,5 +495,206 @@ public class FilesTests
             Phone.Pump();
         }
         Assert.False(view.IsTimerRunning);
+    }
+
+    [AvaloniaFact]
+    public async Task Files_and_viewer_support_downloading_text_images_binary_and_large_remote_files()
+    {
+        var previousSaver = MobileHost.SaveDownloadedFile;
+        var savedFiles = new List<(string Name, string MimeType, byte[] Bytes)>();
+        var outcome = SavedFileOutcome.Saved;
+        MobileHost.SaveDownloadedFile = (_, sourcePath, fileName, mimeType, _) =>
+        {
+            if (outcome == SavedFileOutcome.Cancelled) return Task.FromResult(new SavedFileResult(SavedFileOutcome.Cancelled));
+            savedFiles.Add((fileName, mimeType, File.ReadAllBytes(sourcePath)));
+            return Task.FromResult(new SavedFileResult(outcome, $"Download/Octopus/{fileName}"));
+        };
+
+        try
+        {
+            // 1. Download directly from FilesPage list row (directories are not downloadable; files are).
+            using (var phone = new Phone())
+            {
+                var project = phone.Workspace.Hosts[0].Projects[0];
+                phone.Shell.ShowFiles(project);
+                var filesPage = phone.Top<FilesPage>();
+                var files = (FilesViewModel)filesPage.DataContext!;
+                Assert.True(Phone.Until(() => !files.IsLoading && files.Entries.Count > 0));
+
+                var toasts = new List<string>();
+                files.ToastRequested += toasts.Add;
+
+                var srcDir = files.Entries.Single(entry => entry.Name == "src");
+                Assert.False(srcDir.CanDownload);
+
+                var readme = files.Entries.Single(entry => entry.Name == "README.md");
+                Assert.True(readme.CanDownload);
+                await readme.DownloadCommand.ExecuteAsync(null);
+                Phone.Pump();
+
+                Assert.Single(savedFiles);
+                Assert.Equal("README.md", savedFiles[0].Name);
+                Assert.Equal("text/markdown", savedFiles[0].MimeType);
+                Assert.Contains("# Octopus", Encoding.UTF8.GetString(savedFiles[0].Bytes));
+                Assert.Contains(toasts, msg => msg.Contains("README.md", StringComparison.Ordinal));
+
+                // 2. Binary file in FileViewerPage shows a prominent Download button and downloads exact raw bytes.
+                phone.Shell.ShowFile(project, project.Path + "/assets/data.bin", "assets");
+                var binPage = phone.Top<FileViewerPage>();
+                var binViewer = (FileViewerViewModel)binPage.DataContext!;
+                Assert.True(Phone.Until(() => !binViewer.IsLoading && binViewer.HasMessage));
+                Assert.True(binViewer.CanDownload);
+                Assert.True(binViewer.ShowMessageDownloadButton);
+                Assert.True(binPage.FindControl<Control>("MessageDownloadButton")!.IsVisible);
+
+                var viewerToasts = new List<string>();
+                binViewer.ToastRequested += viewerToasts.Add;
+                await binViewer.DownloadCommand.ExecuteAsync(null);
+                Phone.Pump();
+
+                Assert.Equal(2, savedFiles.Count);
+                Assert.Equal("data.bin", savedFiles[1].Name);
+                Assert.Equal("application/octet-stream", savedFiles[1].MimeType);
+                Assert.Equal(new byte[] { 0x00, 0x01, 0x02, 0x03 }, savedFiles[1].Bytes);
+                Assert.Contains(viewerToasts, msg => msg.Contains("data.bin", StringComparison.Ordinal));
+
+                // 3. Cancelled save picker leaves state clean without error toast.
+                outcome = SavedFileOutcome.Cancelled;
+                viewerToasts.Clear();
+                await binViewer.DownloadCommand.ExecuteAsync(null);
+                Phone.Pump();
+                Assert.Empty(viewerToasts);
+                Assert.False(binViewer.IsDownloading);
+                outcome = SavedFileOutcome.Saved;
+            }
+
+            // 4. End-to-end download over the real remote protocol for a >1MB file that is too large to preview.
+            await using var relay = new FakeRelay();
+            await using var computer = await Computer.StartAsync(relay);
+            computer.Workspace.AddProject("App", "/repo/app");
+            var payload = new byte[FileViewerViewModel.MaxBytes + 4096];
+            for (var i = 0; i < payload.Length; i++) payload[i] = (byte)(i % 251);
+            computer.Workspace.Files["/repo/app/archive.zip"] = payload;
+
+            using var realPhone = new RealPhone(relay);
+            realPhone.SignIn(relay);
+            realPhone.Pair(computer);
+            var host = realPhone.Remote.Workspace.Hosts.Single(h => h.Id == computer.Identity.Id);
+            Assert.True(Phone.Until(() => host.Projects.Count == 1));
+            var remoteProject = host.Projects[0];
+
+            realPhone.Shell.ShowFile(remoteProject, "/repo/app/archive.zip");
+            var largeViewer = realPhone.Model<FileViewerViewModel>();
+            Assert.True(Phone.Until(() => !largeViewer.IsLoading && largeViewer.HasMessage));
+            Assert.True(largeViewer.ShowMessageDownloadButton);
+
+            await largeViewer.DownloadCommand.ExecuteAsync(null);
+            Phone.Pump();
+
+            var downloaded = savedFiles.Last();
+            Assert.Equal("archive.zip", downloaded.Name);
+            Assert.Equal("application/zip", downloaded.MimeType);
+            Assert.Equal(payload.Length, downloaded.Bytes.Length);
+            Assert.Equal(payload, downloaded.Bytes);
+        }
+        finally
+        {
+            MobileHost.SaveDownloadedFile = previousSaver;
+        }
+    }
+
+    [AvaloniaFact]
+    public void Image_viewer_supports_pinch_double_tap_wheel_zoom_and_clamped_panning()
+    {
+        // 1. Pure viewport math: fit-relative zoom works consistently for both small and large images.
+        var large = new MobileImageViewport(3000, 4000);
+        large.SetView(new Size(390, 600));
+        Assert.True(large.IsFit);
+        var fitW = large.RenderedWidth;
+        var fitH = large.RenderedHeight;
+        Assert.True(fitW <= 390 - 2 * MobileImageViewport.FitMargin + 0.1);
+        Assert.True(fitH <= 600 - 2 * MobileImageViewport.FitMargin + 0.1);
+
+        // Zooming 2x about a specific anchor keeps the exact image pixel under the anchor stationary.
+        var anchor = new Point(260, 220);
+        var beforeRect = large.ImageRect;
+        var relX = (anchor.X - beforeRect.X) / beforeRect.Width;
+        var relY = (anchor.Y - beforeRect.Y) / beforeRect.Height;
+        large.SetScale(2.0, anchor);
+        Assert.Equal(2.0, large.Scale, 3);
+        Assert.Equal(fitW * 2.0, large.RenderedWidth, 2);
+        Assert.True(large.CanPan);
+        var afterRect = large.ImageRect;
+        var anchoredScreenX = afterRect.X + relX * afterRect.Width;
+        var anchoredScreenY = afterRect.Y + relY * afterRect.Height;
+        Assert.Equal(anchor.X, anchoredScreenX, 1);
+        Assert.Equal(anchor.Y, anchoredScreenY, 1);
+
+        // Panning clamps to image edges and never drags the image off-screen.
+        large.Pan(new Vector(10_000, -10_000));
+        Assert.True(large.ImageRect.Left <= 0.1);
+        Assert.True(large.ImageRect.Bottom >= large.View.Height - 0.1);
+
+        // Double-tap resets back to Fit, and another double-tap zooms to 2.5x.
+        large.ToggleDoubleTap(anchor);
+        Assert.True(large.IsFit);
+        Assert.Equal(default, large.PanOffset);
+        large.ToggleDoubleTap(anchor);
+        Assert.Equal(MobileImageViewport.DoubleTapScale, large.Scale, 3);
+
+        // Small image (64x64) also grows smoothly from Fit rather than shrinking.
+        var small = new MobileImageViewport(64, 64);
+        small.SetView(new Size(390, 600));
+        var smallFitW = small.RenderedWidth;
+        small.ZoomIn();
+        Assert.Equal(1.5, small.Scale, 3);
+        Assert.True(small.RenderedWidth > smallFitW);
+
+        // 2. End-to-end inside FileViewerPage: PinchEvent and buttons stay synced with FileViewerViewModel.
+        using var phone = new Phone();
+        var project = phone.Workspace.Hosts[0].Projects[0];
+        phone.Shell.ShowFile(project, project.Path + "/assets/logo.png", "assets");
+        var page = phone.Top<FileViewerPage>();
+        var viewer = (FileViewerViewModel)page.DataContext!;
+        Assert.True(Phone.Until(() => !viewer.IsLoading && viewer.ShowImage));
+        Phone.Pump();
+
+        var canvas = page.FindControl<MobileImageCanvas>("ImageCanvas");
+        Assert.NotNull(canvas);
+        Assert.NotNull(viewer.ImageViewport);
+        Assert.True(viewer.IsZoomFit);
+
+        // Raise Avalonia PinchEvent on the canvas -> continuous zoom syncs back to ViewModel.
+        canvas!.RaiseEvent(new PinchEventArgs(2.2, new Point(195, 300)));
+        canvas.RaiseEvent(new PinchEndedEventArgs());
+        Phone.Pump();
+
+        Assert.False(viewer.IsZoomFit);
+        Assert.Equal(2.2, viewer.ZoomScale, 2);
+        Assert.Equal("220%", viewer.ZoomLabel);
+        Assert.True(viewer.CanZoomIn);
+        Assert.True(viewer.CanZoomOut);
+
+        // Stepping ZoomIn from 2.2x moves to the next clean step (3.0x); ZoomOut steps to 2.0x.
+        viewer.ZoomInCommand.Execute(null);
+        Assert.Equal(3.0, viewer.ZoomScale, 2);
+        viewer.ZoomOutCommand.Execute(null);
+        Assert.Equal(2.0, viewer.ZoomScale, 2);
+
+        // ResetZoom returns to Fit.
+        viewer.ResetZoomCommand.Execute(null);
+        Assert.True(viewer.IsZoomFit);
+        Assert.Equal(1.0, viewer.ZoomScale, 2);
+    }
+
+    [Fact]
+    public void File_download_helpers_sanitize_names_and_guess_mime_types()
+    {
+        Assert.Equal("a_b_c.txt", FileDownloading.SanitizeFileName("a/b\\c.txt"));
+        Assert.Equal("download", FileDownloading.SanitizeFileName(".."));
+        Assert.Equal("image/png", FileDownloading.GuessMimeType("shot.PNG"));
+        Assert.Equal("application/pdf", FileDownloading.GuessMimeType("spec.pdf"));
+        Assert.Equal("application/zip", FileDownloading.GuessMimeType("bundle.zip"));
+        Assert.Equal("application/octet-stream", FileDownloading.GuessMimeType("mystery.unknown"));
     }
 }

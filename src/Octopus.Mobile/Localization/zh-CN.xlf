@@ -590,6 +590,13 @@
     <unit id="BotGroupsLoadEarlier"><segment><source>Load earlier messages</source><target state="translated">加载更早的消息</target></segment></unit>
     <unit id="BotGroupsYou"><segment><source>You</source><target state="translated">我</target></segment></unit>
     <unit id="ConversationSendNow"><segment><source>Send now</source><target state="translated">立即发送</target></segment></unit>
+    <unit id="ConversationQueueToggle"><segment><source>Toggle queued messages</source><target state="translated">展开或收起待发送列表</target></segment></unit>
+    <unit id="ConversationQueueClear"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="ConversationQueueMoveUp"><segment><source>Move up</source><target state="translated">上移</target></segment></unit>
+    <unit id="ConversationQueueMoveDown"><segment><source>Move down</source><target state="translated">下移</target></segment></unit>
+    <unit id="ConversationQueueEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="ConversationQueueRemove"><segment><source>Remove</source><target state="translated">删除</target></segment></unit>
+    <unit id="ConversationQueueLegacyHint"><segment><source>Update desktop host to inspect and manage queued messages.</source><target state="translated">更新电脑端后可查看和管理待发送列表</target></segment></unit>
     <unit id="ConversationAttach"><segment><source>Attach photo or file</source><target state="translated">添加图片或文件</target></segment></unit>
     <unit id="ConversationAttachImage"><segment><source>Choose photo</source><target state="translated">选择图片</target></segment></unit>
     <unit id="ConversationAttachFile"><segment><source>Choose file</source><target state="translated">选择文件</target></segment></unit>
@@ -720,5 +727,157 @@
     <unit id="DiagnosticsClearDialogBody"><segment><source>This deletes all crash reports, runtime logs, and exported bundles stored on this device.</source><target state="translated">将删除本机保存的全部崩溃报告、运行日志及导出的诊断压缩包。</target></segment></unit>
     <unit id="DiagnosticsEnabledToast"><segment><source>Local diagnostic logging enabled.</source><target state="translated">已开启本地诊断日志收集。</target></segment></unit>
     <unit id="DiagnosticsDisabledToast"><segment><source>Diagnostic logging turned off.</source><target state="translated">已关闭诊断日志收集。</target></segment></unit>
+    <unit id="SessionLoadingConversationHint"><segment><source>Syncing conversation timeline…</source><target state="translated">正在同步对话时间线…</target></segment></unit>
+    <unit id="SessionLoadingTerminalHint"><segment><source>Attaching to remote terminal…</source><target state="translated">正在接入远程终端…</target></segment></unit>
+    <unit id="SessionLoadingSlowHint"><segment><source>Taking longer than usual — you can retry.</source><target state="translated">连接耗时较长，可点击重试</target></segment></unit>
+    <unit id="SessionLoadingRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="ConversationLoadEarlierVisible"><segment><source>Show {0} earlier messages</source><target state="translated">展开更早的 {0} 条消息</target></segment></unit>
+    <unit id="GlobalSearchTitle"><segment><source>Quick Search</source><target state="translated">全局快捷搜索</target></segment></unit>
+    <unit id="GlobalSearchPlaceholder"><segment><source>Search hosts, groups, projects, sessions, bots…</source><target state="translated">搜索主机、分组、项目、会话或 Bot…</target></segment></unit>
+    <unit id="GlobalSearchEmpty"><segment><source>No matching hosts, projects, sessions, or bots</source><target state="translated">未找到匹配的主机、项目、会话或 Bot</target></segment></unit>
+    <unit id="GlobalSearchHostsHeader"><segment><source>Computers</source><target state="translated">主机</target></segment></unit>
+    <unit id="GlobalSearchGroupsHeader"><segment><source>Project Groups</source><target state="translated">项目分组</target></segment></unit>
+    <unit id="GlobalSearchProjectsHeader"><segment><source>Projects</source><target state="translated">项目</target></segment></unit>
+    <unit id="GlobalSearchSessionsHeader"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
+    <unit id="GlobalSearchBotsHeader"><segment><source>Bots</source><target state="translated">Bots</target></segment></unit>
+    <unit id="WorkspaceActiveHostHint"><segment><source>Active workspace · tap to switch device</source><target state="translated">当前工作台 · 点按切换设备</target></segment></unit>
+    <unit id="WorkspaceSwitchDevice"><segment><source>Switch Computer</source><target state="translated">切换工作台主机</target></segment></unit>
+    <unit id="WorkspaceOpenHostAll"><segment><source>All Projects</source><target state="translated">全部项目</target></segment></unit>
+    <unit id="WorkspaceQuickNewSession"><segment><source>New</source><target state="translated">新建</target></segment></unit>
+    <unit id="InboxApprovalsHeader"><segment><source>Needs Approval · Act Directly</source><target state="translated">待审批 · 免进入直批</target></segment></unit>
+    <unit id="InboxApprovalPlanBadge"><segment><source>Plan</source><target state="translated">计划确认</target></segment></unit>
+    <unit id="InboxApprovalPermBadge"><segment><source>Permission</source><target state="translated">权限审批</target></segment></unit>
+    <unit id="InboxApprovalOpenSession"><segment><source>Open</source><target state="translated">查看会话</target></segment></unit>
+    <unit id="InboxApprovalAnswered"><segment><source>Response sent</source><target state="translated">已提交审批结果</target></segment></unit>
+    <unit id="MeModuleUsage"><segment><source>Usage &amp; Quota</source><target state="translated">多账户用量</target></segment></unit>
+    <unit id="MeModuleUsageHint"><segment><source>Agent limits &amp; accounts</source><target state="translated">配额窗口与账号</target></segment></unit>
+    <unit id="MeModuleTunnels"><segment><source>SSH Tunnels</source><target state="translated">SSH 隧道</target></segment></unit>
+    <unit id="MeModuleTunnelsHint"><segment><source>Port forwards &amp; hosts</source><target state="translated">端口转发与主机测试</target></segment></unit>
+    <unit id="MeModuleDesktopSettings"><segment><source>Desktop Config</source><target state="translated">远端桌面设置</target></segment></unit>
+    <unit id="MeModuleDesktopSettingsHint"><segment><source>Agents, providers &amp; plugins</source><target state="translated">智能体、模型商与插件</target></segment></unit>
+    <unit id="MeModuleQuickSearch"><segment><source>Global Search</source><target state="translated">全局搜索</target></segment></unit>
+    <unit id="MeModuleQuickSearchHint"><segment><source>Jump across hosts</source><target state="translated">跨设备秒搜直达</target></segment></unit>
+    <unit id="ProjectHubAction"><segment><source>Hub</source><target state="translated">工作区</target></segment></unit>
+    <unit id="ProjectHubTabSessions"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
+    <unit id="ProjectHubTabFiles"><segment><source>Files</source><target state="translated">文件</target></segment></unit>
+    <unit id="ProjectHubTabChanges"><segment><source>Git</source><target state="translated">变更</target></segment></unit>
+    <unit id="ProjectHubTabWorkspaces"><segment><source>Branches</source><target state="translated">分支</target></segment></unit>
+    <unit id="ProjectHubOpenFullFiles"><segment><source>Open full file browser</source><target state="translated">打开完整文件浏览</target></segment></unit>
+    <unit id="ProjectHubOpenFullChanges"><segment><source>Open full Git view</source><target state="translated">打开完整变更视图</target></segment></unit>
+    <unit id="ProjectHubNoChanges"><segment><source>Working tree is clean</source><target state="translated">当前工作区干净，暂无未提交变更</target></segment></unit>
+    <unit id="ProjectHubNoWorkspaces"><segment><source>No branch worktrees yet. Create one to isolate a feature or issue.</source><target state="translated">暂无隔离分支工作区，可新建 Worktree 并行开发</target></segment></unit>
+    <unit id="ProjectHubNewSession"><segment><source>New Session</source><target state="translated">新建会话</target></segment></unit>
+    <unit id="ProjectHubNewBranch"><segment><source>New Worktree</source><target state="translated">新建分支工作区</target></segment></unit>
+    <unit id="ProjectHubManageTunnels"><segment><source>SSH Tunnels</source><target state="translated">管理 SSH 隧道</target></segment></unit>
+    <unit id="UsageTitle"><segment><source>Usage &amp; Quota</source><target state="translated">多账户用量监控</target></segment></unit>
+    <unit id="UsageRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
+    <unit id="UsageEmpty"><segment><source>No usage snapshots reported on this host yet.</source><target state="translated">当前主机暂无已上报的智能体用量快照</target></segment></unit>
+    <unit id="UsageNoHost"><segment><source>Connect an online Desktop host to view usage and quotas.</source><target state="translated">请先连接一台在线桌面主机以查看用量配额</target></segment></unit>
+    <unit id="UsageAccountsHeader"><segment><source>Configured Accounts</source><target state="translated">已配置智能体账号</target></segment></unit>
+    <unit id="UsageActiveBadge"><segment><source>Active</source><target state="translated">当前使用</target></segment></unit>
+    <unit id="UsageStaleBadge"><segment><source>Stale</source><target state="translated">已过期</target></segment></unit>
+    <unit id="UsageSessionCost"><segment><source>Session ${0:0.##}</source><target state="translated">本轮花费 ${0:0.##}</target></segment></unit>
+    <unit id="UsageContextUsed"><segment><source>Context {0:0}%</source><target state="translated">上下文 {0:0}%</target></segment></unit>
+    <unit id="UsageCreditsLabel"><segment><source>Credits: {0}</source><target state="translated">余额：{0}</target></segment></unit>
+    <unit id="UsageResetsAt"><segment><source>Resets {0}</source><target state="translated">重置于 {0}</target></segment></unit>
+    <unit id="UsageWindowReset"><segment><source>Reset ready</source><target state="translated">窗口已重置</target></segment></unit>
+    <unit id="TunnelsTitle"><segment><source>SSH Tunnels</source><target state="translated">SSH 隧道与主机</target></segment></unit>
+    <unit id="TunnelsNew"><segment><source>New Tunnel</source><target state="translated">新建隧道</target></segment></unit>
+    <unit id="TunnelsEmpty"><segment><source>No SSH port forwards configured on this host yet.</source><target state="translated">该主机暂未配置 SSH 端口转发隧道</target></segment></unit>
+    <unit id="TunnelsSshHostsHeader"><segment><source>SSH Hosts (~/.ssh/config)</source><target state="translated">SSH 主机（~/.ssh/config）</target></segment></unit>
+    <unit id="TunnelsListHeader"><segment><source>Port Forwarding Tunnels</source><target state="translated">端口转发隧道</target></segment></unit>
+    <unit id="TunnelsTestHost"><segment><source>Test</source><target state="translated">测速</target></segment></unit>
+    <unit id="TunnelsStart"><segment><source>Start</source><target state="translated">启动</target></segment></unit>
+    <unit id="TunnelsStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
+    <unit id="TunnelsDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="TunnelsShowLog"><segment><source>Logs</source><target state="translated">日志</target></segment></unit>
+    <unit id="TunnelsHideLog"><segment><source>Hide logs</source><target state="translated">收起日志</target></segment></unit>
+    <unit id="TunnelsKindLocal"><segment><source>Local (-L)</source><target state="translated">本地转发 (-L)</target></segment></unit>
+    <unit id="TunnelsKindRemote"><segment><source>Remote (-R)</source><target state="translated">远程转发 (-R)</target></segment></unit>
+    <unit id="TunnelsHostAliasLabel"><segment><source>SSH Host Alias</source><target state="translated">SSH 主机别名</target></segment></unit>
+    <unit id="TunnelsNameLabel"><segment><source>Tunnel Name</source><target state="translated">隧道名称</target></segment></unit>
+    <unit id="TunnelsNamePlaceholder"><segment><source>e.g. Dev API, Staging DB…</source><target state="translated">例如：Dev API、测试库…</target></segment></unit>
+    <unit id="TunnelsBindLabel"><segment><source>Bind Address</source><target state="translated">绑定地址</target></segment></unit>
+    <unit id="TunnelsListenPortLabel"><segment><source>Listen Port</source><target state="translated">监听端口</target></segment></unit>
+    <unit id="TunnelsTargetHostLabel"><segment><source>Target Host</source><target state="translated">目标主机</target></segment></unit>
+    <unit id="TunnelsTargetPortLabel"><segment><source>Target Port</source><target state="translated">目标端口</target></segment></unit>
+    <unit id="TunnelsAutoStart"><segment><source>Auto-start with project</source><target state="translated">随项目自动启动</target></segment></unit>
+    <unit id="TunnelsAutoReconnect"><segment><source>Auto-reconnect on drop</source><target state="translated">断线自动重连</target></segment></unit>
+    <unit id="TunnelsCreateConfirm"><segment><source>Create &amp; Start Tunnel</source><target state="translated">创建并启动隧道</target></segment></unit>
+    <unit id="TunnelsStateRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="TunnelsStateConnecting"><segment><source>Connecting</source><target state="translated">连接中</target></segment></unit>
+    <unit id="TunnelsStateReconnecting"><segment><source>Reconnecting</source><target state="translated">重连中</target></segment></unit>
+    <unit id="TunnelsStateWaiting"><segment><source>Waiting</source><target state="translated">等待登录</target></segment></unit>
+    <unit id="TunnelsStateFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="TunnelsStateStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
+    <unit id="DesktopSettingsTitle"><segment><source>Desktop Config</source><target state="translated">远端桌面设置</target></segment></unit>
+    <unit id="DesktopSettingsSearchPlaceholder"><segment><source>Filter Desktop settings…</source><target state="translated">筛选桌面端配置项…</target></segment></unit>
+    <unit id="DesktopSettingsNoHost"><segment><source>Connect an online Desktop host to manage its remote settings.</source><target state="translated">请先连接在线桌面主机以管理其配置</target></segment></unit>
+    <unit id="DesktopSettingsSavedToast"><segment><source>Synced to Desktop</source><target state="translated">已同步到桌面端</target></segment></unit>
+    <unit id="DesktopSettingsSectionAgents"><segment><source>Agents &amp; Collaboration</source><target state="translated">智能体与多智能体协作</target></segment></unit>
+    <unit id="DesktopSettingsDefaultSurface"><segment><source>Default agent surface</source><target state="translated">默认会话界面</target></segment></unit>
+    <unit id="DesktopSettingsSurfaceGui"><segment><source>GUI</source><target state="translated">图形对话</target></segment></unit>
+    <unit id="DesktopSettingsSurfaceTerminal"><segment><source>Terminal</source><target state="translated">原生终端</target></segment></unit>
+    <unit id="DesktopSettingsDefaultPermission"><segment><source>Default permission mode</source><target state="translated">默认权限模式</target></segment></unit>
+    <unit id="DesktopSettingsSystemProxy"><segment><source>Use system proxy for agents</source><target state="translated">智能体继承系统代理</target></segment></unit>
+    <unit id="DesktopSettingsCollab"><segment><source>Multi-agent collaboration</source><target state="translated">多智能体委派与协作</target></segment></unit>
+    <unit id="DesktopSettingsCollabRemote"><segment><source>Allow cross-host delegation</source><target state="translated">允许跨主机委派任务</target></segment></unit>
+    <unit id="DesktopSettingsInstalledAgents"><segment><source>Installed Agents</source><target state="translated">桌面端智能体开关</target></segment></unit>
+    <unit id="DesktopSettingsSectionProviders"><segment><source>Model Providers</source><target state="translated">模型提供商（API）</target></segment></unit>
+    <unit id="DesktopSettingsProvidersEmpty"><segment><source>No custom model providers configured on this Desktop host.</source><target state="translated">该桌面端尚未配置自定义模型提供商</target></segment></unit>
+    <unit id="DesktopSettingsSectionGeneral"><segment><source>Desktop General &amp; Terminal</source><target state="translated">桌面通用与终端</target></segment></unit>
+    <unit id="DesktopSettingsLaunchAtLogin"><segment><source>Launch Desktop at login</source><target state="translated">桌面端开机自启</target></segment></unit>
+    <unit id="DesktopSettingsCloseToTray"><segment><source>Minimize to system tray on close</source><target state="translated">关闭窗口最小化到托盘</target></segment></unit>
+    <unit id="DesktopSettingsTerminalFont"><segment><source>Desktop terminal font size</source><target state="translated">桌面终端字号</target></segment></unit>
+    <unit id="DesktopSettingsRestoreItems"><segment><source>Restore open sessions on startup</source><target state="translated">启动时恢复上次会话</target></segment></unit>
+    <unit id="DesktopSettingsResumeAgents"><segment><source>Resume agent conversations on restart</source><target state="translated">重启后自动续接智能体</target></segment></unit>
+    <unit id="DesktopSettingsConfirmPaste"><segment><source>Confirm multi-line paste on Desktop</source><target state="translated">桌面端多行粘贴确认</target></segment></unit>
+    <unit id="DesktopSettingsSectionCleanup"><segment><source>Workspace Auto-Cleanup</source><target state="translated">分支工作区自动清理</target></segment></unit>
+    <unit id="DesktopSettingsCleanupMerged"><segment><source>Clean merged branch worktrees</source><target state="translated">清理已合并分支工作区</target></segment></unit>
+    <unit id="DesktopSettingsCleanupUnchanged"><segment><source>Clean unchanged worktrees</source><target state="translated">清理无改动的空工作区</target></segment></unit>
+    <unit id="DesktopSettingsCleanupInactive"><segment><source>Clean inactive worktrees</source><target state="translated">清理长期不活跃工作区</target></segment></unit>
+    <unit id="DesktopSettingsCleanupRunNow"><segment><source>Run auto-cleanup now</source><target state="translated">立即执行自动清理</target></segment></unit>
+    <unit id="DesktopSettingsCleanupCandidates"><segment><source>{0} candidates recommended</source><target state="translated">建议清理 {0} 个工作区</target></segment></unit>
+    <unit id="DesktopSettingsSectionPlugins"><segment><source>Installed Plugins</source><target state="translated">桌面端插件管理</target></segment></unit>
+    <unit id="DesktopSettingsPluginsEmpty"><segment><source>No plugins found on this Desktop host.</source><target state="translated">该桌面端未检测到插件</target></segment></unit>
+    <unit id="DesktopSettingsNotInstalled"><segment><source>Not installed</source><target state="translated">未安装</target></segment></unit>
+    <unit id="DesktopSettingsSecretReady"><segment><source>API key set</source><target state="translated">已配密钥</target></segment></unit>
+    <unit id="DesktopSettingsSecretMissing"><segment><source>No key</source><target state="translated">未配密钥</target></segment></unit>
+    <unit id="HostPickerLabel"><segment><source>Desktop Host</source><target state="translated">目标桌面主机</target></segment></unit>
+    <unit id="CloudBadge"><segment><source>Cloud</source><target state="translated">云主机</target></segment></unit>
+    <unit id="CloudSectionTitle"><segment><source>Octopus Cloud</source><target state="translated">Octopus Cloud 云主机</target></segment></unit>
+    <unit id="CloudFreeTitle"><segment><source>Free Cloud Computer</source><target state="translated">免费云主机</target></segment></unit>
+    <unit id="CloudFreeSpec"><segment><source>2 vCPU · 4 GB RAM · 20 GB disk · 100 GB/mo</source><target state="translated">2 核 · 4G 内存 · 20G 磁盘 · 100G/月流量</target></segment></unit>
+    <unit id="CloudFreeHint"><segment><source>Run terminals, Claude, Codex, files, and Git directly from your phone — no desktop computer needed.</source><target state="translated">无需绑定本地电脑，直接在手机上开终端、跑智能体、管理项目与代码。</target></segment></unit>
+    <unit id="CloudProvisionButton"><segment><source>Start Free Cloud</source><target state="translated">免费开通云主机</target></segment></unit>
+    <unit id="CloudProvisioning"><segment><source>Provisioning…</source><target state="translated">正在开通…</target></segment></unit>
+    <unit id="CloudStartButton"><segment><source>Start</source><target state="translated">唤醒启动</target></segment></unit>
+    <unit id="CloudWakeAction"><segment><source>Wake</source><target state="translated">唤醒</target></segment></unit>
+    <unit id="CloudStopButton"><segment><source>Hibernate</source><target state="translated">休眠</target></segment></unit>
+    <unit id="CloudOpenWorkspaceButton"><segment><source>Open Workspace</source><target state="translated">进入云工作区</target></segment></unit>
+    <unit id="CloudStateRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="CloudStateHibernated"><segment><source>Hibernated</source><target state="translated">已休眠</target></segment></unit>
+    <unit id="CloudStateStarting"><segment><source>Starting…</source><target state="translated">正在唤醒…</target></segment></unit>
+    <unit id="CloudStateProvisioning"><segment><source>Provisioning…</source><target state="translated">正在开通…</target></segment></unit>
+    <unit id="CloudStateStopping"><segment><source>Hibernating…</source><target state="translated">正在休眠…</target></segment></unit>
+    <unit id="CloudStateSuspended"><segment><source>Suspended</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="CloudStateFailed"><segment><source>Failed</source><target state="translated">异常</target></segment></unit>
+    <unit id="CloudHibernatedHint"><segment><source>Hibernated · Tap to wake</source><target state="translated">已休眠 · 点击唤醒</target></segment></unit>
+    <unit id="CloudStageScheduling"><segment><source>Scheduling node…</source><target state="translated">正在调度节点…</target></segment></unit>
+    <unit id="CloudStageStartingContainer"><segment><source>Starting container…</source><target state="translated">正在启动容器…</target></segment></unit>
+    <unit id="CloudStageWaitingHost"><segment><source>Waiting for host…</source><target state="translated">等待主机上线…</target></segment></unit>
+    <unit id="CloudStageStoppingContainer"><segment><source>Saving &amp; hibernating…</source><target state="translated">保存并休眠中…</target></segment></unit>
+    <unit id="CloudUsageSummary"><segment><source>Traffic {0} / {1} · Disk {2} / {3}</source><target state="translated">本月流量 {0} / {1} · 磁盘 {2} / {3}</target></segment></unit>
+    <unit id="CloudActionFailed"><segment><source>Cloud error: {0}</source><target state="translated">云主机操作失败：{0}</target></segment></unit>
+    <unit id="CloudConnectAction"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
+    <unit id="FileDownload"><segment><source>Download</source><target state="translated">下载</target></segment></unit>
+    <unit id="FileDownloadButton"><segment><source>Download file</source><target state="translated">下载文件</target></segment></unit>
+    <unit id="FileDownloading"><segment><source>Downloading {0}…</source><target state="translated">正在下载 {0}…</target></segment></unit>
+    <unit id="FileDownloadingPercent"><segment><source>Downloading {0} · {1}%</source><target state="translated">正在下载 {0} · {1}%</target></segment></unit>
+    <unit id="FileDownloadSaved"><segment><source>Saved: {0}</source><target state="translated">已保存：{0}</target></segment></unit>
+    <unit id="FileDownloadShared"><segment><source>Ready to save or share: {0}</source><target state="translated">已准备好保存或分享：{0}</target></segment></unit>
+    <unit id="FileDownloadTooLarge"><segment><source>File is {0}, over the {1} download limit.</source><target state="translated">文件大小 {0}，超过下载上限 {1}。</target></segment></unit>
+    <unit id="FileDownloadFailed"><segment><source>Download failed: {0}</source><target state="translated">下载失败：{0}</target></segment></unit>
+    <unit id="FileDownloadUnavailable"><segment><source>Saving downloaded files is not available on this device.</source><target state="translated">当前设备暂不支持保存下载文件。</target></segment></unit>
   </file>
 </xliff>

@@ -4,6 +4,7 @@
              xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
              xmlns:l="using:Octopus.Mobile.Localization"
              xmlns:common="using:Octopus.Mobile.Common"
+             xmlns:shell="using:Octopus.Mobile.Shell"
              x:Class="Octopus.Mobile.Common.SessionWorkspaceOverlay"
              x:DataType="common:SessionWorkspaceViewModel">
     <UserControl.Resources>
@@ -14,8 +15,15 @@
     </UserControl.Resources>
 
     <Panel>
+        <!-- Lazy-mounted overlays stay detached until first opened so entering/switching sessions pays zero sheet cost. -->
+        <Panel Name="ActiveOverlayHost" />
+
+        <Panel Name="OverlayStagingHost" IsVisible="False">
         <!-- Scheme C top-right anchored popover menu: workspace navigation (Files / Changes / Branches / Sessions) + current session actions. -->
         <Panel Name="PopoverOverlay" IsVisible="{Binding IsPopoverOpen}">
+            <Panel.Styles>
+                <shell:MobileSessionChromeStyles />
+            </Panel.Styles>
             <Button Name="PopoverBackdrop"
                     Classes="popoverBackdrop"
                     Command="{Binding ClosePopoverCommand}" />
@@ -202,6 +210,11 @@
                     IsOpen="{Binding IsBranchesSheetOpen, Mode=TwoWay}"
                     MaxHeightFraction="0.82"
                     Title="{l:MobileLangResource SessionBranchesTitle}">
+            <arcm:Sheet.Styles>
+                <shell:MobileSessionChromeStyles />
+                <shell:MobileCardStyles />
+                <shell:MobileFileStyles />
+            </arcm:Sheet.Styles>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="16,4,16,20" Spacing="12">
                     <TextBlock Classes="sectionHeader" Text="{l:MobileLangResource SessionBranchesWorkspacesHeader}" />
@@ -331,6 +344,10 @@
                     IsOpen="{Binding IsSessionsSheetOpen, Mode=TwoWay}"
                     MaxHeightFraction="0.82"
                     Title="{l:MobileLangResource SessionSessionsTitle}">
+            <arcm:Sheet.Styles>
+                <shell:MobileSessionChromeStyles />
+                <shell:MobileCardStyles />
+            </arcm:Sheet.Styles>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="16,4,16,20" Spacing="8">
                     <ItemsControl Name="ProjectSessionsList" ItemsSource="{Binding ProjectSessions}">
@@ -398,6 +415,7 @@
                 </StackPanel>
             </ScrollViewer>
         </arcm:Sheet>
+        </Panel>
 
         <!-- Rename sheet, Close dialog, and Toast notices -->
         <common:SessionActionOverlays Name="Overlays" DataContext="{Binding Actions}" />

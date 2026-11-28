@@ -20,10 +20,16 @@ public partial class TerminalPage : Page, ITerminalSurface, IClosablePage
 {
     /// <summary>How often the screen is read for an agent's choices while the page is showing.</summary>
     private static readonly TimeSpan ReplyRefresh = TimeSpan.FromMilliseconds(700);
+    private static readonly TimeSpan ReadyPollInterval = TimeSpan.FromMilliseconds(120);
+    private static readonly TimeSpan ReadyMaxWait = TimeSpan.FromMilliseconds(1200);
 
     private readonly TerminalViewModel _viewModel;
     private readonly DispatcherTimer _replies;
+    private DispatcherTimer? _readyPoll;
+    private DateTime _startedAtUtc;
     private bool _attached;
+    private bool _started;
+    private bool _closed;
 
     public TerminalPage(TerminalViewModel viewModel)
     {
@@ -38,8 +44,9 @@ public partial class TerminalPage : Page, ITerminalSurface, IClosablePage
         // Before the terminal sees it: text typed while Ctrl is armed becomes a control character.
         AddHandler(TextInputEvent, OnTextTyped, RoutingStrategies.Tunnel);
         Terminal.IsMirror = viewModel.IsMirror;
-        Terminal.Start(viewModel.Spec, viewModel.Factory);
         viewModel.Attach(this);
+        // Defer PTY attach past frame 1 so NavigationStack.Push starts smoothly with the terminal skeleton visible.
+        Dispatcher.UIThread.Post(StartTerminalIfOpen, DispatcherPriority.Loaded);
     }
 
     public void SendText(string text) => Terminal.SendText(text);
@@ -60,12 +67,52 @@ public partial class TerminalPage : Page, ITerminalSurface, IClosablePage
     /// <summary>The page left the stack: the connection to the session ends (the program on the host keeps running).</summary>
     public void OnClosed()
     {
+        _closed = true;
         _attached = false;
         MobileHost.Backgrounded -= OnBackgrounded;
         MobileHost.Foregrounded -= OnForegrounded;
         _replies.Stop();
+        StopReadyPoll();
         _viewModel.Dispose();
-        _ = Terminal.CloseAsync();
+        if (_started) _ = Terminal.CloseAsync();
+    }
+
+    private void StartTerminalIfOpen()
+    {
+        if (_closed || _started) return;
+        _started = true;
+        _startedAtUtc = DateTime.UtcNow;
+        Terminal.Start(_viewModel.Spec, _viewModel.Factory);
+        if (Terminal.ReadVisibleTailText(4).Trim().Length > 0)
+        {
+            _viewModel.MarkTerminalReady();
+            return;
+        }
+        _readyPoll = new DispatcherTimer { Interval = ReadyPollInterval };
+        _readyPoll.Tick += OnReadyPollTick;
+        _readyPoll.Start();
+    }
+
+    private void OnReadyPollTick(object? sender, EventArgs e)
+    {
+        if (_closed)
+        {
+            StopReadyPoll();
+            return;
+        }
+        if (Terminal.ReadVisibleTailText(4).Trim().Length > 0 || DateTime.UtcNow - _startedAtUtc >= ReadyMaxWait)
+        {
+            StopReadyPoll();
+            _viewModel.MarkTerminalReady();
+        }
+    }
+
+    private void StopReadyPoll()
+    {
+        if (_readyPoll is null) return;
+        _readyPoll.Stop();
+        _readyPoll.Tick -= OnReadyPollTick;
+        _readyPoll = null;
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -85,6 +132,14 @@ public partial class TerminalPage : Page, ITerminalSurface, IClosablePage
         MobileHost.Backgrounded -= OnBackgrounded;
         MobileHost.Foregrounded -= OnForegrounded;
         _replies.Stop();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property != IsVisibleProperty || !_attached) return;
+        if (IsVisible && !MobileHost.IsBackgrounded) _replies.Start();
+        else _replies.Stop();
     }
 
     private void OnBackgrounded() => Dispatcher.UIThread.Post(_replies.Stop);

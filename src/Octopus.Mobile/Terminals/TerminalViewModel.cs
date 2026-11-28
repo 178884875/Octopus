@@ -114,6 +114,14 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
     /// <summary>The terminal shows a session another computer runs: the control only mirrors it.</summary>
     public bool IsMirror => _workspace.MirrorsTerminals;
 
+    /// <summary>True while the terminal view is attaching and waiting for its initial screen snapshot.</summary>
+    [ObservableProperty] public partial bool IsInitialLoading { get; private set; } = true;
+
+    public string LoadingStatusText => MobileLangResources.Get(MobileLangResourceKind.SessionLoadingTerminalHint);
+
+    /// <summary>Hides the initial entry skeleton once the terminal has started rendering content.</summary>
+    public void MarkTerminalReady() => IsInitialLoading = false;
+
     [ObservableProperty] public partial TerminalInputMode Mode { get; private set; }
     public bool IsViewing => Mode == TerminalInputMode.Viewing;
     public bool IsComposing => Mode == TerminalInputMode.Composing;

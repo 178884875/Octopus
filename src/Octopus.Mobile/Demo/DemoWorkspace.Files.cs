@@ -139,6 +139,9 @@ public sealed partial class DemoWorkspace
     /// <summary>The pictures "uploaded" so far, for tests: the session, the name and the bytes.</summary>
     internal List<(RemoteSession Session, string Name, byte[] Data)> Uploads { get; } = [];
 
+    /// <summary>The files "downloaded" so far, for tests: the project, the path and the byte length.</summary>
+    internal List<(RemoteProject Project, string Path, long Size)> Downloads { get; } = [];
+
     public bool SupportsUpload(RemoteHost host) => FilesSupported;
 
     /// <summary>Takes the picture in four steps of progress and answers with a path in a made-up temporary folder.</summary>
@@ -208,6 +211,25 @@ public sealed partial class DemoWorkspace
         return Task.FromResult(data.Length > maxBytes
             ? new RemoteFileBytes(RemoteFileBytesKind.TooLarge, [], data.Length)
             : new RemoteFileBytes(RemoteFileBytesKind.Ok, data, data.Length));
+    }
+
+    public async Task<RemoteFileDownloadResult> DownloadFileAsync(RemoteProject project, string path, Stream destination, long maxBytes, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    {
+        var raw = await ReadFileBytesAsync(project, path, maxBytes, cancellationToken).ConfigureAwait(false);
+        if (raw.Kind == RemoteFileBytesKind.TooLarge) return new RemoteFileDownloadResult(RemoteFileBytesKind.TooLarge, raw.Size);
+        if (raw.Data.Length > 0)
+        {
+            var half = raw.Data.Length / 2;
+            if (half > 0)
+            {
+                await destination.WriteAsync(raw.Data.AsMemory(0, half), cancellationToken).ConfigureAwait(false);
+                progress?.Report((double)half / raw.Data.Length);
+            }
+            await destination.WriteAsync(raw.Data.AsMemory(half), cancellationToken).ConfigureAwait(false);
+        }
+        progress?.Report(1);
+        Downloads.Add((project, path, raw.Data.Length));
+        return new RemoteFileDownloadResult(RemoteFileBytesKind.Ok, raw.Data.Length);
     }
 
     public Task<RemoteChanges> GetChangesAsync(RemoteProject project, string? workspacePath, CancellationToken cancellationToken = default)

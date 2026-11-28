@@ -145,6 +145,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
             account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
         MobileHost.Haptic = AndroidHaptics.Perform;
         MobileHost.Updater = Updates.MobileUpdater.Create(new AndroidUpdatePlatform(context), MobileHost.OpenBrowser);
+        MobileHost.SaveDownloadedFile = (topLevel, sourcePath, fileName, mimeType, ct) =>
+            AndroidFileDownload.SaveAsync(context, topLevel, sourcePath, fileName, mimeType, ct);
     }
 
     /// <summary>What a computer shows for this phone: "Google Pixel 9", the maker and the model.</summary>

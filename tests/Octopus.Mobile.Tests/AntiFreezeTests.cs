@@ -11,6 +11,7 @@ using Octopus.Mobile.Terminals;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Tests;
+using TKCode.Arc;
 using Xunit;
 
 namespace Octopus.Mobile.Tests;
@@ -98,47 +99,47 @@ public class AntiFreezeTests
             Assert.Null(TopLevel.GetTopLevel(page.FindControl<Control>("AccountTabContent")!));
             Assert.False(page.FindControl<Control>("AccountTabContent")!.IsEffectivelyVisible);
 
-            // Switch to Tab 3 (Me): only AccountTabContent is mounted, Settings button & row are visible.
+            // Switch to Tab 3 (Me): only AccountTabContent is mounted; Settings & Diagnostics rows are cleanly located in Me tab.
             hosts.SelectedTab = HostsViewModel.TabAccount;
             Phone.Pump();
             Assert.Same(page.FindControl<Control>("AccountTabContent"), page.ActiveTabView);
             Assert.NotNull(TopLevel.GetTopLevel(page.FindControl<Control>("AccountTabContent")!));
             Assert.Null(TopLevel.GetTopLevel(page.FindControl<Control>("ActivityTabContent")!));
             Assert.False(page.FindControl<Control>("ActivityTabContent")!.IsEffectivelyVisible);
-            Assert.True(page.FindControl<Control>("NavSettingsButton")!.IsEffectivelyVisible);
+            Assert.Null(page.FindControl<Control>("NavSettingsButton"));
             Assert.True(page.FindControl<Control>("MeSettingsRow")!.IsEffectivelyVisible);
+            Assert.True(page.FindControl<Control>("MeDiagnosticsRow")!.IsEffectivelyVisible);
 
-            // Clicking Settings from Me tab pushes SettingsPage.
+            // Clicking Settings from Me tab pushes focused SettingsPage.
             hosts.OpenSettingsCommand.Execute(null);
             Phone.Settle();
             var settingsPage = phone.Top<SettingsPage>();
             var settingsVm = (SettingsViewModel)settingsPage.DataContext!;
 
-            // Theme, anti-freeze toggles, terminal font size, and live search all work.
+            // Theme switching updates both ArcThemeManager (palette tokens) and Avalonia RequestedThemeVariant.
             settingsVm.SelectedThemeIndex = (int)MobileThemeMode.Dark;
             Assert.Equal(MobileThemeMode.Dark, MobilePreferences.Current.ThemeMode);
             Assert.Equal(ThemeVariant.Dark, Avalonia.Application.Current?.RequestedThemeVariant);
+            Assert.Equal(ArcAppearance.Dark, ArcTheme.State.Appearance);
+            Assert.True(ArcTheme.Manager.IsDark);
 
-            settingsVm.SuspendStreamInBackground = false;
+            settingsVm.SelectedThemeIndex = (int)MobileThemeMode.Light;
+            Assert.Equal(MobileThemeMode.Light, MobilePreferences.Current.ThemeMode);
+            Assert.Equal(ThemeVariant.Light, Avalonia.Application.Current?.RequestedThemeVariant);
+            Assert.Equal(ArcAppearance.Light, ArcTheme.State.Appearance);
+            Assert.False(ArcTheme.Manager.IsDark);
+
+            // Unified anti-freeze toggle keeps both underlying background flags in sync.
+            settingsVm.BackgroundAntiFreezeProtection = false;
             Assert.False(MobilePreferences.Current.SuspendStreamInBackground);
-            settingsVm.SuspendStreamInBackground = true;
+            Assert.False(MobilePreferences.Current.SnapshotResyncOnResume);
+            settingsVm.BackgroundAntiFreezeProtection = true;
             Assert.True(MobilePreferences.Current.SuspendStreamInBackground);
+            Assert.True(MobilePreferences.Current.SnapshotResyncOnResume);
 
             var beforeFont = settingsVm.TerminalFontSize;
             settingsVm.LargerFontCommand.Execute(null);
             Assert.Equal(beforeFont + 1, settingsVm.TerminalFontSize);
-
-            settingsVm.SearchQuery = "后台";
-            Assert.True(settingsVm.ShowPerformanceSection);
-            Assert.False(settingsVm.ShowAppearanceSection);
-            Assert.False(settingsVm.HasNoSearchResults);
-
-            // Non-matching search shows clean empty state and clears back cleanly.
-            settingsVm.SearchQuery = "不存在的设置项xyz";
-            Assert.True(settingsVm.HasNoSearchResults);
-            settingsVm.ClearSearchCommand.Execute(null);
-            Assert.False(settingsVm.HasSearchQuery);
-            Assert.False(settingsVm.HasNoSearchResults);
 
             // Live CompactDensity toggle applies/removes .compact CSS class on MobileShell root immediately.
             Assert.Contains("compact", phone.Shell.Classes);
@@ -147,6 +148,7 @@ public class AntiFreezeTests
             Assert.DoesNotContain("compact", phone.Shell.Classes);
             settingsVm.ResetDefaultsCommand.Execute(null);
             Phone.Pump();
+            Assert.Equal(ArcAppearance.System, ArcTheme.State.Appearance);
             Assert.True(MobilePreferences.Current.CompactDensity);
             Assert.Contains("compact", phone.Shell.Classes);
             Assert.Equal(12, settingsVm.TerminalFontSize);
@@ -293,5 +295,74 @@ public class AntiFreezeTests
             MobileHost.NotifyForegrounded();
             MobilePreferences.Current.ResetToDefaults();
         }
+    }
+
+    [AvaloniaFact]
+    public async Task Conversation_mounts_windowed_tail_entries_on_entry_and_expands_earlier_on_demand()
+    {
+        await using var relay = new FakeRelay();
+        await using var studio = await Computer.StartAsync(relay);
+        var project = studio.Workspace.AddProject("Octopus", "/home/ada/code/Octopus");
+        var gui = studio.Workspace.AddItem(project, "长对话窗口化测试", "claude", surface: ItemSurfaces.Gui);
+        var fakeConv = studio.Workspace.ConversationOf(gui.Id);
+        for (var i = 1; i <= 40; i++)
+        {
+            fakeConv.Prompt(new AcpPromptMessage { ItemId = gui.Id, Text = $"历史消息 {i}" });
+        }
+
+        using var phone = new RealPhone(relay);
+        phone.SignIn(relay);
+        phone.Pair(studio);
+
+        var host = phone.Remote.Workspace.Hosts.Single(h => h.Id == studio.Identity.Id);
+        Assert.True(Phone.Until(() => host.Projects.Count == 1 && host.Projects[0].Sessions.Count == 1));
+        phone.Shell.ShowSession(host.Projects[0].Sessions[0]);
+        Assert.True(Phone.Until(() => phone.Shell.Top is ConversationPage));
+        var convVm = phone.Model<ConversationViewModel>();
+        Assert.True(Phone.Until(() => convVm.IsLoaded && convVm.Entries.Count >= 40));
+
+        // Initial mount renders only the latest window (18 entries) so opening long sessions stays fluid.
+        Assert.Equal(ConversationViewModel.InitialVisibleEntries, convVm.DisplayedEntries.Count);
+        Assert.True(convVm.HasHiddenEarlier);
+        Assert.Equal(convVm.Entries.Count - ConversationViewModel.InitialVisibleEntries, convVm.HiddenEarlierCount);
+        Assert.Same(convVm.Entries[^1], convVm.DisplayedEntries[^1]);
+
+        // Expanding earlier entries reveals the next batch without dropping the tail.
+        convVm.LoadEarlierVisibleCommand.Execute(null);
+        Assert.True(convVm.DisplayedEntries.Count > ConversationViewModel.InitialVisibleEntries);
+        Assert.Same(convVm.Entries[^1], convVm.DisplayedEntries[^1]);
+
+        while (convVm.HasHiddenEarlier) convVm.LoadEarlierVisibleCommand.Execute(null);
+        Assert.Equal(convVm.Entries.Count, convVm.DisplayedEntries.Count);
+        Assert.False(convVm.HasHiddenEarlier);
+    }
+
+    [AvaloniaFact]
+    public void SessionLoadingView_animates_only_while_visible_and_attached()
+    {
+        var view = new SessionLoadingView
+        {
+            Mode = SessionLoadingMode.Conversation,
+            StatusText = "正在同步对话时间线…",
+            LocationText = "Octopus · Mac · 局域网",
+        };
+        var window = new Window { Width = 390, Height = 640, Content = view };
+        window.Show();
+        Phone.Pump();
+
+        Assert.True(view.IsSkeletonAnimating);
+
+        view.IsVisible = false;
+        Phone.Pump();
+        Assert.False(view.IsSkeletonAnimating);
+
+        view.Mode = SessionLoadingMode.Terminal;
+        view.IsVisible = true;
+        Phone.Pump();
+        Assert.True(view.IsSkeletonAnimating);
+
+        window.Close();
+        Phone.Pump();
+        Assert.False(view.IsSkeletonAnimating);
     }
 }

@@ -9,16 +9,19 @@ using Android.OS;
 using Android.Runtime;
 using Android.Util;
 using Android.Views;
-using ZXing;
-using ZXing.Common;
-using ZXing.QrCode;
+using Java.Util.Concurrent;
+using Xamarin.Google.MLKit.Vision.BarCode;
+using Xamarin.Google.MLKit.Vision.Barcode.Common;
+using Xamarin.Google.MLKit.Vision.Common;
+using GmsTask = Android.Gms.Tasks.Task;
+using IOnCompleteListener = Android.Gms.Tasks.IOnCompleteListener;
+using IOnSuccessListener = Android.Gms.Tasks.IOnSuccessListener;
 
 namespace Octopus.Mobile.Android;
 
 /// <summary>
 /// Launches <see cref="QrScannerActivity"/> and resolves with the decoded QR code text, or null when cancelled.
-/// Uses Android Camera2 + pure managed <see cref="QRCodeReader"/> so scanning works offline on every Android device
-/// with zero Google Play Services dependency.
+/// Uses Android Camera2 + bundled on-device Google ML Kit (<c>libbarhopper_v3</c>, offline, zero GMS dependency).
 /// </summary>
 internal static class AndroidQrScanner
 {
@@ -77,9 +80,13 @@ internal static class AndroidQrScanner
 }
 
 /// <summary>
-/// Full-screen native Android Camera2 QR scanner built on <see cref="SurfaceView"/> (zero-GPU-copy HWC overlay),
-/// unsafe zero-allocation direct-buffer ROI extraction, async Camera2 open/close serialization, AE 30fps preference,
-/// black-frame skipping, tap-to-focus, and decoupled background ZXing decoding.
+/// Full-screen native Android Camera2 QR scanner engineered for iOS-class smoothness:
+/// <list type="bullet">
+/// <item><description>Preview repeating request targets ONLY <see cref="SurfaceView"/> (zero-copy HWC overlay, zero YUV backpressure).</description></item>
+/// <item><description>Closed-loop single-frame <c>session.Capture</c> grabs an aspect-matched YUV frame on demand (~6–8 fps) without dropping preview frames.</description></item>
+/// <item><description>Zero-copy native C++ decoding via bundled ML Kit (<c>InputImage.FromMediaImage</c> → <c>libbarhopper_v3</c>), eliminating managed pixel copies and Bridge GC pauses.</description></item>
+/// <item><description>All Camera2 discovery, session configuration, tap-to-focus, torch, and teardown run off the UI thread.</description></item>
+/// </list>
 /// </summary>
 [Activity(
     Label = "Scan QR Code",
@@ -89,9 +96,8 @@ internal static class AndroidQrScanner
 public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageReader.IOnImageAvailableListener
 {
     private const int RequestCameraCode = 47601;
-    private const long DecodeIntervalMs = 150;
-    private const float RoiFraction = 0.78f;
-    private const int MinLumaContrast = 18;
+    private const long AnalysisIntervalMs = 130;
+    private const long AnalysisWatchdogMs = 1200;
 
     private sealed record CameraProfile(
         string CameraId,
@@ -99,6 +105,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         bool SupportsContinuousAf,
         bool SupportsAutoAf,
         int MaxAfRegions,
+        int SensorOrientation,
         int SensorWidth,
         int SensorHeight,
         int PreviewWidth,
@@ -108,34 +115,26 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         int FpsMin,
         int FpsMax);
 
-    // Static hardware profile cache: avoids repeated CameraManager Binder IPC on subsequent scans.
+    // Static caches: reuse camera hardware profile and native ML Kit QR scanner across invocations for instant reopen.
     private static CameraProfile? s_cachedProfile;
+    private static readonly object ScannerLock = new();
+    private static IBarcodeScanner? s_barcodeScanner;
+
     // Serializes asynchronous camera teardown with any immediate subsequent open so we never hit CAMERA_IN_USE.
     private static readonly SemaphoreSlim CameraHardwareGate = new(1, 1);
 
     private readonly object _cameraLock = new();
-    private QRCodeReader? _reader;
-    private readonly Dictionary<DecodeHintType, object> _fastHints = new()
-    {
-        [DecodeHintType.CHARACTER_SET] = "UTF-8",
-        [DecodeHintType.POSSIBLE_FORMATS] = new List<BarcodeFormat> { BarcodeFormat.QR_CODE },
-    };
-    private readonly Dictionary<DecodeHintType, object> _harderHints = new()
-    {
-        [DecodeHintType.TRY_HARDER] = true,
-        [DecodeHintType.CHARACTER_SET] = "UTF-8",
-        [DecodeHintType.POSSIBLE_FORMATS] = new List<BarcodeFormat> { BarcodeFormat.QR_CODE },
-    };
-
     private FrameLayout? _root;
     private SurfaceView? _surfaceView;
     private ViewfinderOverlayView? _overlay;
     private Button? _torchButton;
     private HandlerThread? _cameraThread;
     private Handler? _cameraHandler;
+    private HandlerExecutor? _cameraExecutor;
     private CameraDevice? _cameraDevice;
     private CameraCaptureSession? _captureSession;
     private CaptureRequest.Builder? _previewBuilder;
+    private CaptureRequest.Builder? _analysisBuilder;
     private ImageReader? _imageReader;
     private DeviceStateCallback? _deviceCallback;
     private SessionStateCallback? _sessionCallback;
@@ -147,16 +146,32 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
     private int _previewHeight = 720;
     private bool _hasFlash;
     private bool _torchOn;
-    private long _lastDecodeMs;
-    private int _decodeCounter;
-    private int _decoding;
-    private byte[]? _roiBuffer;
-    private byte[]? _fallbackFlatBuffer;
+    private int _analyzing;
+    private int _analysisTicket;
+    private long _analysisStartedMs;
     private int _finished;
     private int _openGeneration;
 
     private static bool IsChinese =>
         Java.Util.Locale.Default?.Language?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static IBarcodeScanner GetOrCreateBarcodeScanner()
+    {
+        var existing = Volatile.Read(ref s_barcodeScanner);
+        if (existing is not null) return existing;
+
+        lock (ScannerLock)
+        {
+            if (s_barcodeScanner is null)
+            {
+                using var builder = new BarcodeScannerOptions.Builder();
+                builder.SetBarcodeFormats(Barcode.FormatQrCode);
+                using var options = builder.Build();
+                s_barcodeScanner = BarcodeScanning.GetClient(options);
+            }
+            return s_barcodeScanner;
+        }
+    }
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -169,7 +184,6 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         root.SetBackgroundColor(Color.Black);
         _root = root;
 
-        // SurfaceView uses a dedicated HWC overlay plane (zero GPU compositing copy and lower latency than TextureView).
         var surfaceView = new SurfaceView(this)
         {
             LayoutParameters = new FrameLayout.LayoutParams(
@@ -250,6 +264,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
     protected override void OnPause()
     {
         Interlocked.Increment(ref _openGeneration);
+        Volatile.Write(ref _analyzing, 0);
         CloseCameraAndStopThreadAsync();
         base.OnPause();
     }
@@ -314,6 +329,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
     {
         _surfaceReady = false;
         Interlocked.Increment(ref _openGeneration);
+        Volatile.Write(ref _analyzing, 0);
         CloseCameraAsync();
     }
 
@@ -339,14 +355,14 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             if (_cameraThread is { IsAlive: true } && _cameraHandler is not null) return;
             _cameraThread = new HandlerThread("octopus-qr-camera");
             _cameraThread.Start();
-            if (_cameraThread.Looper is { } looper) _cameraHandler = new Handler(looper);
+            if (_cameraThread.Looper is { } looper)
+            {
+                _cameraHandler = new Handler(looper);
+                _cameraExecutor = new HandlerExecutor(_cameraHandler);
+            }
         }
     }
 
-    /// <summary>
-    /// Posts all Camera2 discovery, characteristic queries, ImageReader creation, and OpenCamera Binder IPC
-    /// onto <see cref="_cameraHandler"/> so opening the scanner never stalls the Android UI thread.
-    /// </summary>
     private void ScheduleOpenCamera()
     {
         Handler? cameraHandler;
@@ -371,7 +387,12 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         var gateHeld = false;
         try
         {
-            // Wait for any previous asynchronous camera close to finish cleanly so Camera2 never fails with CAMERA_IN_USE.
+            // Warm up the native ML Kit scanner in parallel with camera hardware teardown wait.
+            _ = Task.Run(() =>
+            {
+                try { _ = GetOrCreateBarcodeScanner(); } catch { }
+            });
+
             CameraHardwareGate.Wait();
             gateHeld = true;
 
@@ -401,13 +422,27 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             _previewWidth = profile.PreviewWidth;
             _previewHeight = profile.PreviewHeight;
 
-            RunOnUiThread(() =>
+            // Apply SetFixedSize on the UI thread BEFORE OpenCamera / CreateCaptureSession to avoid mid-session surface reconfiguration.
+            using (var surfaceConfigured = new ManualResetEventSlim(false))
             {
-                if (IsFinishing || IsDestroyed) return;
-                _torchButton?.Visibility = _hasFlash ? ViewStates.Visible : ViewStates.Gone;
-                _surfaceView?.Holder?.SetFixedSize(_previewWidth, _previewHeight);
-                UpdateSurfaceAspectLayout();
-            });
+                RunOnUiThread(() =>
+                {
+                    try
+                    {
+                        if (!IsFinishing && !IsDestroyed)
+                        {
+                            _torchButton?.Visibility = _hasFlash ? ViewStates.Visible : ViewStates.Gone;
+                            _surfaceView?.Holder?.SetFixedSize(_previewWidth, _previewHeight);
+                            UpdateSurfaceAspectLayout();
+                        }
+                    }
+                    finally
+                    {
+                        surfaceConfigured.Set();
+                    }
+                });
+                surfaceConfigured.Wait(TimeSpan.FromMilliseconds(150));
+            }
 
             DeviceStateCallback callback;
             lock (_cameraLock)
@@ -418,7 +453,9 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
                     return;
                 }
                 try { _imageReader?.Close(); } catch { }
-                _imageReader = ImageReader.NewInstance(profile.AnalysisWidth, profile.AnalysisHeight, ImageFormatType.Yuv420888, maxImages: 2);
+                try { _imageReader?.Dispose(); } catch { }
+                // maxImages=3 gives comfortable headroom even though at most 1 single-shot frame is in flight at a time.
+                _imageReader = ImageReader.NewInstance(profile.AnalysisWidth, profile.AnalysisHeight, ImageFormatType.Yuv420888, maxImages: 3);
                 _imageReader.SetOnImageAvailableListener(this, cameraHandler);
                 callback = _deviceCallback = new DeviceStateCallback(this, generation);
             }
@@ -464,6 +501,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         var supportsContinuousAf = SupportsAfMode(selectedChars, (int)ControlAFMode.ContinuousPicture);
         var supportsAutoAf = SupportsAfMode(selectedChars, (int)ControlAFMode.Auto);
         var maxAfRegions = ((Java.Lang.Integer?)selectedChars.Get(CameraCharacteristics.ControlMaxRegionsAf))?.IntValue() ?? 0;
+        var sensorOrientation = ((Java.Lang.Integer?)selectedChars.Get(CameraCharacteristics.SensorOrientation))?.IntValue() ?? 90;
 
         var sensorW = 0;
         var sensorH = 0;
@@ -476,7 +514,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         var (fpsMin, fpsMax) = ChooseTargetFpsRange(selectedChars);
 
         var previewSize = new Size(1280, 720);
-        var analysisSize = new Size(800, 600);
+        var analysisSize = new Size(640, 360);
 
         if (selectedChars.Get(CameraCharacteristics.ScalerStreamConfigurationMap) is StreamConfigurationMap map)
         {
@@ -494,16 +532,29 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
 
             if (surfaceSizes is { Length: > 0 })
             {
-                previewSize = ChooseTargetSize(surfaceSizes, targetW: 1280, targetH: 720, minW: 640, minH: 480, maxW: 1920, maxH: 1440);
+                previewSize = ChooseTargetSize(surfaceSizes, targetW: 1280, targetH: 720, minW: 640, minH: 480, maxW: 1920, maxH: 1080);
             }
             else if (yuvSizes is { Length: > 0 })
             {
-                previewSize = ChooseTargetSize(yuvSizes, targetW: 1280, targetH: 720, minW: 640, minH: 480, maxW: 1920, maxH: 1440);
+                previewSize = ChooseTargetSize(yuvSizes, targetW: 1280, targetH: 720, minW: 640, minH: 480, maxW: 1920, maxH: 1080);
             }
 
             if (yuvSizes is { Length: > 0 })
             {
-                analysisSize = ChooseTargetSize(yuvSizes, targetW: 800, targetH: 600, minW: 480, minH: 360, maxW: 1280, maxH: 960);
+                // Keep the YUV analysis stream on the SAME aspect ratio as the preview stream so OEM ISP pipelines
+                // can reuse a single crop/scaler path instead of dropping to a slow 10-15fps dual-aspect fallback.
+                var previewAspect = (double)previewSize.Width / Math.Max(1, previewSize.Height);
+                var targetAnalysisW = 720;
+                var targetAnalysisH = (int)Math.Round(targetAnalysisW / previewAspect);
+                analysisSize = ChooseAspectMatchedSize(
+                    yuvSizes,
+                    previewAspect,
+                    targetW: targetAnalysisW,
+                    targetH: targetAnalysisH,
+                    minW: 480,
+                    minH: 320,
+                    maxW: 1280,
+                    maxH: 960);
             }
             else
             {
@@ -517,6 +568,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             supportsContinuousAf,
             supportsAutoAf,
             maxAfRegions,
+            sensorOrientation,
             sensorW,
             sensorH,
             previewSize.Width,
@@ -542,9 +594,13 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             {
                 var lo = ((Java.Lang.Integer?)r.Lower)?.IntValue() ?? 0;
                 var hi = ((Java.Lang.Integer?)r.Upper)?.IntValue() ?? 0;
-                if (hi <= 0 || hi > 30) continue; // Keep <= 30fps to preserve exposure brightness indoors.
-                // Prefer high upper bound (30fps) and higher lower bound (>=24fps) to avoid 15fps indoor preview stutter.
-                var score = hi * 100 + lo * 2;
+                if (hi <= 0 || hi > 30) continue; // Keep <= 30fps for clean indoor exposure without motion blur.
+
+                // Prefer dynamic ranges with upper bound 30fps (e.g. [15, 30] or [12, 30]) over hard-locked [30, 30]
+                // so indoor low-light scenes stay bright and crisp without AF hunting or HAL frame drops.
+                var dynamicBonus = lo < hi ? 20 : 0;
+                var lowBoundPenalty = Math.Abs(lo - 15);
+                var score = hi * 100 + dynamicBonus - lowBoundPenalty;
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -571,6 +627,36 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         }
         catch { }
         return false;
+    }
+
+    private static Size ChooseAspectMatchedSize(
+        Size[] candidates,
+        double targetAspect,
+        int targetW,
+        int targetH,
+        int minW,
+        int minH,
+        int maxW,
+        int maxH)
+    {
+        Size? bestSameAspect = null;
+        var bestSameAspectScore = double.MaxValue;
+        foreach (var size in candidates)
+        {
+            if (size.Width < minW || size.Height < minH || size.Width > maxW || size.Height > maxH) continue;
+            var aspect = (double)size.Width / Math.Max(1, size.Height);
+            var aspectDiff = Math.Abs(aspect - targetAspect);
+            if (aspectDiff > 0.06) continue;
+            var score = Math.Abs(size.Width - targetW) + Math.Abs(size.Height - targetH) + aspectDiff * 1000.0;
+            if (score < bestSameAspectScore)
+            {
+                bestSameAspectScore = score;
+                bestSameAspect = size;
+            }
+        }
+        if (bestSameAspect is not null) return bestSameAspect;
+
+        return ChooseTargetSize(candidates, targetW, targetH, minW, minH, maxW, maxH);
     }
 
     private static Size ChooseTargetSize(Size[] candidates, int targetW, int targetH, int minW, int minH, int maxW, int maxH)
@@ -611,9 +697,10 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         var containerH = _root.Height;
         if (containerW <= 0 || containerH <= 0 || _previewWidth <= 0 || _previewHeight <= 0) return;
 
-        // Portrait sensor preview swaps width/height relative to display.
-        var bufferW = (float)_previewHeight;
-        var bufferH = (float)_previewWidth;
+        var sensorOrientation = _activeProfile?.SensorOrientation ?? 90;
+        var swapsAxes = sensorOrientation % 180 != 0;
+        var bufferW = (float)(swapsAxes ? _previewHeight : _previewWidth);
+        var bufferH = (float)(swapsAxes ? _previewWidth : _previewHeight);
         var scale = Math.Max(containerW / bufferW, containerH / bufferH);
         var targetW = (int)Math.Ceiling(bufferW * scale);
         var targetH = (int)Math.Ceiling(bufferH * scale);
@@ -628,17 +715,43 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         }
     }
 
+    private void ApplyCommonCaptureControls(CaptureRequest.Builder builder, CameraProfile? profile)
+    {
+        if (CaptureRequest.ControlMode is not null)
+        {
+            builder.Set(CaptureRequest.ControlMode, (int)ControlMode.Auto);
+        }
+        if (profile?.SupportsContinuousAf == true && CaptureRequest.ControlAfMode is not null)
+        {
+            builder.Set(CaptureRequest.ControlAfMode, (int)ControlAFMode.ContinuousPicture);
+        }
+        if (CaptureRequest.ControlAeMode is not null)
+        {
+            builder.Set(CaptureRequest.ControlAeMode, (int)ControlAEMode.On);
+        }
+        if (profile is { FpsMin: > 0, FpsMax: > 0 } && CaptureRequest.ControlAeTargetFpsRange is not null)
+        {
+            builder.Set(CaptureRequest.ControlAeTargetFpsRange, new global::Android.Util.Range(profile.FpsMin, profile.FpsMax));
+        }
+        if (_hasFlash && CaptureRequest.FlashMode is not null)
+        {
+            builder.Set(CaptureRequest.FlashMode, (int)(_torchOn ? FlashMode.Torch : FlashMode.Off));
+        }
+    }
+
     private void CreatePreviewSession(int generation)
     {
         CameraDevice? camera;
         ImageReader? reader;
         Handler? cameraHandler;
+        HandlerExecutor? cameraExecutor;
         CameraProfile? profile;
         lock (_cameraLock)
         {
             camera = _cameraDevice;
             reader = _imageReader;
             cameraHandler = _cameraHandler;
+            cameraExecutor = _cameraExecutor;
             profile = _activeProfile;
         }
         if (generation != Volatile.Read(ref _openGeneration) || camera is null || reader is null || Volatile.Read(ref _finished) != 0 || IsFinishing || IsDestroyed) return;
@@ -647,25 +760,16 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
 
         try
         {
-            var builder = camera.CreateCaptureRequest(CameraTemplate.Preview);
-            builder.AddTarget(previewSurface);
-            builder.AddTarget(readerSurface);
-            if (CaptureRequest.ControlMode is not null)
-            {
-                builder.Set(CaptureRequest.ControlMode, (int)ControlMode.Auto);
-            }
-            if (profile?.SupportsContinuousAf == true && CaptureRequest.ControlAfMode is not null)
-            {
-                builder.Set(CaptureRequest.ControlAfMode, (int)ControlAFMode.ContinuousPicture);
-            }
-            if (CaptureRequest.ControlAeMode is not null)
-            {
-                builder.Set(CaptureRequest.ControlAeMode, (int)ControlAEMode.On);
-            }
-            if (profile is { FpsMin: > 0, FpsMax: > 0 } && CaptureRequest.ControlAeTargetFpsRange is not null)
-            {
-                builder.Set(CaptureRequest.ControlAeTargetFpsRange, new global::Android.Util.Range(profile.FpsMin, profile.FpsMax));
-            }
+            // Repeating preview targets ONLY SurfaceView: zero per-frame YUV copies, zero JNI callbacks, zero backpressure.
+            var previewBuilder = camera.CreateCaptureRequest(CameraTemplate.Preview);
+            previewBuilder.AddTarget(previewSurface);
+            ApplyCommonCaptureControls(previewBuilder, profile);
+
+            // On-demand single-shot analysis targets previewSurface + readerSurface so grabbing a frame never drops a preview frame.
+            var analysisBuilder = camera.CreateCaptureRequest(CameraTemplate.Preview);
+            analysisBuilder.AddTarget(previewSurface);
+            analysisBuilder.AddTarget(readerSurface);
+            ApplyCommonCaptureControls(analysisBuilder, profile);
 
             var sessionCallback = new SessionStateCallback(this, generation);
             lock (_cameraLock)
@@ -674,18 +778,19 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
                 {
                     return;
                 }
-                _previewBuilder = builder;
+                _previewBuilder = previewBuilder;
+                _analysisBuilder = analysisBuilder;
                 _sessionCallback = sessionCallback;
             }
 
-            if (OperatingSystem.IsAndroidVersionAtLeast(28) && MainExecutor is { } executor)
+            if (OperatingSystem.IsAndroidVersionAtLeast(28) && cameraExecutor is not null)
             {
                 var outputs = new List<OutputConfiguration>
                 {
                     new(previewSurface),
                     new(readerSurface),
                 };
-                var config = new SessionConfiguration((int)SessionType.Regular, outputs, executor, sessionCallback);
+                using var config = new SessionConfiguration((int)SessionType.Regular, outputs, cameraExecutor, sessionCallback);
                 camera.CreateCaptureSession(config);
             }
             else
@@ -698,6 +803,73 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         catch
         {
             FinishWithResult(null);
+        }
+    }
+
+    private void ScheduleNextAnalysisCapture(int generation, long delayMs)
+    {
+        Handler? handler;
+        lock (_cameraLock)
+        {
+            handler = _cameraHandler;
+        }
+        if (handler is null || generation != Volatile.Read(ref _openGeneration) || Volatile.Read(ref _finished) != 0) return;
+
+        var ticket = Interlocked.Increment(ref _analysisTicket);
+        if (delayMs <= 0)
+        {
+            handler.Post(() => RequestAnalysisFrameOnCameraThread(generation, ticket));
+        }
+        else
+        {
+            handler.PostDelayed(() => RequestAnalysisFrameOnCameraThread(generation, ticket), delayMs);
+        }
+    }
+
+    private void RequestAnalysisFrameOnCameraThread(int generation, int ticket)
+    {
+        if (ticket != Volatile.Read(ref _analysisTicket)
+            || generation != Volatile.Read(ref _openGeneration)
+            || Volatile.Read(ref _finished) != 0)
+        {
+            return;
+        }
+
+        CameraCaptureSession? session;
+        CaptureRequest.Builder? analysisBuilder;
+        Handler? handler;
+        lock (_cameraLock)
+        {
+            session = _captureSession;
+            analysisBuilder = _analysisBuilder;
+            handler = _cameraHandler;
+        }
+        if (session is null || analysisBuilder is null || handler is null) return;
+
+        // Closed-loop gating: never queue a second YUV frame while one is still in flight or being decoded by ML Kit.
+        if (Interlocked.CompareExchange(ref _analyzing, 1, 0) != 0)
+        {
+            var elapsed = SystemClock.ElapsedRealtime() - Volatile.Read(ref _analysisStartedMs);
+            if (elapsed < AnalysisWatchdogMs)
+            {
+                ScheduleNextAnalysisCapture(generation, AnalysisIntervalMs);
+                return;
+            }
+            // Watchdog recovery: if HAL dropped a single-shot capture during focus/session churn, resume probing.
+        }
+
+        Volatile.Write(ref _analysisStartedMs, SystemClock.ElapsedRealtime());
+        try
+        {
+            using var request = analysisBuilder.Build();
+            session.Capture(request, null, handler);
+            // Schedule watchdog check in case the camera HAL drops the single-shot frame without invoking OnImageAvailable.
+            ScheduleNextAnalysisCapture(generation, AnalysisWatchdogMs);
+        }
+        catch
+        {
+            Volatile.Write(ref _analyzing, 0);
+            ScheduleNextAnalysisCapture(generation, AnalysisIntervalMs * 2);
         }
     }
 
@@ -719,12 +891,14 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
     {
         CameraCaptureSession? session;
         CaptureRequest.Builder? builder;
+        CaptureRequest.Builder? analysisBuilder;
         Handler? handler;
         CameraProfile? profile;
         lock (_cameraLock)
         {
             session = _captureSession;
             builder = _previewBuilder;
+            analysisBuilder = _analysisBuilder;
             handler = _cameraHandler;
             profile = _activeProfile;
         }
@@ -733,7 +907,6 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
 
         var svW = Math.Max(1, _surfaceView.Width);
         var svH = Math.Max(1, _surfaceView.Height);
-        // Portrait 90° CW sensor mapping: screen Y maps along sensor X, screen X maps inverted along sensor Y.
         var nx = Math.Clamp(viewY / svH, 0f, 1f);
         var ny = Math.Clamp(1f - viewX / svW, 0f, 1f);
         var cx = (int)(nx * profile.SensorWidth);
@@ -751,7 +924,11 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             {
                 if (Volatile.Read(ref _finished) != 0) return;
                 var regions = new[] { new MeteringRectangle(rect, MeteringRectangle.MeteringWeightMax) };
-                if (CaptureRequest.ControlAfRegions is not null) builder.Set(CaptureRequest.ControlAfRegions, regions);
+                if (CaptureRequest.ControlAfRegions is not null)
+                {
+                    builder.Set(CaptureRequest.ControlAfRegions, regions);
+                    analysisBuilder?.Set(CaptureRequest.ControlAfRegions, regions);
+                }
                 if (profile.SupportsAutoAf && CaptureRequest.ControlAfMode is not null)
                 {
                     builder.Set(CaptureRequest.ControlAfMode, (int)ControlAFMode.Auto);
@@ -759,14 +936,18 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
                 if (CaptureRequest.ControlAfTrigger is not null)
                 {
                     builder.Set(CaptureRequest.ControlAfTrigger, (int)ControlAFTrigger.Start);
-                    session.Capture(builder.Build(), null, handler);
+                    using (var triggerReq = builder.Build())
+                    {
+                        session.Capture(triggerReq, null, handler);
+                    }
                     builder.Set(CaptureRequest.ControlAfTrigger, (int)ControlAFTrigger.Idle);
                 }
                 if (profile.SupportsContinuousAf && CaptureRequest.ControlAfMode is not null)
                 {
                     builder.Set(CaptureRequest.ControlAfMode, (int)ControlAFMode.ContinuousPicture);
                 }
-                session.SetRepeatingRequest(builder.Build(), null, handler);
+                using var repeatingReq = builder.Build();
+                session.SetRepeatingRequest(repeatingReq, null, handler);
             }
             catch { }
         });
@@ -774,265 +955,103 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
 
     private void ToggleTorch()
     {
-        if (!_hasFlash || _captureSession is null || _previewBuilder is null) return;
+        if (!_hasFlash) return;
         _torchOn = !_torchOn;
-        try
+        var torchOn = _torchOn;
+        _torchButton?.Text = torchOn
+            ? (IsChinese ? "关闭照明" : "Torch On")
+            : (IsChinese ? "手电筒" : "Torch");
+
+        CameraCaptureSession? session;
+        CaptureRequest.Builder? previewBuilder;
+        CaptureRequest.Builder? analysisBuilder;
+        Handler? handler;
+        lock (_cameraLock)
         {
-            if (CaptureRequest.FlashMode is not null)
-            {
-                _previewBuilder.Set(CaptureRequest.FlashMode, (int)(_torchOn ? FlashMode.Torch : FlashMode.Off));
-            }
-            _captureSession.SetRepeatingRequest(_previewBuilder.Build(), null, _cameraHandler);
-            _torchButton?.Text = _torchOn
-                ? (IsChinese ? "关闭照明" : "Torch On")
-                : (IsChinese ? "手电筒" : "Torch");
+            session = _captureSession;
+            previewBuilder = _previewBuilder;
+            analysisBuilder = _analysisBuilder;
+            handler = _cameraHandler;
         }
-        catch { }
+        if (session is null || previewBuilder is null || handler is null) return;
+
+        handler.Post(() =>
+        {
+            try
+            {
+                if (Volatile.Read(ref _finished) != 0) return;
+                if (CaptureRequest.FlashMode is not null)
+                {
+                    var mode = (int)(torchOn ? FlashMode.Torch : FlashMode.Off);
+                    previewBuilder.Set(CaptureRequest.FlashMode, mode);
+                    analysisBuilder?.Set(CaptureRequest.FlashMode, mode);
+                }
+                using var req = previewBuilder.Build();
+                session.SetRepeatingRequest(req, null, handler);
+            }
+            catch { }
+        });
     }
 
     public void OnImageAvailable(ImageReader? reader)
     {
-        // Runs on the camera HandlerThread: keep this ultra-fast (<0.5ms) and NEVER run ZXing decoding here.
+        if (reader is null) return;
+
+        Image? image = null;
+        var handoffToMlKit = false;
+        var generation = Volatile.Read(ref _openGeneration);
+
         try
         {
-            if (reader is null || Volatile.Read(ref _finished) != 0) return;
-
-            byte[]? decodeBytes = null;
-            var cropW = 0;
-            var cropH = 0;
-            var acquired = false;
-
-            using (var image = reader.AcquireLatestImage())
-            {
-                if (image is null || Volatile.Read(ref _finished) != 0) return;
-
-                var now = SystemClock.ElapsedRealtime();
-                if (now - _lastDecodeMs < DecodeIntervalMs) return;
-
-                // Drop frames while a previous decode is still running; image closes immediately on return.
-                if (Interlocked.CompareExchange(ref _decoding, 1, 0) != 0) return;
-                acquired = true;
-                _lastDecodeMs = now;
-
-                var planes = image.GetPlanes();
-                if (planes is null || planes.Length == 0)
-                {
-                    Volatile.Write(ref _decoding, 0);
-                    return;
-                }
-
-                var yPlane = planes[0];
-                var buffer = yPlane.Buffer;
-                if (buffer is null)
-                {
-                    Volatile.Write(ref _decoding, 0);
-                    return;
-                }
-
-                var width = image.Width;
-                var height = image.Height;
-                var rowStride = yPlane.RowStride;
-                var pixelStride = Math.Max(1, yPlane.PixelStride);
-                if (width <= 0 || height <= 0 || rowStride < width)
-                {
-                    Volatile.Write(ref _decoding, 0);
-                    return;
-                }
-
-                var side = Math.Max(160, (int)(Math.Min(width, height) * RoiFraction));
-                cropW = Math.Min(side, width);
-                cropH = Math.Min(side, height);
-                var cropX = (width - cropW) / 2;
-                var cropY = (height - cropH) / 2;
-
-                var roiLength = cropW * cropH;
-                if (_roiBuffer is null || _roiBuffer.Length != roiLength) _roiBuffer = new byte[roiLength];
-
-                if (!CopyLuminanceRoi(buffer, rowStride, pixelStride, cropX, cropY, cropW, cropH, _roiBuffer)
-                    || !HasUsableContrast(_roiBuffer, cropW, cropH))
-                {
-                    Volatile.Write(ref _decoding, 0);
-                    return;
-                }
-
-                decodeBytes = _roiBuffer;
-            }
-
-            // Image is already closed here: Camera2 preview pipeline is never stalled while ZXing runs.
-            if (decodeBytes is null)
-            {
-                if (acquired) Volatile.Write(ref _decoding, 0);
-                return;
-            }
-
-            var attempt = Interlocked.Increment(ref _decodeCounter);
-            var useHarder = (attempt & 3) == 0;
-            _ = Task.Run(() => DecodeRoiWorker(decodeBytes, cropW, cropH, useHarder));
-        }
-        catch
-        {
-            Volatile.Write(ref _decoding, 0);
-        }
-    }
-
-    /// <summary>
-    /// Samples a 5×5 grid across the ROI to skip pitch-black / unconverged AE startup frames or covered lenses
-    /// without invoking ZXing.
-    /// </summary>
-    private static bool HasUsableContrast(byte[] luminance, int width, int height)
-    {
-        var min = 255;
-        var max = 0;
-        var stepX = Math.Max(1, width / 6);
-        var stepY = Math.Max(1, height / 6);
-        for (var y = stepY; y < height; y += stepY)
-        {
-            var row = y * width;
-            for (var x = stepX; x < width; x += stepX)
-            {
-                var v = luminance[row + x];
-                if (v < min) min = v;
-                if (v > max) max = v;
-                if (max - min >= MinLumaContrast) return true;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// Extracts the cropped Y-plane luminance ROI directly from the native DirectByteBuffer address via unsafe
-    /// <c>Buffer.MemoryCopy</c> with zero JNI array allocations and zero per-row marshalling overhead.
-    /// </summary>
-    private unsafe bool CopyLuminanceRoi(
-        Java.Nio.ByteBuffer buffer,
-        int rowStride,
-        int pixelStride,
-        int cropX,
-        int cropY,
-        int cropW,
-        int cropH,
-        byte[] dst)
-    {
-        var limit = buffer.Limit();
-        if (limit <= 0) return false;
-
-        var directPtr = buffer.IsDirect ? JNIEnv.GetDirectBufferAddress(buffer.Handle) : IntPtr.Zero;
-        if (directPtr != IntPtr.Zero)
-        {
-            var capacity = JNIEnv.GetDirectBufferCapacity(buffer.Handle);
-            var available = capacity > 0 ? (int)Math.Min(limit, capacity) : limit;
-            var srcBase = (byte*)directPtr;
-            fixed (byte* dstBase = dst)
-            {
-                if (pixelStride == 1)
-                {
-                    for (var row = 0; row < cropH; row++)
-                    {
-                        var srcOffset = (cropY + row) * rowStride + cropX;
-                        if (srcOffset < 0 || srcOffset >= available) break;
-                        var count = Math.Min(cropW, available - srcOffset);
-                        Buffer.MemoryCopy(srcBase + srcOffset, dstBase + row * cropW, count, count);
-                    }
-                    return true;
-                }
-
-                for (var row = 0; row < cropH; row++)
-                {
-                    var rowBase = (cropY + row) * rowStride + cropX * pixelStride;
-                    var dstRow = dstBase + row * cropW;
-                    for (var col = 0; col < cropW; col++)
-                    {
-                        var idx = rowBase + col * pixelStride;
-                        dstRow[col] = idx >= 0 && idx < available ? srcBase[idx] : (byte)0;
-                    }
-                }
-            }
-            return true;
-        }
-
-        // Non-direct ByteBuffer fallback: perform ONE bulk copy into a reusable flat buffer instead of per-row JNI calls.
-        if (_fallbackFlatBuffer is null || _fallbackFlatBuffer.Length < limit) _fallbackFlatBuffer = new byte[limit];
-        buffer.Rewind();
-        buffer.Get(_fallbackFlatBuffer, 0, limit);
-
-        if (pixelStride == 1)
-        {
-            for (var row = 0; row < cropH; row++)
-            {
-                var srcOffset = (cropY + row) * rowStride + cropX;
-                if (srcOffset < 0 || srcOffset >= limit) break;
-                var count = Math.Min(cropW, limit - srcOffset);
-                Buffer.BlockCopy(_fallbackFlatBuffer, srcOffset, dst, row * cropW, count);
-            }
-        }
-        else
-        {
-            for (var row = 0; row < cropH; row++)
-            {
-                var rowBase = (cropY + row) * rowStride + cropX * pixelStride;
-                var dstRow = row * cropW;
-                for (var col = 0; col < cropW; col++)
-                {
-                    var idx = rowBase + col * pixelStride;
-                    dst[dstRow + col] = idx >= 0 && idx < limit ? _fallbackFlatBuffer[idx] : (byte)0;
-                }
-            }
-        }
-        return true;
-    }
-
-    private void DecodeRoiWorker(byte[] luminance, int width, int height, bool useHarder)
-    {
-        try
-        {
+            image = reader.AcquireLatestImage();
+            if (image is null) return;
             if (Volatile.Read(ref _finished) != 0) return;
-            var decoded = TryDecode(luminance, width, height, useHarder);
-            if (!string.IsNullOrEmpty(decoded) && Volatile.Read(ref _finished) == 0)
-            {
-                RunOnUiThread(() =>
-                {
-                    try
-                    {
-                        var haptic = OperatingSystem.IsAndroidVersionAtLeast(30) ? FeedbackConstants.Confirm : FeedbackConstants.VirtualKey;
-                        _surfaceView?.PerformHapticFeedback(haptic);
-                    }
-                    catch { }
-                    FinishWithResult(decoded);
-                });
-            }
-        }
-        finally
-        {
-            Volatile.Write(ref _decoding, 0);
-        }
-    }
 
-    private string? TryDecode(byte[] luminance, int width, int height, bool useHarder)
-    {
-        // Lazily initialize QRCodeReader off the UI thread so OnCreate stays instantaneous.
-        var reader = _reader ??= new QRCodeReader();
-        try
-        {
-            var source = new PlanarYUVLuminanceSource(luminance, width, height, 0, 0, width, height, false);
-            var hints = useHarder ? _harderHints : _fastHints;
-            var result = reader.decode(new BinaryBitmap(new HybridBinarizer(source)), hints);
-            if (result is not null) return result.Text;
-
-            if (useHarder)
-            {
-                reader.reset();
-                result = reader.decode(new BinaryBitmap(new GlobalHistogramBinarizer(source)), _fastHints);
-                return result?.Text;
-            }
-            return null;
+            var rotation = _activeProfile?.SensorOrientation ?? 90;
+            var inputImage = InputImage.FromMediaImage(image, rotation);
+            var scanner = GetOrCreateBarcodeScanner();
+            var listener = new BarcodeTaskListener(this, image, inputImage, generation);
+            var task = scanner.Process(inputImage);
+            task.AddOnSuccessListener(listener);
+            task.AddOnCompleteListener(listener);
+            handoffToMlKit = true;
         }
         catch
         {
-            return null;
+            Volatile.Write(ref _analyzing, 0);
+            ScheduleNextAnalysisCapture(generation, AnalysisIntervalMs);
         }
         finally
         {
-            try { reader.reset(); } catch { }
+            if (!handoffToMlKit && image is not null)
+            {
+                try { image.Close(); } catch { }
+                try { image.Dispose(); } catch { }
+            }
+        }
+    }
+
+    private void OnBarcodeDecoded(string decoded)
+    {
+        if (Volatile.Read(ref _finished) != 0) return;
+        RunOnUiThread(() =>
+        {
+            try
+            {
+                var haptic = OperatingSystem.IsAndroidVersionAtLeast(30) ? FeedbackConstants.Confirm : FeedbackConstants.VirtualKey;
+                _surfaceView?.PerformHapticFeedback(haptic);
+            }
+            catch { }
+            FinishWithResult(decoded);
+        });
+    }
+
+    private void OnAnalysisFrameCompleted(int generation)
+    {
+        Volatile.Write(ref _analyzing, 0);
+        if (Volatile.Read(ref _finished) == 0 && generation == Volatile.Read(ref _openGeneration))
+        {
+            ScheduleNextAnalysisCapture(generation, AnalysisIntervalMs);
         }
     }
 
@@ -1052,6 +1071,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             thread = _cameraThread;
             _cameraThread = null;
             _cameraHandler = null;
+            _cameraExecutor = null;
         }
         if (session is null && device is null && reader is null && thread is null) return;
         _ = Task.Run(() => ReleaseCameraResourcesSerialized(session, device, reader, thread));
@@ -1069,6 +1089,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             var reader = _imageReader;
             _imageReader = null;
             _previewBuilder = null;
+            _analysisBuilder = null;
             _deviceCallback = null;
             _sessionCallback = null;
             return (session, device, reader);
@@ -1084,10 +1105,10 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         CameraHardwareGate.Wait();
         try
         {
-            // Camera2 HAL close calls can block 80-300ms on multi-camera OEM HALs; run off the UI thread.
             try { session?.Close(); } catch { }
             try { device?.Close(); } catch { }
             try { reader?.Close(); } catch { }
+            try { reader?.Dispose(); } catch { }
             if (threadToStop is not null)
             {
                 try
@@ -1108,13 +1129,59 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
     {
         if (Interlocked.Exchange(ref _finished, 1) != 0) return;
         Interlocked.Increment(ref _openGeneration);
-        // Complete and dismiss the activity immediately (0ms UI exit latency); camera HAL tears down asynchronously.
+        Volatile.Write(ref _analyzing, 0);
         AndroidQrScanner.Complete(value);
         CloseCameraAndStopThreadAsync();
         RunOnUiThread(() =>
         {
             if (!IsFinishing && !IsDestroyed) Finish();
         });
+    }
+
+    private sealed class HandlerExecutor(Handler handler) : Java.Lang.Object, IExecutor
+    {
+        public void Execute(Java.Lang.IRunnable? command)
+        {
+            if (command is not null)
+            {
+                handler.Post(command);
+            }
+        }
+    }
+
+    private sealed class BarcodeTaskListener(QrScannerActivity owner, Image image, InputImage inputImage, int generation)
+        : Java.Lang.Object, IOnSuccessListener, IOnCompleteListener
+    {
+        public void OnSuccess(Java.Lang.Object? result)
+        {
+            if (Volatile.Read(ref owner._finished) != 0 || result is null) return;
+            try
+            {
+                var list = result.JavaCast<Java.Util.IList>();
+                if (list is null) return;
+                var count = list.Size();
+                for (var i = 0; i < count; i++)
+                {
+                    using var item = list.Get(i);
+                    var barcode = item?.JavaCast<Barcode>();
+                    var value = barcode?.RawValue;
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        owner.OnBarcodeDecoded(value);
+                        return;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public void OnComplete(GmsTask task)
+        {
+            try { image.Close(); } catch { }
+            try { image.Dispose(); } catch { }
+            try { inputImage.Dispose(); } catch { }
+            owner.OnAnalysisFrameCompleted(generation);
+        }
     }
 
     private sealed class DeviceStateCallback(QrScannerActivity owner, int generation) : CameraDevice.StateCallback
@@ -1182,7 +1249,10 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             }
             try
             {
-                session.SetRepeatingRequest(builder.Build(), null, handler);
+                using var req = builder.Build();
+                session.SetRepeatingRequest(req, null, handler);
+                // Let AE/AF settle briefly on the first frame, then start closed-loop on-demand QR analysis.
+                owner.ScheduleNextAnalysisCapture(generation, delayMs: 80);
             }
             catch
             {
@@ -1203,6 +1273,10 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         private readonly global::Android.Graphics.Path _scrimPath = new();
         private readonly RectF _cutoutRect = new();
         private readonly float _density;
+        private float _left;
+        private float _top;
+        private float _right;
+        private float _bottom;
         private float _focusX = -1f;
         private float _focusY = -1f;
         private long _focusUntilMs;
@@ -1244,6 +1318,25 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             PostDelayed(Invalidate, 680);
         }
 
+        protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
+        {
+            base.OnSizeChanged(w, h, oldw, oldh);
+            if (w <= 0 || h <= 0) return;
+
+            var side = Math.Min(w * 0.70f, 280f * _density);
+            _left = (w - side) / 2f;
+            _top = (h - side) / 2f - 24f * _density;
+            _right = _left + side;
+            _bottom = _top + side;
+            var radius = 16f * _density;
+
+            _cutoutRect.Set(_left, _top, _right, _bottom);
+            _scrimPath.Reset();
+            _scrimPath.SetFillType(global::Android.Graphics.Path.FillType.EvenOdd!);
+            _scrimPath.AddRect(0, 0, w, h, global::Android.Graphics.Path.Direction.Cw!);
+            _scrimPath.AddRoundRect(_cutoutRect, radius, radius, global::Android.Graphics.Path.Direction.Cw!);
+        }
+
         protected override void OnDraw(Canvas canvas)
         {
             base.OnDraw(canvas);
@@ -1251,40 +1344,28 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             var h = Height;
             if (w <= 0 || h <= 0) return;
 
-            var side = Math.Min(w * 0.70f, 280f * _density);
-            var left = (w - side) / 2f;
-            var top = (h - side) / 2f - 24f * _density;
-            var right = left + side;
-            var bottom = top + side;
-            var radius = 16f * _density;
-
-            _cutoutRect.Set(left, top, right, bottom);
-            _scrimPath.Reset();
-            _scrimPath.SetFillType(global::Android.Graphics.Path.FillType.EvenOdd!);
-            _scrimPath.AddRect(0, 0, w, h, global::Android.Graphics.Path.Direction.Cw!);
-            _scrimPath.AddRoundRect(_cutoutRect, radius, radius, global::Android.Graphics.Path.Direction.Cw!);
             canvas.DrawPath(_scrimPath, _scrimPaint);
 
             var arm = 24f * _density;
             // Top-left
-            canvas.DrawLine(left, top + arm, left, top, _cornerPaint);
-            canvas.DrawLine(left, top, left + arm, top, _cornerPaint);
+            canvas.DrawLine(_left, _top + arm, _left, _top, _cornerPaint);
+            canvas.DrawLine(_left, _top, _left + arm, _top, _cornerPaint);
             // Top-right
-            canvas.DrawLine(right - arm, top, right, top, _cornerPaint);
-            canvas.DrawLine(right, top, right, top + arm, _cornerPaint);
+            canvas.DrawLine(_right - arm, _top, _right, _top, _cornerPaint);
+            canvas.DrawLine(_right, _top, _right, _top + arm, _cornerPaint);
             // Bottom-left
-            canvas.DrawLine(left, bottom - arm, left, bottom, _cornerPaint);
-            canvas.DrawLine(left, bottom, left + arm, bottom, _cornerPaint);
+            canvas.DrawLine(_left, _bottom - arm, _left, _bottom, _cornerPaint);
+            canvas.DrawLine(_left, _bottom, _left + arm, _bottom, _cornerPaint);
             // Bottom-right
-            canvas.DrawLine(right - arm, bottom, right, bottom, _cornerPaint);
-            canvas.DrawLine(right, bottom, right, bottom - arm, _cornerPaint);
+            canvas.DrawLine(_right - arm, _bottom, _right, _bottom, _cornerPaint);
+            canvas.DrawLine(_right, _bottom, _right, _bottom - arm, _cornerPaint);
 
             if (_focusX >= 0 && SystemClock.ElapsedRealtime() < _focusUntilMs)
             {
                 canvas.DrawCircle(_focusX, _focusY, 26f * _density, _focusPaint);
             }
 
-            canvas.DrawText(_hint, w / 2f, bottom + 36f * _density, _textPaint);
+            canvas.DrawText(_hint, w / 2f, _bottom + 36f * _density, _textPaint);
         }
     }
 }

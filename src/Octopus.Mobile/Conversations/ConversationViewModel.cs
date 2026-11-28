@@ -46,6 +46,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private string? _openError;
     private bool _isOpening;
     private bool _disposed;
+    private int _visibleTailLimit = InitialVisibleEntries;
     // Inline @mentions of the draft (the same rules as the desktop composer: Octopus.App/Common/Mentions).
     private readonly List<MentionToken> _draftMentions = [];
     private IReadOnlyList<MentionSpan> _mentionSpans = [];
@@ -76,8 +77,22 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         IsResuming = _workspace.IsResuming;
         MobileHost.Backgrounded += OnAppBackgrounded;
         MobileHost.Foregrounded += OnAppForegrounded;
-        _ = OpenAsync();
+        if (Application.Current is not null)
+        {
+            // Defer RPC attach past the first frame so NavigationStack.Push starts sliding immediately with the skeleton visible.
+            Dispatcher.UIThread.Post(() => OpenAsync().SafeFireAndForget("CONV"), DispatcherPriority.Loaded);
+        }
+        else
+        {
+            _ = OpenAsync();
+        }
     }
+
+    /// <summary>Initial number of latest timeline entries mounted on entry so long histories open without frame drops.</summary>
+    public const int InitialVisibleEntries = 18;
+
+    /// <summary>Additional earlier entries revealed each time the person taps the expand pill.</summary>
+    public const int LoadMoreBatchSize = 24;
 
     public RemoteSession Session { get; }
 
@@ -96,16 +111,30 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>"Hold to talk" of the composer: the microphone switch, the bar, and the overlay.</summary>
     public VoiceComposerViewModel Voice { get; }
 
-    /// <summary>The timeline entries in chronological order.</summary>
+    /// <summary>The full timeline entries in chronological order.</summary>
     [ObservableProperty] public partial ObservableCollection<ConversationEntry> Entries { get; private set; } = [];
+
+    /// <summary>
+    /// Windowed tail of <see cref="Entries"/> actually mounted in the visual tree, keeping initial conversation entry
+    /// fast even on 100+ turn histories while letting the user expand earlier turns on demand.
+    /// </summary>
+    public ObservableCollection<ConversationEntry> DisplayedEntries { get; } = [];
 
     /// <summary>The session-level workflow task list shown in the docked tray above the composer.</summary>
     [ObservableProperty] public partial ObservableCollection<ConversationWorkflowTask> Tasks { get; private set; } = [];
+
+    /// <summary>Queued follow-up prompts waiting on the host, shown in the collapsible queue tray above the composer.</summary>
+    [ObservableProperty] public partial ObservableCollection<ConversationQueuedPrompt> QueuedPrompts { get; private set; } = [];
 
     /// <summary>Whether the docked task list tray above the composer is expanded (collapsed by default on mobile).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TaskTrayHeadline))]
     public partial bool IsTaskListExpanded { get; set; }
+
+    /// <summary>Whether the docked queued prompts management tray above the composer is expanded.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowCollapsedQueuePreview))]
+    public partial bool IsQueueExpanded { get; set; }
 
     /// <summary>The model, mode, and effort choices offered by the host.</summary>
     [ObservableProperty] public partial ConversationComposer Composer { get; private set; } = new();
@@ -181,12 +210,25 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public string? ErrorText => _conversation?.ErrorText ?? _openError;
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
     public bool HasEarlier => _conversation?.HasEarlier == true;
+    public int HiddenEarlierCount => Math.Max(0, Entries.Count - DisplayedEntries.Count);
+    public bool HasHiddenEarlier => HiddenEarlierCount > 0;
+    public bool ShowEarlierServerNotice => HasEarlier && !HasHiddenEarlier;
+    public string LoadEarlierVisibleText => HasHiddenEarlier
+        ? MobileLangResources.Format(MobileLangResourceKind.ConversationLoadEarlierVisible, HiddenEarlierCount)
+        : "";
+    public string LoadingHeadline => string.IsNullOrWhiteSpace(StatusDetail)
+        ? Text(MobileLangResourceKind.SessionLoadingConversationHint)
+        : StatusDetail!;
     public bool ShowInitialLoading => !IsLoaded && !HasError;
     public bool IsEmpty => IsLoaded && Entries.Count == 0 && !IsConnecting && !HasError;
-    public int QueuedCount => _conversation?.QueuedCount ?? 0;
+    public int QueuedCount => QueuedPrompts.Count > 0 ? QueuedPrompts.Count : (_conversation?.QueuedCount ?? 0);
     public bool HasQueued => QueuedCount > 0;
+    public bool HasQueuedDetails => QueuedPrompts.Count > 0;
+    public bool ShowQueueLegacyHint => HasQueued && !HasQueuedDetails;
+    public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
+    public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedDetails;
     public string QueuedText => HasQueued ? string.Format(Text(MobileLangResourceKind.ConversationQueued), QueuedCount) : "";
-    public bool ShowComposerTopRow => Composer.HasChoices || HasQueued;
+    public bool ShowComposerTopRow => Composer.HasChoices;
     public bool HasPendingAttachments => PendingAttachments.Count > 0;
     public bool HasComposerInput => !string.IsNullOrWhiteSpace(PromptText) || HasPendingAttachments;
     public bool CanAttach => IsLoaded && _workspace.SupportsUpload(Session.Project.Host);
@@ -272,6 +314,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (string.IsNullOrWhiteSpace(path)) return;
         if (MobileFileLinks.ResolveRemotePath(path, WorkingDirectory) is not { } resolved) return;
         _navigator.ShowFile(Session.Project, resolved);
+    }
+
+    [RelayCommand]
+    private void LoadEarlierVisible()
+    {
+        if (!HasHiddenEarlier) return;
+        _visibleTailLimit += LoadMoreBatchSize;
+        SyncDisplayedEntries();
     }
 
     [RelayCommand]
@@ -704,7 +754,128 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private void ToggleTaskList()
     {
-        if (HasTasks) IsTaskListExpanded = !IsTaskListExpanded;
+        if (!HasTasks) return;
+        IsTaskListExpanded = !IsTaskListExpanded;
+        if (IsTaskListExpanded && IsQueueExpanded) IsQueueExpanded = false;
+    }
+
+    [RelayCommand]
+    private void ToggleQueueExpanded()
+    {
+        if (!HasQueued) return;
+        IsQueueExpanded = !IsQueueExpanded;
+        if (IsQueueExpanded && IsTaskListExpanded) IsTaskListExpanded = false;
+    }
+
+    [RelayCommand]
+    private async Task SendQueuedNowAsync(ConversationQueuedPrompt? item)
+    {
+        if (_conversation is null || item is null) return;
+        try
+        {
+            await _conversation.ManageQueueAsync(AcpQueueActions.SendNow, item.Id, _lifetime.Token);
+            ScrollToBottomRequested?.Invoke();
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    [RelayCommand]
+    private async Task MoveQueuedUpAsync(ConversationQueuedPrompt? item)
+    {
+        if (_conversation is null || item is null || !item.CanMoveUp) return;
+        try
+        {
+            await _conversation.ManageQueueAsync(AcpQueueActions.MoveUp, item.Id, _lifetime.Token);
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    [RelayCommand]
+    private async Task MoveQueuedDownAsync(ConversationQueuedPrompt? item)
+    {
+        if (_conversation is null || item is null || !item.CanMoveDown) return;
+        try
+        {
+            await _conversation.ManageQueueAsync(AcpQueueActions.MoveDown, item.Id, _lifetime.Token);
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    [RelayCommand]
+    private async Task EditQueuedAsync(ConversationQueuedPrompt? item)
+    {
+        if (_conversation is null || item is null) return;
+        var text = item.Text;
+        try
+        {
+            await _conversation.ManageQueueAsync(AcpQueueActions.Remove, item.Id, _lifetime.Token);
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                PromptText = string.IsNullOrWhiteSpace(PromptText) ? text : $"{PromptText.TrimEnd()}\n{text}";
+                PromptCaretIndex = PromptText.Length;
+            }
+            IsQueueExpanded = false;
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    [RelayCommand]
+    private async Task RemoveQueuedAsync(ConversationQueuedPrompt? item)
+    {
+        if (_conversation is null || item is null) return;
+        try
+        {
+            await _conversation.ManageQueueAsync(AcpQueueActions.Remove, item.Id, _lifetime.Token);
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    [RelayCommand]
+    private async Task ClearQueuedAsync()
+    {
+        if (_conversation is null || !HasQueued) return;
+        try
+        {
+            await _conversation.ManageQueueAsync(AcpQueueActions.Clear, null, _lifetime.Token);
+            IsQueueExpanded = false;
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     internal void CollapseTaskList()
@@ -794,17 +965,22 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         DetachConversation();
         _conversation = conversation;
         _openError = null;
+        _visibleTailLimit = InitialVisibleEntries;
         Entries = conversation.Entries;
         Tasks = conversation.Tasks;
+        QueuedPrompts = conversation.QueuedPrompts;
         Composer = conversation.Composer;
+        SyncDisplayedEntries();
         conversation.PropertyChanged += OnConversationChanged;
         conversation.Entries.CollectionChanged += OnEntriesChanged;
         conversation.Tasks.CollectionChanged += OnTasksChanged;
+        conversation.QueuedPrompts.CollectionChanged += OnQueuedPromptsChanged;
         conversation.Composer.PropertyChanged += OnComposerChanged;
         WatchTasks();
         OnPropertyChanged(nameof(Conversation));
         NotifyState();
         NotifyTaskState();
+        NotifyQueueState();
         ScrollToBottomRequested?.Invoke();
     }
 
@@ -814,10 +990,13 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         _conversation.PropertyChanged -= OnConversationChanged;
         _conversation.Entries.CollectionChanged -= OnEntriesChanged;
         _conversation.Tasks.CollectionChanged -= OnTasksChanged;
+        _conversation.QueuedPrompts.CollectionChanged -= OnQueuedPromptsChanged;
         _conversation.Composer.PropertyChanged -= OnComposerChanged;
         ClearWatchedTasks();
         _conversation.Dispose();
         _conversation = null;
+        if (DisplayedEntries.Count > 0) DisplayedEntries.Clear();
+        NotifyWindowState();
     }
 
     private void RequestPicker(ConversationOptionKind kind, MobileLangResourceKind title)
@@ -838,8 +1017,36 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void OnEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is { Count: > 0 } && Entries.Count > _visibleTailLimit)
+        {
+            // Keep already-mounted earlier entries stable while new messages stream in at the tail.
+            _visibleTailLimit += e.NewItems.Count;
+        }
+        SyncDisplayedEntries();
         OnPropertyChanged(nameof(IsEmpty));
         TimelineChanged?.Invoke();
+    }
+
+    private void SyncDisplayedEntries()
+    {
+        var total = Entries.Count;
+        var limit = Math.Max(InitialVisibleEntries, _visibleTailLimit);
+        var start = Math.Max(0, total - limit);
+        var target = new List<ConversationEntry>(total - start);
+        for (var i = start; i < total; i++)
+        {
+            target.Add(Entries[i]);
+        }
+        MobileCollectionSync.SyncByReference(DisplayedEntries, target);
+        NotifyWindowState();
+    }
+
+    private void NotifyWindowState()
+    {
+        OnPropertyChanged(nameof(HiddenEarlierCount));
+        OnPropertyChanged(nameof(HasHiddenEarlier));
+        OnPropertyChanged(nameof(ShowEarlierServerNotice));
+        OnPropertyChanged(nameof(LoadEarlierVisibleText));
     }
 
     private void OnTasksChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -847,6 +1054,23 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         WatchTasks();
         if (!HasTasks && IsTaskListExpanded) IsTaskListExpanded = false;
         NotifyTaskState();
+    }
+
+    private void OnQueuedPromptsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (!HasQueued && IsQueueExpanded) IsQueueExpanded = false;
+        NotifyQueueState();
+    }
+
+    private void NotifyQueueState()
+    {
+        OnPropertyChanged(nameof(QueuedCount));
+        OnPropertyChanged(nameof(HasQueued));
+        OnPropertyChanged(nameof(HasQueuedDetails));
+        OnPropertyChanged(nameof(ShowQueueLegacyHint));
+        OnPropertyChanged(nameof(FirstQueuedPreview));
+        OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
+        OnPropertyChanged(nameof(QueuedText));
     }
 
     private void OnTaskPropertyChanged(object? sender, PropertyChangedEventArgs e) => NotifyTaskState();
@@ -915,11 +1139,18 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ErrorText));
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(HasEarlier));
+        OnPropertyChanged(nameof(ShowEarlierServerNotice));
+        OnPropertyChanged(nameof(LoadingHeadline));
         OnPropertyChanged(nameof(ShowInitialLoading));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(QueuedCount));
         OnPropertyChanged(nameof(HasQueued));
+        OnPropertyChanged(nameof(HasQueuedDetails));
+        OnPropertyChanged(nameof(ShowQueueLegacyHint));
+        OnPropertyChanged(nameof(FirstQueuedPreview));
+        OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
         OnPropertyChanged(nameof(QueuedText));
+        if (!HasQueued && IsQueueExpanded) IsQueueExpanded = false;
         OnPropertyChanged(nameof(ShowComposerTopRow));
         OnPropertyChanged(nameof(CanAttach));
         OnPropertyChanged(nameof(CanStop));

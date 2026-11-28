@@ -832,6 +832,9 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
         _moveToGroup?.Invoke(Project);
     }
 
+    [RelayCommand]
+    private void OpenHub() => _navigator.ShowProjectHub(Project);
+
     public void SelectWorkspaceTab(string? workspaceKey)
     {
         if (SelectedWorkspaceKey == workspaceKey) return;
@@ -1213,11 +1216,15 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool LaunchAsGui { get; set; }
     [ObservableProperty] public partial bool IsModelMenuOpen { get; set; }
     [ObservableProperty] public partial bool IsBusy { get; private set; }
+    [ObservableProperty] public partial string? CloudProviderName { get; private set; }
     /// <summary>Why the session could not be started on the host; null when nothing went wrong.</summary>
     [ObservableProperty] public partial string? ErrorText { get; private set; }
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
+    public bool ShowCloudProvider => _host.IsCloud && IsAgent;
+    public string CloudProviderText => string.IsNullOrWhiteSpace(CloudProviderName) ? "⚡ CoWork" : $"⚡ {CloudProviderName}";
 
     partial void OnErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnCloudProviderNameChanged(string? value) => OnPropertyChanged(nameof(CloudProviderText));
     partial void OnLaunchAsGuiChanged(bool value) => OnPropertyChanged(nameof(StartButtonText));
 
     private AgentOption? Agent => SelectedKind >= 0 && SelectedKind < _host.Agents.Count ? _host.Agents[SelectedKind] : null;
@@ -1270,7 +1277,11 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         IsOpen = Projects.Count > 0;
     }
 
-    public void Dispose() => CancelOptionsLoad();
+    public void Dispose()
+    {
+        CancelOptionsLoad();
+        CancelCoWorkLoad();
+    }
 
     [RelayCommand]
     private void OpenModelMenu() => IsModelMenuOpen = true;
@@ -1644,12 +1655,25 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         IsLoadingWorkspaceOptions = false;
     }
 
+    private CancellationTokenSource? _coworkCts;
+
+    private void CancelCoWorkLoad()
+    {
+        if (_coworkCts is not { } cts) return;
+        _coworkCts = null;
+        cts.Cancel();
+        cts.Dispose();
+    }
+
     // The model and effort lists are those of the chosen agent; a terminal has neither.
+    // On Octopus Cloud hosts, agents default to the CoWork provider and its live model list.
     private void ReadAgent()
     {
+        CancelCoWorkLoad();
         var agent = Agent;
         Models.Clear();
         Efforts.Clear();
+        CloudProviderName = null;
         if (agent is not null)
         {
             foreach (var model in agent.Models) Models.Add(model);
@@ -1659,11 +1683,61 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         SelectedEffort = Efforts.Count == 0 ? -1 : Efforts.Count - 1;
         LaunchAsGui = CanLaunchAsGui && agent?.DefaultGui == true;
         OnPropertyChanged(nameof(IsAgent));
+        OnPropertyChanged(nameof(ShowCloudProvider));
+        OnPropertyChanged(nameof(CloudProviderText));
         OnPropertyChanged(nameof(CanLaunchAsGui));
         OnPropertyChanged(nameof(LaunchAsGuiSubtitle));
         OnPropertyChanged(nameof(StartButtonText));
         OnPropertyChanged(nameof(HasEfforts));
         OnPropertyChanged(nameof(ModelText));
+
+        if (_host.IsCloud && agent is not null)
+        {
+            LoadCloudCoWorkModelsAsync(agent.Id).SafeFireAndForget("CLOUD_COWORK_MODELS");
+        }
+    }
+
+    private async Task LoadCloudCoWorkModelsAsync(string agentId)
+    {
+        var cts = new CancellationTokenSource();
+        _coworkCts = cts;
+        try
+        {
+            var provider = await _workspace.GetCloudCoWorkProviderAsync(_host, agentId, cts.Token);
+            if (cts.IsCancellationRequested || Agent?.Id != agentId) return;
+            if (provider is null)
+            {
+                CloudProviderName = null;
+                return;
+            }
+
+            CloudProviderName = provider.DisplayName;
+            Models.Clear();
+            foreach (var model in provider.Models)
+            {
+                Models.Add(model.Label);
+            }
+            if (Models.Count > 0 && (SelectedModel is null || !Models.Contains(SelectedModel)))
+            {
+                SelectedModel = Models[0];
+            }
+            OnPropertyChanged(nameof(ModelText));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            // Keep fallback list if CoWork catalog fetch fails transiently.
+        }
+        finally
+        {
+            if (ReferenceEquals(_coworkCts, cts))
+            {
+                _coworkCts = null;
+            }
+            cts.Dispose();
+        }
     }
 }
 

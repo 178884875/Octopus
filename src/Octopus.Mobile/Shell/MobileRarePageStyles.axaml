@@ -1,0 +1,91 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        x:Class="Octopus.Mobile.Shell.MobileRarePageStyles"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+        xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+        xmlns:shell="using:Octopus.Mobile.Shell">
+    <Style Selector="arcm|Button.keycap">
+        <Setter Property="Variant" Value="Tinted" />
+    </Style>
+    <Style Selector="arcm|Button.keycap.armed">
+        <Setter Property="Variant" Value="Filled" />
+    </Style>
+    <Style Selector="Border.featureIcon">
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+    </Style>
+    <Style Selector="Border.featureIcon.success">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SuccessSubtle}" />
+    </Style>
+    <Style Selector="Border.featureIcon.muted">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+    </Style>
+    <Style Selector="Border.codeCard">
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="18,16" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.lockBadge">
+        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+    </Style>
+    <Style Selector="arcm|TextField.accessPassword">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXL}" />
+        <Setter Property="FontWeight" Value="{arc:ArcDesignTokenResource WeightMedium}" />
+        <Setter Property="LetterSpacing" Value="2" />
+    </Style>
+    <Style Selector="Border.terminalFontPreview">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.usageCard">
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="14,13" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="ProgressBar.usageBar">
+        <Setter Property="Height" Value="7" />
+        <Setter Property="MinHeight" Value="7" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ProgressBar.usageBar.warn">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+    </Style>
+    <Style Selector="ProgressBar.usageBar.danger">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+    </Style>
+    <Style Selector="Border.tunnelCard">
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="14,12" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.tunnelCard.active">
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
+    <Style Selector="Border.tunnelCard.failed">
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Danger}" />
+    </Style>
+    <Style Selector="Border.tunnelLogBox">
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="10,8" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+    </Style>
+</Styles>

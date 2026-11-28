@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Mobile.Common;
@@ -23,8 +25,15 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _downloadCts;
     private IReadOnlyList<FileRowViewModel> _allEntries = [];
     private int _loads;
+
+    /// <summary>Supplies the page's <see cref="TopLevel"/> for platform save pickers; set by <see cref="FilesPage"/>.</summary>
+    public Func<TopLevel?>? TopLevelProvider { get; set; }
+
+    /// <summary>Raised with a short feedback line after a file download succeeds or fails.</summary>
+    public event Action<string>? ToastRequested;
 
     /// <param name="root">The folder to start in: the project's own, a branch workspace's, or one inside them.</param>
     public FilesViewModel(RemoteProject project, string root, IRemoteWorkspace workspace, INavigator navigator)
@@ -44,6 +53,9 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? ErrorText { get; private set; }
     [ObservableProperty] public partial string? CappedText { get; private set; }
     [ObservableProperty] public partial string SearchQuery { get; set; } = "";
+    [ObservableProperty] public partial bool IsDownloading { get; private set; }
+    [ObservableProperty] public partial string? DownloadingLabel { get; private set; }
+    [ObservableProperty] public partial double DownloadProgress { get; private set; }
     /// <summary>Atomically swapped row list bound to the virtualized <c>ListBox</c> (avoids N per-item collection events).</summary>
     [ObservableProperty] public partial IReadOnlyList<FileRowViewModel> Entries { get; private set; } = [];
 
@@ -71,7 +83,7 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
             if (load != _loads || _lifetime.IsCancellationRequested) return;
             var count = Math.Min(entries.Count, MaxEntries);
             var rows = new FileRowViewModel[count];
-            for (var i = 0; i < count; i++) rows[i] = new FileRowViewModel(entries[i], Open);
+            for (var i = 0; i < count; i++) rows[i] = new FileRowViewModel(entries[i], Open, DownloadRowAsync);
             _allEntries = rows;
             ApplyFilter();
             CappedText = entries.Count > MaxEntries ? string.Format(MobileLangResources.Get(MobileLangResourceKind.FilesCapped), MaxEntries) : null;
@@ -100,12 +112,68 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        CancelDownload();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }
 
     [RelayCommand]
     private void Back() => _navigator.Back();
+
+    [RelayCommand]
+    private void CancelDownload()
+    {
+        var cts = Interlocked.Exchange(ref _downloadCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private async Task DownloadRowAsync(FileRowViewModel row)
+    {
+        if (IsDownloading || row.IsDirectory || _lifetime.IsCancellationRequested) return;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _downloadCts = cts;
+        IsDownloading = true;
+        DownloadProgress = 0;
+        DownloadingLabel = string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloading), row.Name);
+        try
+        {
+            var progress = new DirectProgress<double>(fraction =>
+            {
+                void Apply()
+                {
+                    if (!IsDownloading) return;
+                    DownloadProgress = fraction;
+                    var percent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
+                    DownloadingLabel = percent > 0
+                        ? string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloadingPercent), row.Name, percent)
+                        : string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloading), row.Name);
+                }
+                if (Dispatcher.UIThread.CheckAccess()) Apply();
+                else Dispatcher.UIThread.Post(Apply);
+            });
+
+            var notice = await FileDownloading.DownloadAndSaveAsync(
+                _workspace,
+                Project,
+                row.Path,
+                TopLevelProvider?.Invoke(),
+                progress,
+                cts.Token);
+            if (!string.IsNullOrEmpty(notice) && !_lifetime.IsCancellationRequested)
+            {
+                ToastRequested?.Invoke(notice);
+            }
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _downloadCts, null, cts);
+            IsDownloading = false;
+            DownloadingLabel = null;
+            DownloadProgress = 0;
+        }
+    }
 
     /// <summary>A folder is walked into; a file opens, with where it is (the parts walked) under its name.</summary>
     private void Open(FileRowViewModel row)
@@ -176,11 +244,12 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
 }
 
 /// <summary>A file or folder in the list.</summary>
-public sealed partial class FileRowViewModel(RemoteFileEntry entry, Action<FileRowViewModel> open) : ObservableObject
+public sealed partial class FileRowViewModel(RemoteFileEntry entry, Action<FileRowViewModel> open, Func<FileRowViewModel, Task>? download = null) : ObservableObject
 {
     public string Name => entry.Name;
     public string Path => entry.Path;
     public bool IsDirectory => entry.IsDirectory;
+    public bool CanDownload => !entry.IsDirectory;
     public Geometry Icon => entry.IsDirectory
         ? ArcIcons.Folder
         : MobileFileLinks.IsImageExtension(entry.Name)
@@ -189,6 +258,15 @@ public sealed partial class FileRowViewModel(RemoteFileEntry entry, Action<FileR
 
     [RelayCommand]
     private void Open() => open(this);
+
+    [RelayCommand]
+    private Task DownloadAsync() => download is not null && !entry.IsDirectory ? download(this) : Task.CompletedTask;
+}
+
+/// <summary>Synchronous <see cref="IProgress{T}"/> adapter that runs its callback immediately so callers control thread marshaling.</summary>
+internal sealed class DirectProgress<T>(Action<T> handler) : IProgress<T>
+{
+    public void Report(T value) => handler(value);
 }
 
 /// <summary>A folder above the list: the one started in, or one walked into.</summary>

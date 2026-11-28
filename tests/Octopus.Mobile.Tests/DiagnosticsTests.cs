@@ -6,9 +6,7 @@ using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Hosts;
-using Octopus.Mobile.Settings;
 using TKCode.Arc;
-using TKCode.Arc.Mobile;
 using Xunit;
 
 namespace Octopus.Mobile.Tests;
@@ -177,6 +175,40 @@ public class DiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public void Startup_preferences_load_does_not_trigger_false_dirty_exit_when_already_enabled()
+    {
+        var dataDir = Path.Combine(_tempRoot, "startup-prefs");
+        var platform = new FakeDiagnosticsPlatform(dataDir);
+
+        // Session 1: user enables diagnostics and cleanly backgrounds the app.
+        MobileDiagnostics.Initialize(platform, attachProcessHooks: false);
+        MobilePreferences.Current.Load(dataDir);
+        MobilePreferences.Current.DiagnosticsCollectionEnabled = true;
+        MobileDiagnostics.NoteBackgrounded();
+
+        // Session 2: AndroidApp.OnCreate / iOS Program.Main calls Initialize first (reading persisted consent),
+        // then MobileRemote.Load calls MobilePreferences.Current.Load (which calls SetCollectionEnabled(true)).
+        var consentChanges = 0;
+        Action<bool> handler = _ => consentChanges++;
+        MobileDiagnostics.CollectionEnabledChanged += handler;
+        try
+        {
+            MobileDiagnostics.Initialize(platform, attachProcessHooks: false);
+            MobilePreferences.Current.Load(dataDir);
+            MobileDiagnostics.SetCollectionEnabled(true);
+        }
+        finally
+        {
+            MobileDiagnostics.CollectionEnabledChanged -= handler;
+        }
+
+        Assert.True(MobileDiagnostics.IsCollectionEnabled);
+        Assert.Null(MobileDiagnostics.PendingNotice);
+        Assert.Empty(MobileDiagnostics.ListRecords());
+        Assert.Equal(0, consentChanges);
+    }
+
+    [Fact]
     public void Native_exit_records_are_imported_once_and_zip_bundle_contains_sanitized_manifest_and_logs()
     {
         var platform = new FakeDiagnosticsPlatform(_tempRoot)
@@ -257,22 +289,14 @@ public class DiagnosticsTests : IDisposable
         var hostsVm = (HostsViewModel)hostsPage.DataContext!;
         Phone.Pump();
 
-        // Disabled by default: no crash alert shown.
+        // Disabled by default: no crash alert shown, Me tab badge is Neutral.
         Assert.False(hostsVm.ShowCrashNotice);
+        Assert.Equal(BadgeTone.Neutral, hostsVm.DiagnosticsBadgeTone);
 
-        // Navigate: Hosts -> Settings -> Search "日志" -> DiagnosticsPage.
-        hostsVm.OpenSettingsCommand.Execute(null);
-        Phone.Settle();
-        var settingsPage = phone.Top<SettingsPage>();
-        var settingsVm = (SettingsViewModel)settingsPage.DataContext!;
-        Assert.IsType<Searchbar>(settingsPage.FindControl<Searchbar>("SettingsSearchField"));
-        Assert.Equal(BadgeTone.Neutral, settingsVm.DiagnosticsBadgeTone);
-
-        settingsVm.SearchQuery = "日志";
-        Assert.True(settingsVm.ShowAboutSection);
-        Assert.False(settingsVm.ShowAppearanceSection);
-
-        settingsVm.OpenDiagnosticsCommand.Execute(null);
+        // Navigate: Hosts (Me tab) -> DiagnosticsPage directly without redundant Settings hop.
+        hostsVm.SelectedTab = HostsViewModel.TabAccount;
+        Phone.Pump();
+        hostsVm.OpenDiagnosticsCommand.Execute(null);
         Phone.Settle();
         var diagPage = phone.Top<DiagnosticsPage>();
         var diagVm = (DiagnosticsViewModel)diagPage.DataContext!;
@@ -291,7 +315,7 @@ public class DiagnosticsTests : IDisposable
         Assert.False(diagVm.IsConsentDialogOpen);
         Assert.True(MobileDiagnostics.IsCollectionEnabled);
         Assert.True(diagVm.IsCollectionEnabled);
-        Assert.Equal(BadgeTone.Success, settingsVm.DiagnosticsBadgeTone);
+        Assert.Equal(BadgeTone.Success, hostsVm.DiagnosticsBadgeTone);
 
         // Now record a crash: native Arc Alert appears on HostsPage, record appears with Arc Badge on DiagnosticsPage.
         MobileDiagnostics.RecordCrash("UI.Test", new InvalidOperationException("sample ui crash"), isTerminating: false, isRecovered: true);

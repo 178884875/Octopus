@@ -34,6 +34,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private readonly List<RemoteHost> _watchedHosts = [];
     private readonly List<RemoteProject> _watchedProjects = [];
     private readonly List<RemoteSession> _watchedSessions = [];
+    private string? _activeWorkspaceHostId;
+    private bool _disposed;
 
     public HostsViewModel(IRemoteWorkspace workspace, IAccountSession account, INavigator navigator, Action<Uri>? openBrowser = null, MobileUpdater? updater = null)
     {
@@ -45,16 +47,20 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _openBrowser = openBrowser ?? (_ => { });
         IsSignedIn = account.IsSignedIn;
         Bots = new BotsTabViewModel(workspace, navigator);
+        QuickSearch = new QuickSearchViewModel(workspace, navigator);
         Bots.SummaryChanged += OnBotsSummaryChanged;
         MobileHost.Voice.Changed += OnVoiceChanged;
         workspace.Hosts.CollectionChanged += OnHostsChanged;
         workspace.OtherDevices.CollectionChanged += OnOtherDevicesChanged;
         workspace.ResumingChanged += OnResumingChanged;
+        workspace.CloudChanged += OnCloudChanged;
         MobileDiagnostics.PendingNoticeChanged += OnDiagnosticsNoticeChanged;
+        MobileDiagnostics.CollectionEnabledChanged += OnDiagnosticsConsentChanged;
         IsResuming = workspace.IsResuming;
         SyncCrashNotice(MobileDiagnostics.PendingNotice);
         RebuildAll();
         RebuildOtherDevices();
+        _ = RefreshPendingApprovalsAsync();
     }
 
     /// <summary>The app's updater: the "Me" tab's update row binds to it.</summary>
@@ -62,6 +68,34 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     /// <summary>Cross-host Bots tab state (accordion session cards, 1-tap approvals, New Bot &amp; Link Import sheets).</summary>
     public BotsTabViewModel Bots { get; }
+
+    /// <summary>Cross-host Global Quick Search sheet state (hosts, groups, projects, sessions, bots).</summary>
+    public QuickSearchViewModel QuickSearch { get; }
+
+    /// <summary>Unresolved ACP permission / plan approvals surfaced inline in the Activity inbox for 1-tap approval.</summary>
+    public ObservableCollection<InboxApprovalCardViewModel> PendingApprovals { get; } = [];
+
+    /// <summary>1-tap project &amp; group quick chips shown on the active Desktop workspace hero card.</summary>
+    public ObservableCollection<WorkspaceQuickChipViewModel> WorkspaceQuickChips { get; } = [];
+
+    /// <summary>Online paired Desktop computers selectable inside the Device Switcher sheet.</summary>
+    public ObservableCollection<DeviceSwitcherRowViewModel> DeviceSwitcherRows { get; } = [];
+
+    public bool HasPendingApprovals => PendingApprovals.Count > 0;
+    public bool HasWorkspaceQuickChips => WorkspaceQuickChips.Count > 0;
+
+    [ObservableProperty] public partial RemoteHost? ActiveWorkspaceHost { get; private set; }
+    [ObservableProperty] public partial bool IsDeviceSwitcherOpen { get; set; }
+    public bool HasActiveWorkspaceHost => ActiveWorkspaceHost is not null;
+    public bool CanSwitchDevices => Online.Count > 1;
+    public string ActiveWorkspaceHostName => ActiveWorkspaceHost?.Name ?? "";
+    public string ActiveWorkspaceHostInitial => ActiveWorkspaceHost?.Name.Trim() is { Length: > 0 } n
+        ? char.ToUpperInvariant(n[0]).ToString()
+        : "O";
+    public string ActiveWorkspaceHostSubtitle => ActiveWorkspaceHost is { } h
+        ? $"{LinkNameOf(h.Link)} · {MobileLangResources.Format(MobileLangResourceKind.ProjectCount, h.Projects.Count)}"
+        : "";
+    public bool ShowSearchAction => IsActivityTab || IsHostsTab;
 
     /// <summary>Active bottom tab: 0 = Activity, 1 = Bots, 2 = Computers, 3 = Me.</summary>
     [ObservableProperty] public partial int SelectedTab { get; set; } = TabActivity;
@@ -123,6 +157,101 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial AlertTone CrashNoticeTone { get; private set; } = AlertTone.Danger;
     [ObservableProperty] public partial string CrashNoticeTitle { get; private set; } = "";
     [ObservableProperty] public partial string CrashNoticeSubtitle { get; private set; } = "";
+    [ObservableProperty] public partial bool IsCloudBusy { get; private set; }
+    [ObservableProperty] public partial string? CloudErrorText { get; private set; }
+
+    public bool IsCloudEnabled => IsSignedIn && _workspace.IsCloudEnabled;
+    public MobileCloudMachine? CloudMachine => IsCloudEnabled ? _workspace.CloudMachine : null;
+    public bool HasCloudMachine => CloudMachine is not null;
+    public bool ShowCloudProvisionCard => IsCloudEnabled && !HasCloudMachine;
+    public bool ShowMeCloudCard => IsCloudEnabled;
+    public bool HasCloudError => !string.IsNullOrEmpty(CloudErrorText);
+    public bool IsCloudRunning => CloudMachine is { State: "running" };
+    public bool IsCloudHibernated => CloudMachine is { State: "hibernated" };
+    public bool IsCloudTransitioning => CloudMachine is { State: "provisioning" or "starting" or "stopping" };
+    public bool CanStartCloud => !IsCloudBusy && IsCloudHibernated;
+    public bool CanStopCloud => !IsCloudBusy && IsCloudRunning;
+    public bool CanOpenCloudWorkspace => !IsCloudBusy && HasCloudMachine && !IsCloudTransitioning && CloudMachine?.State is not ("suspended" or "failed");
+
+    public string CloudMachineName => CloudMachine?.Name ?? MobileLangResources.Get(MobileLangResourceKind.CloudFreeTitle);
+
+    public string CloudProvisionButtonText => MobileLangResources.Get(
+        IsCloudBusy ? MobileLangResourceKind.CloudProvisioning : MobileLangResourceKind.CloudProvisionButton);
+
+    public string CloudStateText => CloudMachine?.State switch
+    {
+        "running" => MobileLangResources.Get(MobileLangResourceKind.CloudStateRunning),
+        "hibernated" => MobileLangResources.Get(MobileLangResourceKind.CloudStateHibernated),
+        "starting" => MobileLangResources.Get(MobileLangResourceKind.CloudStateStarting),
+        "provisioning" => MobileLangResources.Get(MobileLangResourceKind.CloudStateProvisioning),
+        "stopping" => MobileLangResources.Get(MobileLangResourceKind.CloudStateStopping),
+        "suspended" => MobileLangResources.Get(MobileLangResourceKind.CloudStateSuspended),
+        "failed" => MobileLangResources.Get(MobileLangResourceKind.CloudStateFailed),
+        _ => CloudMachine?.State ?? "",
+    };
+
+    public string CloudStageText => IsCloudTransitioning && !string.IsNullOrWhiteSpace(CloudMachine?.Stage)
+        ? FormatCloudStage(CloudMachine!.Stage)
+        : "";
+
+    public bool HasCloudStageText => CloudStageText.Length > 0;
+
+    public string CloudSpecText => CloudMachine is { } m
+        ? $"{m.CpuMilli / 1000.0:0.#} vCPU · {m.MemoryMb / 1024.0:0.#} GB RAM · {m.DiskGb} GB · {m.TrafficGb} GB/mo"
+        : MobileLangResources.Get(MobileLangResourceKind.CloudFreeSpec);
+
+    public string CloudUsageText => CloudMachine is { } m
+        ? MobileLangResources.Format(
+            MobileLangResourceKind.CloudUsageSummary,
+            FormatCloudBytes(m.TotalTrafficBytes),
+            FormatCloudBytes(m.TrafficLimitBytes),
+            FormatCloudBytes(m.DiskPeakBytes),
+            FormatCloudBytes(m.DiskLimitBytes))
+        : "";
+
+    partial void OnIsCloudBusyChanged(bool value) => NotifyCloudDerived();
+    partial void OnCloudErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasCloudError));
+
+    private void OnCloudChanged() => NotifyCloudDerived();
+
+    private void NotifyCloudDerived()
+    {
+        OnPropertyChanged(nameof(IsCloudEnabled));
+        OnPropertyChanged(nameof(CloudMachine));
+        OnPropertyChanged(nameof(HasCloudMachine));
+        OnPropertyChanged(nameof(ShowCloudProvisionCard));
+        OnPropertyChanged(nameof(ShowMeCloudCard));
+        OnPropertyChanged(nameof(IsCloudRunning));
+        OnPropertyChanged(nameof(IsCloudHibernated));
+        OnPropertyChanged(nameof(IsCloudTransitioning));
+        OnPropertyChanged(nameof(CanStartCloud));
+        OnPropertyChanged(nameof(CanStopCloud));
+        OnPropertyChanged(nameof(CanOpenCloudWorkspace));
+        OnPropertyChanged(nameof(CloudMachineName));
+        OnPropertyChanged(nameof(CloudProvisionButtonText));
+        OnPropertyChanged(nameof(CloudStateText));
+        OnPropertyChanged(nameof(CloudStageText));
+        OnPropertyChanged(nameof(HasCloudStageText));
+        OnPropertyChanged(nameof(CloudSpecText));
+        OnPropertyChanged(nameof(CloudUsageText));
+    }
+
+    internal static string FormatCloudStage(string? stage) => stage switch
+    {
+        "scheduling" => MobileLangResources.Get(MobileLangResourceKind.CloudStageScheduling),
+        "starting_container" => MobileLangResources.Get(MobileLangResourceKind.CloudStageStartingContainer),
+        "waiting_host" => MobileLangResources.Get(MobileLangResourceKind.CloudStageWaitingHost),
+        "stopping_container" => MobileLangResources.Get(MobileLangResourceKind.CloudStageStoppingContainer),
+        _ => MobileLangResources.Get(MobileLangResourceKind.CloudStateStarting),
+    };
+
+    private static string FormatCloudBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024L * 1024) return $"{bytes / 1024.0:0.#} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):0.#} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):0.##} GB";
+    }
 
     partial void OnShowCrashNoticeChanged(bool value)
     {
@@ -184,8 +313,17 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsBotsTab));
         OnPropertyChanged(nameof(IsHostsTab));
         OnPropertyChanged(nameof(IsAccountTab));
+        OnPropertyChanged(nameof(ShowSearchAction));
         OnPropertyChanged(nameof(CurrentTabTitle));
         OnPropertyChanged(nameof(ShowUpdateBanner));
+    }
+
+    partial void OnActiveWorkspaceHostChanged(RemoteHost? value)
+    {
+        OnPropertyChanged(nameof(HasActiveWorkspaceHost));
+        OnPropertyChanged(nameof(ActiveWorkspaceHostName));
+        OnPropertyChanged(nameof(ActiveWorkspaceHostInitial));
+        OnPropertyChanged(nameof(ActiveWorkspaceHostSubtitle));
     }
 
     partial void OnIsEmptyChanged(bool value)
@@ -230,6 +368,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenCustomServer() => _navigator.ShowCustomServer();
 
+    public BadgeTone DiagnosticsBadgeTone => MobileDiagnostics.IsCollectionEnabled ? BadgeTone.Success : BadgeTone.Neutral;
+    public string DiagnosticsBadgeText => MobileLangResources.Get(
+        MobileDiagnostics.IsCollectionEnabled ? MobileLangResourceKind.DiagnosticsStatusOn : MobileLangResourceKind.DiagnosticsStatusOff);
+
     /// <summary>Some voice engine could work on this phone: the "Voice input" row shows.</summary>
     public bool IsVoiceSupported => MobileHost.Voice.IsSupported;
 
@@ -244,6 +386,189 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenDiagnostics() => _navigator.ShowDiagnostics();
+
+    [RelayCommand]
+    private void OpenQuickSearch() => QuickSearch.Open();
+
+    [RelayCommand]
+    private void OpenDeviceSwitcher()
+    {
+        if (Online.Count > 1) IsDeviceSwitcherOpen = true;
+        else if (ActiveWorkspaceHost is { } host) _navigator.ShowHost(host);
+    }
+
+    [RelayCommand]
+    private void OpenActiveWorkspace()
+    {
+        if (ActiveWorkspaceHost is { } host) _navigator.ShowHost(host);
+    }
+
+    [RelayCommand]
+    private void OpenUsage() => _navigator.ShowUsage(ActiveWorkspaceHost);
+
+    [RelayCommand]
+    private void OpenTunnels() => _navigator.ShowTunnels(ActiveWorkspaceHost);
+
+    [RelayCommand]
+    private void OpenDesktopSettings() => _navigator.ShowDesktopSettings(ActiveWorkspaceHost);
+
+    [RelayCommand]
+    private async Task ProvisionCloudAsync()
+    {
+        if (IsCloudBusy) return;
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            await _workspace.ProvisionCloudAsync();
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task StartCloudAsync()
+    {
+        if (IsCloudBusy) return;
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            var host = await _workspace.WakeCloudAsync();
+            if (host is not null && host.IsOnline && host.IsPaired)
+            {
+                _navigator.ShowHost(host);
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task StopCloudAsync()
+    {
+        if (IsCloudBusy || CloudMachine is not { Id.Length: > 0 } m) return;
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            await _workspace.StopCloudAsync(m.Id);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task OpenCloudWorkspaceAsync()
+    {
+        if (IsCloudBusy || CloudMachine is not { } m) return;
+        var existing = !string.IsNullOrWhiteSpace(m.DeviceId)
+            ? _workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, m.DeviceId, StringComparison.Ordinal))
+            : null;
+        if (existing is { IsOnline: true, IsPaired: true })
+        {
+            _navigator.ShowHost(existing);
+            return;
+        }
+
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            var ready = existing is { IsOnline: true }
+                ? await _workspace.ConnectCloudHostAsync(existing)
+                : await _workspace.WakeCloudAsync(existing);
+            if (ready is not null)
+            {
+                _navigator.ShowHost(ready);
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    private void WakeAndOpenCloudHost(RemoteHost host) => _ = WakeAndOpenCloudHostCoreAsync(host);
+
+    private async Task WakeAndOpenCloudHostCoreAsync(RemoteHost host)
+    {
+        if (IsCloudBusy) return;
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            var ready = await _workspace.WakeCloudAsync(host);
+            if (ready is not null) _navigator.ShowHost(ready);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    private void ConnectAndOpenCloudHost(RemoteHost host) => _ = ConnectAndOpenCloudHostCoreAsync(host);
+
+    private async Task ConnectAndOpenCloudHostCoreAsync(RemoteHost host)
+    {
+        if (IsCloudBusy) return;
+        IsCloudBusy = true;
+        CloudErrorText = null;
+        try
+        {
+            var ready = await _workspace.ConnectCloudHostAsync(host);
+            if (ready is not null && ready.IsPaired)
+            {
+                _navigator.ShowHost(ready);
+            }
+        }
+        catch (Octopus.Remote.Security.HandshakeException)
+        {
+            // Cloud host disabled auto-trust: fall back to access password / pairing flow.
+            GetIn(host);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+        }
+        finally
+        {
+            IsCloudBusy = false;
+        }
+    }
+
+    public void SelectActiveWorkspaceHost(RemoteHost host)
+    {
+        _activeWorkspaceHostId = host.Id;
+        IsDeviceSwitcherOpen = false;
+        RebuildActiveWorkspace();
+    }
 
     [RelayCommand]
     private void DismissCrashNotice() => MobileDiagnostics.DismissPendingNotice();
@@ -265,7 +590,76 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>Reads the account's computers again; the page asks while it is showing.</summary>
-    public Task RefreshAsync() => _workspace.RefreshAsync();
+    public async Task RefreshAsync()
+    {
+        await _workspace.RefreshAsync();
+        await RefreshPendingApprovalsAsync();
+    }
+
+    /// <summary>Fetches unresolved ACP permission/plan approvals across online paired hosts for inline Activity inbox cards.</summary>
+    public async Task RefreshPendingApprovalsAsync()
+    {
+        if (_disposed || MobileHost.IsBackgrounded) return;
+        var hosts = _workspace.Hosts.Where(h => h.IsOnline && h.IsPaired && _workspace.SupportsAcpInbox(h)).ToList();
+        if (hosts.Count == 0)
+        {
+            if (PendingApprovals.Count > 0)
+            {
+                PendingApprovals.Clear();
+                OnPropertyChanged(nameof(HasPendingApprovals));
+            }
+            return;
+        }
+        var results = await Task.WhenAll(hosts.Select(h => _workspace.ListPendingApprovalsAsync(h)));
+        if (_disposed) return;
+        var incoming = results.SelectMany(list => list).ToList();
+        var existingByKey = PendingApprovals.ToDictionary(c => c.Key, StringComparer.Ordinal);
+        var next = new List<InboxApprovalCardViewModel>(incoming.Count);
+        foreach (var approval in incoming)
+        {
+            var key = $"{approval.Host.Id}\0{approval.ItemId}\0{approval.EntryId}";
+            if (existingByKey.TryGetValue(key, out var existing))
+            {
+                next.Add(existing);
+            }
+            else
+            {
+                next.Add(new InboxApprovalCardViewModel(approval, RespondPendingApprovalAsync, OpenApprovalSession));
+            }
+        }
+        MobileCollectionSync.SyncByReference(PendingApprovals, next);
+        OnPropertyChanged(nameof(HasPendingApprovals));
+    }
+
+    private async Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId)
+    {
+        try
+        {
+            await _workspace.RespondPendingApprovalAsync(approval, optionId);
+            var key = $"{approval.Host.Id}\0{approval.ItemId}\0{approval.EntryId}";
+            for (var i = PendingApprovals.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(PendingApprovals[i].Key, key, StringComparison.Ordinal))
+                {
+                    PendingApprovals.RemoveAt(i);
+                }
+            }
+            OnPropertyChanged(nameof(HasPendingApprovals));
+            RebuildActivity();
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private void OpenApprovalSession(RemotePendingApproval approval)
+    {
+        var session = approval.Host.Projects
+            .FirstOrDefault(p => p.Id == approval.ProjectId)?
+            .Sessions.FirstOrDefault(s => s.Id == approval.ItemId);
+        if (session is not null) _navigator.ShowSession(session);
+        else _navigator.ShowHost(approval.Host);
+    }
 
     [RelayCommand]
     private void SignOut()
@@ -276,10 +670,13 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         _workspace.Hosts.CollectionChanged -= OnHostsChanged;
         _workspace.OtherDevices.CollectionChanged -= OnOtherDevicesChanged;
         _workspace.ResumingChanged -= OnResumingChanged;
+        _workspace.CloudChanged -= OnCloudChanged;
         MobileDiagnostics.PendingNoticeChanged -= OnDiagnosticsNoticeChanged;
+        MobileDiagnostics.CollectionEnabledChanged -= OnDiagnosticsConsentChanged;
         Updater.PropertyChanged -= OnUpdaterChanged;
         Bots.SummaryChanged -= OnBotsSummaryChanged;
         MobileHost.Voice.Changed -= OnVoiceChanged;
@@ -287,6 +684,13 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         UnwatchAll();
         ClearRows();
     }
+
+    private void OnDiagnosticsConsentChanged(bool _) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            OnPropertyChanged(nameof(DiagnosticsBadgeTone));
+            OnPropertyChanged(nameof(DiagnosticsBadgeText));
+        });
 
     private void OnDiagnosticsNoticeChanged(PendingCrashNotice? notice)
     {
@@ -343,7 +747,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private void OnHostChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(RemoteHost.Link) or nameof(RemoteHost.IsPaired) or nameof(RemoteHost.AcceptsPassword)) RebuildAll();
+        if (e.PropertyName is nameof(RemoteHost.Link) or nameof(RemoteHost.IsPaired) or nameof(RemoteHost.AcceptsPassword)
+            or nameof(RemoteHost.IsCloud) or nameof(RemoteHost.CloudState) or nameof(RemoteHost.CloudStage))
+        {
+            RebuildAll();
+        }
     }
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
@@ -401,17 +809,73 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         Unpaired.Clear();
         foreach (var host in _workspace.Hosts)
         {
-            // Offline, paired or not, is only named: nothing is tried until the account says it is back.
-            if (!host.IsOnline) Offline.Add(new HostRowViewModel(host, _ => { }));
+            // Offline desktop hosts are informational only, whereas a hibernated Octopus Cloud host wakes on tap.
+            if (!host.IsOnline) Offline.Add(new HostRowViewModel(host, host.IsCloudHibernated ? WakeAndOpenCloudHost : _ => { }));
             else if (host.IsPaired) Online.Add(new HostRowViewModel(host, _navigator.ShowHost));
-            else Unpaired.Add(new HostRowViewModel(host, GetIn));
+            else Unpaired.Add(new HostRowViewModel(host, host.IsCloud ? ConnectAndOpenCloudHost : GetIn));
         }
         HasOnline = Online.Count > 0;
         HasOffline = Offline.Count > 0;
         HasUnpaired = Unpaired.Count > 0;
         IsEmpty = _workspace.Hosts.Count == 0;
         OnPropertyChanged(nameof(AccountHostSummary));
+        OnPropertyChanged(nameof(CanSwitchDevices));
+        RebuildActiveWorkspace();
     }
+
+    private void RebuildActiveWorkspace()
+    {
+        var onlineHosts = _workspace.Hosts.Where(h => h.IsOnline && h.IsPaired).ToList();
+        var chosen = !string.IsNullOrWhiteSpace(_activeWorkspaceHostId)
+            ? onlineHosts.FirstOrDefault(h => string.Equals(h.Id, _activeWorkspaceHostId, StringComparison.Ordinal))
+            : null;
+        chosen ??= onlineHosts.FirstOrDefault();
+        _activeWorkspaceHostId = chosen?.Id;
+        ActiveWorkspaceHost = chosen;
+        OnPropertyChanged(nameof(ActiveWorkspaceHostSubtitle));
+
+        DeviceSwitcherRows.Clear();
+        foreach (var h in onlineHosts)
+        {
+            DeviceSwitcherRows.Add(new DeviceSwitcherRowViewModel(h, ReferenceEquals(h, chosen), SelectActiveWorkspaceHost));
+        }
+
+        WorkspaceQuickChips.Clear();
+        if (chosen is not null)
+        {
+            foreach (var group in chosen.ProjectGroups)
+            {
+                var members = chosen.Projects.Where(p => string.Equals(p.GroupId, group.Id, StringComparison.Ordinal)).ToList();
+                var activeCount = members.Sum(p => p.Sessions.Count(s => s.Activity != SessionActivity.Idle));
+                var targetHost = chosen;
+                WorkspaceQuickChips.Add(new WorkspaceQuickChipViewModel(
+                    group.Name,
+                    string.IsNullOrWhiteSpace(group.Color) ? ProjectGroupEditorViewModel.Palette[0] : group.Color,
+                    activeCount,
+                    isGroup: true,
+                    () => _navigator.ShowHost(targetHost)));
+            }
+            foreach (var project in chosen.Projects.Take(8))
+            {
+                var p = project;
+                var activeCount = p.Sessions.Count(s => s.Activity != SessionActivity.Idle);
+                WorkspaceQuickChips.Add(new WorkspaceQuickChipViewModel(
+                    p.Name,
+                    p.Color,
+                    activeCount,
+                    isGroup: false,
+                    () => _navigator.ShowProjectHub(p)));
+            }
+        }
+        OnPropertyChanged(nameof(HasWorkspaceQuickChips));
+    }
+
+    private static string LinkNameOf(HostLink link) => MobileLangResources.Get(link switch
+    {
+        HostLink.Lan => MobileLangResourceKind.LinkLan,
+        HostLink.Relay => MobileLangResourceKind.LinkRelay,
+        _ => MobileLangResourceKind.LinkOffline,
+    });
 
     // A computer of the account that is not paired: its access password when it takes one, else the six digits.
     private void GetIn(RemoteHost host)
@@ -448,6 +912,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AttentionCount));
         OnPropertyChanged(nameof(ActivityTabLabel));
         OnPropertyChanged(nameof(IsActivityAllClear));
+        RebuildActiveWorkspace();
     }
 
     private void ClearRows()
@@ -524,26 +989,45 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
 
     public RemoteHost Host { get; }
     public string Name => Host.Name;
+    public bool IsCloud => Host.IsCloud;
+    public bool IsCloudHibernated => Host.IsCloudHibernated;
+    public bool IsCloudTransitioning => Host.IsCloudTransitioning;
     public bool IsOnline => Host.IsOnline;
     public bool IsPaired => Host.IsPaired;
     public bool IsLan => Host.Link == HostLink.Lan;
-    /// <summary>Offline: drawn faded, and nothing happens on a tap.</summary>
-    public bool IsDimmed => !Host.IsOnline;
-    public string LinkLabel => MobileLangResources.Get(Host.Link == HostLink.Lan ? MobileLangResourceKind.LinkLan : MobileLangResourceKind.LinkRelay);
-    /// <summary>A paired, online host opens; an unpaired one starts pairing; an offline one does nothing.</summary>
-    public bool CanOpen => Host.IsOnline;
+    /// <summary>Offline desktop hosts are drawn faded; hibernated/waking cloud hosts stay active and tappable.</summary>
+    public bool IsDimmed => !Host.IsOnline && !Host.IsCloudHibernated && !Host.IsCloudTransitioning;
+    public string LinkLabel => Host.IsCloud
+        ? MobileLangResources.Get(MobileLangResourceKind.CloudBadge)
+        : MobileLangResources.Get(Host.Link == HostLink.Lan ? MobileLangResourceKind.LinkLan : MobileLangResourceKind.LinkRelay);
+    /// <summary>A paired, online host opens; an unpaired one connects/pairs; a hibernated cloud host wakes on tap.</summary>
+    public bool CanOpen => Host.IsOnline || Host.IsCloudHibernated;
     public bool ShowChevron => Host.IsOnline && Host.IsPaired;
+    public Geometry RowIcon => Host.IsCloud ? CloudGlyphGeometry : ArcIcons.Monitor;
+
+    private static readonly Geometry CloudGlyphGeometry = Geometry.Parse("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z");
 
     public string Summary
     {
         get
         {
+            if (Host.IsCloudTransitioning)
+            {
+                return !string.IsNullOrWhiteSpace(Host.CloudStage)
+                    ? HostsViewModel.FormatCloudStage(Host.CloudStage)
+                    : MobileLangResources.Get(Host.CloudState == "provisioning" ? MobileLangResourceKind.CloudStateProvisioning : MobileLangResourceKind.CloudStateStarting);
+            }
+            if (Host.IsCloudHibernated)
+            {
+                return MobileLangResources.Get(MobileLangResourceKind.CloudHibernatedHint);
+            }
             if (!Host.IsOnline)
             {
                 return Host.LastSeen is { } seen ? LastSeenText(seen, DateTimeOffset.Now) : MobileLangResources.Get(MobileLangResourceKind.LinkOffline);
             }
             var link = LinkLabel;
             return Host.IsPaired ? link + " · " + string.Format(MobileLangResources.Get(MobileLangResourceKind.ProjectCount), Host.Projects.Count)
+                : Host.IsCloud ? link + " · " + MobileLangResources.Get(MobileLangResourceKind.CloudConnectAction)
                 : Host.AcceptsPassword ? link + " · " + MobileLangResources.Get(MobileLangResourceKind.HostAccessByPassword)
                 : link;
         }
@@ -553,16 +1037,19 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
 
     public bool IsWaiting => Host.IsPaired && Count(SessionActivity.Waiting) > 0;
     public bool IsError => Host.IsPaired && !IsWaiting && Count(SessionActivity.Error) > 0;
-    public bool IsWorking => Host.IsPaired && !IsWaiting && !IsError && Count(SessionActivity.Working) > 0;
-    /// <summary>The pill says "Pair" for a host that is not paired (a lock and "Password" when it takes its access password), otherwise the most urgent count.</summary>
-    public bool IsPairAction => !Host.IsPaired && Host.IsOnline;
+    public bool IsWorking => (Host.IsPaired && !IsWaiting && !IsError && Count(SessionActivity.Working) > 0) || Host.IsCloudTransitioning;
+    /// <summary>The pill says "Pair"/"Connect"/"Wake" for actionable unpaired or hibernated cloud hosts.</summary>
+    public bool IsPairAction => (!Host.IsPaired && Host.IsOnline) || Host.IsCloudHibernated;
     /// <summary>Not paired, online, and it takes its access password: the pill has a lock.</summary>
-    public bool IsPasswordAction => IsPairAction && Host.AcceptsPassword;
+    public bool IsPasswordAction => !Host.IsCloud && !Host.IsPaired && Host.IsOnline && Host.AcceptsPassword;
     public bool HasPill => IsWaiting || IsError || IsWorking || IsPairAction;
     public bool IsIdle => Host.IsOnline && Host.IsPaired && !HasPill;
 
     public string PillText =>
-        IsPasswordAction ? MobileLangResources.Get(MobileLangResourceKind.AccessPasswordAction)
+        Host.IsCloudTransitioning ? MobileLangResources.Get(Host.CloudState == "provisioning" ? MobileLangResourceKind.CloudStateProvisioning : MobileLangResourceKind.CloudStateStarting)
+        : Host.IsCloudHibernated ? MobileLangResources.Get(MobileLangResourceKind.CloudWakeAction)
+        : Host.IsCloud && !Host.IsPaired && Host.IsOnline ? MobileLangResources.Get(MobileLangResourceKind.CloudConnectAction)
+        : IsPasswordAction ? MobileLangResources.Get(MobileLangResourceKind.AccessPasswordAction)
         : IsPairAction ? MobileLangResources.Get(MobileLangResourceKind.Pair)
         : IsWaiting ? string.Format(MobileLangResources.Get(MobileLangResourceKind.WaitingCount), Count(SessionActivity.Waiting))
         : IsError ? string.Format(MobileLangResources.Get(MobileLangResourceKind.ErrorCount), Count(SessionActivity.Error))

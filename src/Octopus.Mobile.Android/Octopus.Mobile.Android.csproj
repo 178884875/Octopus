@@ -1,10 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <!-- The phone app on Android: starts the shared MobileApp (src/Octopus.Mobile) on the system's keystore
-         (design/12-远程操作.md §9.1). Needs the .NET android workload, so it is only in Octopus.Mobile.slnx.
-         Emulator or device attached:  dotnet build -t:Run src/Octopus.Mobile.Android
-         An APK to install by hand:    dotnet publish src/Octopus.Mobile.Android -c Release -->
+         (design/12-远程操作.md §9.1). Needs the .NET 11 android workload (see local global.json), so it is only in Octopus.Mobile.slnx.
+         Run from this directory so its .NET 11 global.json is selected:
+         Emulator or device attached:  dotnet build -t:Run
+         An APK to install by hand:    dotnet publish -c Release -->
     <PropertyGroup>
-        <TargetFramework>net10.0-android</TargetFramework>
+        <TargetFramework>net11.0-android</TargetFramework>
         <OutputType>Exe</OutputType>
         <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
         <RootNamespace>Octopus.Mobile.Android</RootNamespace>
@@ -17,7 +18,6 @@
         <AndroidPackageFormat>apk</AndroidPackageFormat>
         <UseNativeHttpHandler>true</UseNativeHttpHandler>
         <UseSystemResourceKeys>false</UseSystemResourceKeys>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
 
@@ -41,7 +41,7 @@
 
     <ItemGroup>
         <PackageReference Include="Avalonia.Android" />
-        <PackageReference Include="ZXing.Net" />
+        <PackageReference Include="Xamarin.Google.MLKit.BarcodeScanning" />
     </ItemGroup>
 
     <ItemGroup>

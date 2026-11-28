@@ -1,10 +1,14 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:l="using:Octopus.Mobile.Localization"
              xmlns:common="using:Octopus.Mobile.Common"
              x:Class="Octopus.Mobile.Common.SessionTopBar"
              x:DataType="common:SessionWorkspaceViewModel">
+    <UserControl.Styles>
+        <shell:MobileSessionChromeStyles />
+    </UserControl.Styles>
     <UserControl.Resources>
         <StreamGeometry x:Key="MoreVerticalGlyph">M12 6a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z M12 13.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z M12 20.5a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z</StreamGeometry>
     </UserControl.Resources>

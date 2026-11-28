@@ -1,7 +1,9 @@
 using System.Globalization;
+using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Mobile.Common;
@@ -36,13 +38,18 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     /// <summary>A longer line is cut (minified files).</summary>
     public const int MaxLineLength = 1000;
 
-    private static readonly double[] ZoomSteps = [1.0, 1.5, 2.0, 3.0, 4.0];
-
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly Action<Uri> _openBrowser;
+    private CancellationTokenSource? _downloadCts;
     private bool _disposed;
-    private int _zoomIndex;
+    private bool _loadFailed;
+
+    /// <summary>Supplies the page's <see cref="TopLevel"/> for platform save pickers; set by <see cref="FileViewerPage"/>.</summary>
+    public Func<TopLevel?>? TopLevelProvider { get; set; }
+
+    /// <summary>Raised with a short feedback line after a file download completes or fails.</summary>
+    public event Action<string>? ToastRequested;
 
     /// <param name="location">Where the file is, for the line under its name ("src/Auth"); the folder of its path when null.</param>
     public FileViewerViewModel(RemoteProject project, string path, string? location, IRemoteWorkspace workspace, INavigator navigator, Action<Uri>? openBrowser = null)
@@ -72,12 +79,18 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
 
     // Image preview state
     [ObservableProperty] public partial Bitmap? ImageBitmap { get; private set; }
+    [ObservableProperty] public partial MobileImageViewport? ImageViewport { get; private set; }
     [ObservableProperty] public partial bool IsImage { get; private set; }
     [ObservableProperty] public partial int ImageWidth { get; private set; }
     [ObservableProperty] public partial int ImageHeight { get; private set; }
     [ObservableProperty] public partial string? ImageFormatName { get; private set; }
     [ObservableProperty] public partial long FileSizeBytes { get; private set; }
     [ObservableProperty] public partial double ZoomScale { get; private set; } = 1.0;
+
+    // Download state
+    [ObservableProperty] public partial bool IsDownloading { get; private set; }
+    [ObservableProperty] public partial string? DownloadingLabel { get; private set; }
+    [ObservableProperty] public partial double DownloadProgress { get; private set; }
 
     // Markdown preview state
     [ObservableProperty] public partial bool IsMarkdownFile { get; private set; }
@@ -89,19 +102,21 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     public bool ShowImage => IsImage && !HasMessage && ImageBitmap is not null;
     public bool ShowImageFit => ShowImage && IsZoomFit;
     public bool ShowImageZoomed => ShowImage && !IsZoomFit;
-    public bool IsZoomFit => _zoomIndex == 0;
-    public bool CanZoomIn => _zoomIndex < ZoomSteps.Length - 1;
-    public bool CanZoomOut => _zoomIndex > 0;
+    public bool IsZoomFit => ImageViewport?.IsFit ?? true;
+    public bool CanZoomIn => ImageViewport?.CanZoomIn ?? false;
+    public bool CanZoomOut => ImageViewport?.CanZoomOut ?? false;
     public string ZoomLabel => IsZoomFit
         ? MobileLangResources.Get(MobileLangResourceKind.FileImageZoomFit)
         : $"{(int)Math.Round(ZoomScale * 100)}%";
-    public double DisplayImageWidth => ImageWidth > 0 ? ImageWidth * ZoomScale : 0;
-    public double DisplayImageHeight => ImageHeight > 0 ? ImageHeight * ZoomScale : 0;
+    public double DisplayImageWidth => ImageViewport?.RenderedWidth ?? (ImageWidth > 0 ? ImageWidth * ZoomScale : 0);
+    public double DisplayImageHeight => ImageViewport?.RenderedHeight ?? (ImageHeight > 0 ? ImageHeight * ZoomScale : 0);
 
     public bool ShowMarkdownPreview => !IsImage && !HasMessage && IsMarkdownFile && IsMarkdownPreview;
     public bool ShowCodeLines => !IsImage && !HasMessage && !ShowMarkdownPreview;
     public bool ShowWrapButton => !IsImage && !ShowMarkdownPreview;
     public bool ShowPreviewToggle => !IsImage && !HasMessage && IsMarkdownFile;
+    public bool CanDownload => !IsDownloading && !_loadFailed && _workspace.SupportsFiles(Project.Host);
+    public bool ShowMessageDownloadButton => HasMessage && !_loadFailed && _workspace.SupportsFiles(Project.Host);
 
     /// <summary>Under the title: where the file is, read-only, and its dimensions/size or line count once read.</summary>
     public string Subtitle
@@ -148,11 +163,14 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         }
         catch (IOException e)
         {
+            _loadFailed = true;
             Message = e.Message;
         }
         finally
         {
             IsLoading = false;
+            OnPropertyChanged(nameof(CanDownload));
+            OnPropertyChanged(nameof(ShowMessageDownloadButton));
         }
     }
 
@@ -186,8 +204,8 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         ImageFormatName = format ?? System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
         FileSizeBytes = raw.Size;
         IsImage = true;
-        _zoomIndex = 0;
-        ZoomScale = 1.0;
+        ReplaceViewport(new MobileImageViewport(ImageWidth, ImageHeight));
+        ZoomScale = ImageViewport!.Scale;
         NotifyViewProperties();
     }
 
@@ -270,28 +288,80 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ZoomIn()
     {
-        if (!IsImage || !CanZoomIn) return;
-        _zoomIndex++;
-        ZoomScale = ZoomSteps[_zoomIndex];
-        NotifyZoomProperties();
+        if (!IsImage || ImageViewport is not { } viewport || !viewport.CanZoomIn) return;
+        viewport.ZoomIn();
     }
 
     [RelayCommand]
     private void ZoomOut()
     {
-        if (!IsImage || !CanZoomOut) return;
-        _zoomIndex--;
-        ZoomScale = ZoomSteps[_zoomIndex];
-        NotifyZoomProperties();
+        if (!IsImage || ImageViewport is not { } viewport || !viewport.CanZoomOut) return;
+        viewport.ZoomOut();
     }
 
     [RelayCommand]
     private void ResetZoom()
     {
-        if (!IsImage) return;
-        _zoomIndex = _zoomIndex == 0 ? 2 : 0;
-        ZoomScale = ZoomSteps[_zoomIndex];
-        NotifyZoomProperties();
+        if (!IsImage || ImageViewport is not { } viewport) return;
+        viewport.ToggleFitZoom();
+    }
+
+    [RelayCommand]
+    private async Task DownloadAsync()
+    {
+        if (!CanDownload || _disposed) return;
+        using var cts = new CancellationTokenSource();
+        _downloadCts = cts;
+        IsDownloading = true;
+        DownloadProgress = 0;
+        DownloadingLabel = string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloading), Title);
+        OnPropertyChanged(nameof(CanDownload));
+        try
+        {
+            var progress = new DirectProgress<double>(fraction =>
+            {
+                void Apply()
+                {
+                    if (!IsDownloading) return;
+                    DownloadProgress = fraction;
+                    var percent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
+                    DownloadingLabel = percent > 0
+                        ? string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloadingPercent), Title, percent)
+                        : string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloading), Title);
+                }
+                if (Dispatcher.UIThread.CheckAccess()) Apply();
+                else Dispatcher.UIThread.Post(Apply);
+            });
+
+            var notice = await FileDownloading.DownloadAndSaveAsync(
+                _workspace,
+                Project,
+                Path,
+                TopLevelProvider?.Invoke(),
+                progress,
+                cts.Token);
+            if (!string.IsNullOrEmpty(notice) && !_disposed)
+            {
+                ToastRequested?.Invoke(notice);
+            }
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _downloadCts, null, cts);
+            IsDownloading = false;
+            DownloadingLabel = null;
+            DownloadProgress = 0;
+            OnPropertyChanged(nameof(CanDownload));
+        }
+    }
+
+    [RelayCommand]
+    private void CancelDownload()
+    {
+        var cts = Interlocked.Exchange(ref _downloadCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     [RelayCommand]
@@ -314,7 +384,23 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        CancelDownload();
+        ReplaceViewport(null);
         ReplaceBitmap(null);
+    }
+
+    private void ReplaceViewport(MobileImageViewport? next)
+    {
+        ImageViewport?.Changed -= OnViewportChanged;
+        ImageViewport = next;
+        ImageViewport?.Changed += OnViewportChanged;
+    }
+
+    private void OnViewportChanged()
+    {
+        if (ImageViewport is not { } viewport) return;
+        ZoomScale = viewport.Scale;
+        NotifyZoomProperties();
     }
 
     private void ReplaceBitmap(Bitmap? next)
@@ -334,6 +420,8 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowCodeLines));
         OnPropertyChanged(nameof(ShowWrapButton));
         OnPropertyChanged(nameof(ShowPreviewToggle));
+        OnPropertyChanged(nameof(CanDownload));
+        OnPropertyChanged(nameof(ShowMessageDownloadButton));
         OnPropertyChanged(nameof(IsCapped));
         NotifyZoomProperties();
     }

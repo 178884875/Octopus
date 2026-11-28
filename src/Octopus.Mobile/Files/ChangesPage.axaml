@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:common="using:Octopus.Mobile.Common"
@@ -8,6 +9,9 @@
            x:Class="Octopus.Mobile.Files.ChangesPage"
            x:DataType="vm:ChangesViewModel"
            IsScrollable="False">
+    <arcm:Page.Styles>
+        <shell:MobileFileStyles />
+    </arcm:Page.Styles>
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource ChangesTitle}"
                      ShowBack="True"

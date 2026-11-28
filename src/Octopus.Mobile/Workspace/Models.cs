@@ -74,6 +74,14 @@ public sealed partial class RemoteHost : ObservableObject
     [ObservableProperty] public partial bool AcceptsPassword { get; set; }
     /// <summary>The system it runs ("macOS", "Windows"…), when the account's list says.</summary>
     public string? Platform { get; set; }
+    /// <summary>True when this host is an Octopus Cloud managed sandbox computer (<c>kind == "cloud"</c>).</summary>
+    [ObservableProperty] public partial bool IsCloud { get; set; }
+    /// <summary>Backing cloud machine id when <see cref="IsCloud"/> is true.</summary>
+    [ObservableProperty] public partial string? CloudMachineId { get; set; }
+    /// <summary>Lifecycle state of the cloud machine (<c>running</c>, <c>hibernated</c>, <c>starting</c>, <c>provisioning</c>, …).</summary>
+    [ObservableProperty] public partial string? CloudState { get; set; }
+    /// <summary>Fine-grained progress stage while a cloud machine is provisioning, waking, or hibernating.</summary>
+    [ObservableProperty] public partial string? CloudStage { get; set; }
     public ObservableCollection<RemoteProject> Projects { get; } = [];
     /// <summary>Desktop project groups in rail order (synced when the host advertises <c>project.groups</c>).</summary>
     public ObservableCollection<RemoteProjectGroup> ProjectGroups { get; } = [];
@@ -82,9 +90,49 @@ public sealed partial class RemoteHost : ObservableObject
     public IReadOnlyList<AgentOption> Agents { get; set; } = [];
 
     public bool IsOnline => Link != HostLink.Offline;
+    public bool IsCloudTransitioning => IsCloud && CloudState is "starting" or "provisioning" or "stopping";
+    public bool IsCloudHibernated => IsCloud && !IsOnline && string.Equals(CloudState, "hibernated", StringComparison.OrdinalIgnoreCase);
 
-    partial void OnLinkChanged(HostLink value) => OnPropertyChanged(nameof(IsOnline));
+    partial void OnLinkChanged(HostLink value)
+    {
+        OnPropertyChanged(nameof(IsOnline));
+        OnPropertyChanged(nameof(IsCloudHibernated));
+    }
+
+    partial void OnIsCloudChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsCloudTransitioning));
+        OnPropertyChanged(nameof(IsCloudHibernated));
+    }
+
+    partial void OnCloudStateChanged(string? value)
+    {
+        OnPropertyChanged(nameof(IsCloudTransitioning));
+        OnPropertyChanged(nameof(IsCloudHibernated));
+    }
 }
+
+/// <summary>Snapshot of the signed-in account's managed Octopus Cloud machine for mobile management &amp; wake UI.</summary>
+public sealed record MobileCloudMachine(
+    string Id,
+    string Name,
+    string? DeviceId,
+    string State,
+    string Stage,
+    bool Online,
+    bool Throttled,
+    int CpuMilli,
+    int MemoryMb,
+    int DiskGb,
+    int TrafficGb,
+    long TotalTrafficBytes,
+    long TrafficLimitBytes,
+    long DiskPeakBytes,
+    long DiskLimitBytes,
+    string? LastError);
+
+/// <summary>Short-lived private preview URL for a listening port inside a running Octopus Cloud machine.</summary>
+public sealed record MobileCloudPreview(int Port, string Url, DateTimeOffset? ExpiresAt);
 
 /// <summary>
 /// A device of the account that is not a computer to operate: a phone, this one included. Phones are never hosts; the
@@ -239,6 +287,17 @@ public sealed record NewSessionRequest(
     string? WorkspaceId = null,
     bool InjectTaskPrompt = false,
     bool? LaunchAsGui = null);
+
+/// <summary>One model entry offered by a CoWork managed provider when launching an agent on Octopus Cloud.</summary>
+public sealed record MobileCloudModelOption(string Id, string Label, string Tier = "None");
+
+/// <summary>Resolved CoWork managed provider and its model catalog for an Octopus Cloud agent.</summary>
+public sealed record MobileCloudProviderOption(
+    string ProviderId,
+    string DisplayName,
+    string Protocol,
+    string? AuthEnvPreference,
+    IReadOnlyList<MobileCloudModelOption> Models);
 
 /// <summary>One entry while browsing the host's folders for a new project.</summary>
 /// <param name="Kind"><c>folder</c>, <c>drive</c> or <c>home</c>.</param>

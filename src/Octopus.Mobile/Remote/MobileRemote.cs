@@ -16,6 +16,7 @@ public sealed class MobileRemote : IDisposable
 {
     private readonly RelaySession _session;
     private readonly RemoteHostConnections _connections;
+    private readonly MobileCoWorkService _cowork;
     private readonly RemoteWorkspace _workspace;
     private readonly Lazy<Task<DeviceIdentity>> _identity;
 
@@ -31,13 +32,17 @@ public sealed class MobileRemote : IDisposable
         var settings = new MobileSettings(store.DataDirectory, officialServer ?? MobileBuild.ServiceUrl);
         _identity = new Lazy<Task<DeviceIdentity>>(() => DeviceIdentityStore.LoadOrCreateAsync(vault, Path.Combine(store.DataDirectory, "device.key")));
         _session = new RelaySession(() => settings.Server, vault, () => _identity.Value, kind: "phone");
+        _cowork = new MobileCoWorkService(_session);
         _connections = new RemoteHostConnections(
             () => _identity.Value,
             () => new PairedPeerStore(Path.Combine(store.DataDirectory, "hosts.json")),
             () => new DeviceDescription(deviceName, DeviceKind.Phone),
             Hello,
-            _session);
-        _workspace = new RemoteWorkspace(_session, _connections, settings, new MobileProjectIconCache(store.DataDirectory));
+            _session)
+        {
+            LlmProxy = new RemoteLlmProxyHandler(_cowork),
+        };
+        _workspace = new RemoteWorkspace(_session, _connections, settings, new MobileProjectIconCache(store.DataDirectory), _cowork);
         Account = new RelayAccountSession(_session, settings, deviceName);
     }
 
@@ -58,7 +63,7 @@ public sealed class MobileRemote : IDisposable
         MaxProtocol = RemoteProtocol.LatestVersion,
         AppVersion = typeof(MobileRemote).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "",
         Capabilities = [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilitySizeRelease, RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityBrowse,
-            RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpMentions,
+            RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions,
             // Looking at the projects' files and their uncommitted changes (Files/).
             RemoteMethods.CapabilityFiles, RemoteMethods.CapabilityGit,
             // Pictures for a terminal session's program (Terminals/).
@@ -66,7 +71,10 @@ public sealed class MobileRemote : IDisposable
             RemoteMethods.CapabilityProtocolV2, RemoteMethods.CapabilityCompression, RemoteMethods.CapabilityFileStream,
             RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
-            RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups],
+            RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups,
+            RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
+            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings,
+            RemoteMethods.CapabilityLlmTunnel],
         TerminalBuild = typeof(TKCode.Terminal.Core.TerminalCore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
         Transport = TransportNegotiation.CreateDefault(),
     };
@@ -81,6 +89,7 @@ public sealed class MobileRemote : IDisposable
     {
         _workspace.Dispose();
         _connections.Dispose();
+        _cowork.Dispose();
     }
 }
 

@@ -32,7 +32,8 @@ public sealed class MobileLoadingView : Control
     public static readonly StyledProperty<string?> LabelProperty =
         AvaloniaProperty.Register<MobileLoadingView, string?>(nameof(Label));
 
-    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(24);
+    private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(50);
+    private static readonly Typeface CaptionTypeface = new(FontFamily.Default, FontStyle.Normal, FontWeight.Medium);
     private static readonly double[] ListTitleWidths = [0.54, 0.40, 0.62, 0.46, 0.58, 0.36];
     private static readonly double[] ListSubWidths = [0.34, 0.28, 0.42, 0.30, 0.38, 0.24];
     private static readonly double[] CodeBarWidths = [0.38, 0.68, 0.52, 0.78, 0.30, 0.64, 0.48, 0.72, 0.42, 0.58];
@@ -41,6 +42,10 @@ public sealed class MobileLoadingView : Control
     private double _phase;
     private DateTime _lastTickUtc;
     private bool _attached;
+    private FormattedText? _cachedCaption;
+    private string? _cachedCaptionText;
+    private double _cachedCaptionWidth;
+    private Color _cachedCaptionColor;
 
     static MobileLoadingView()
     {
@@ -174,21 +179,30 @@ public sealed class MobileLoadingView : Control
     private double DrawCaption(DrawingContext context, double width, double y, Color textColor)
     {
         if (string.IsNullOrWhiteSpace(Label)) return y;
-        var typeface = new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Medium);
-        var formatted = new FormattedText(
-            Label,
-            System.Globalization.CultureInfo.CurrentUICulture,
-            FlowDirection.LeftToRight,
-            typeface,
-            12.5,
-            new SolidColorBrush(textColor))
+        var maxTextWidth = Math.Max(40, width - 32);
+        if (_cachedCaption is null
+            || !string.Equals(_cachedCaptionText, Label, StringComparison.Ordinal)
+            || Math.Abs(_cachedCaptionWidth - maxTextWidth) > 0.5
+            || _cachedCaptionColor != textColor)
         {
-            MaxTextWidth = Math.Max(40, width - 32),
-            TextAlignment = TextAlignment.Center,
-        };
-        var x = Math.Max(16, (width - formatted.Width) / 2);
-        context.DrawText(formatted, new Point(x, y));
-        return y + formatted.Height;
+            _cachedCaptionText = Label;
+            _cachedCaptionWidth = maxTextWidth;
+            _cachedCaptionColor = textColor;
+            _cachedCaption = new FormattedText(
+                Label,
+                System.Globalization.CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight,
+                CaptionTypeface,
+                12.5,
+                new SolidColorBrush(textColor))
+            {
+                MaxTextWidth = maxTextWidth,
+                TextAlignment = TextAlignment.Center,
+            };
+        }
+        var x = Math.Max(16, (width - _cachedCaption.Width) / 2);
+        context.DrawText(_cachedCaption, new Point(x, y));
+        return y + _cachedCaption.Height;
     }
 
     private static void DrawListSkeleton(DrawingContext context, Rect bounds, double top, Color baseColor, Color dividerColor, double phase)

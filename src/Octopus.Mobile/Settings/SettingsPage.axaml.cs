@@ -3,7 +3,7 @@ using TKCode.Arc.Mobile;
 
 namespace Octopus.Mobile.Settings;
 
-/// <summary>Unified mobile Settings Center reached from the "Me" tab's Settings button.</summary>
+/// <summary>Focused mobile Preferences page reached from the "Me" tab.</summary>
 public partial class SettingsPage : Page, IClosablePage
 {
     private readonly SettingsViewModel _viewModel;
@@ -13,7 +13,14 @@ public partial class SettingsPage : Page, IClosablePage
         _viewModel = viewModel;
         InitializeComponent();
         DataContext = viewModel;
+        _viewModel.ToastRequested += OnToastRequested;
     }
 
-    public void OnClosed() => _viewModel.Dispose();
+    private void OnToastRequested(string message) => SettingsToast.Show(message);
+
+    public void OnClosed()
+    {
+        _viewModel.ToastRequested -= OnToastRequested;
+        _viewModel.Dispose();
+    }
 }

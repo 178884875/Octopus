@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:l="using:Octopus.Mobile.Localization"
@@ -8,6 +9,9 @@
            x:Class="Octopus.Mobile.Hosts.HostPage"
            x:DataType="vm:HostViewModel"
            IsScrollable="True">
+    <arcm:Page.Styles>
+        <shell:MobileCardStyles />
+    </arcm:Page.Styles>
     <arcm:Page.Resources>
         <StreamGeometry x:Key="GitBranchGlyph">M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9a9 9 0 0 1-9 9</StreamGeometry>
         <StreamGeometry x:Key="LinkGlyph">M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71 M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71</StreamGeometry>
@@ -207,6 +211,13 @@
                                               HorizontalScrollBarVisibility="Hidden"
                                               VerticalScrollBarVisibility="Disabled">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Button Classes="projectFooterBtn"
+                                                Command="{Binding OpenHubCommand}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Sparkles}" Size="12" VerticalAlignment="Center" />
+                                                <TextBlock Text="{l:MobileLangResource ProjectHubAction}" />
+                                            </StackPanel>
+                                        </Button>
                                         <Button Classes="projectFooterBtn"
                                                 Command="{Binding BrowseFilesCommand}"
                                                 IsVisible="{Binding CanBrowseFiles}">
@@ -823,6 +834,15 @@
                                         <arcm:Switch Name="LaunchAsGuiSwitch"
                                                      IsChecked="{Binding LaunchAsGui, Mode=TwoWay}"
                                                      IsEnabled="{Binding CanLaunchAsGui}" />
+                                    </arcm:ListItem.Trailing>
+                                </arcm:ListItem>
+                            </arcm:ListGroup>
+
+                            <arcm:ListGroup IsVisible="{Binding ShowCloudProvider}">
+                                <arcm:ListItem Name="CloudProviderRow"
+                                               Content="CoWork">
+                                    <arcm:ListItem.Trailing>
+                                        <TextBlock Text="{Binding CloudProviderText}" VerticalAlignment="Center" />
                                     </arcm:ListItem.Trailing>
                                 </arcm:ListItem>
                             </arcm:ListGroup>

@@ -42,7 +42,7 @@ public sealed class UpdaterTests : IDisposable
         var hosts = (HostsViewModel)page.DataContext!;
         hosts.SelectTabCommand.Execute(HostsViewModel.TabAccount);
         Phone.Pump();
-        Assert.True(page.FindControl<Control>("MeAboutGroup")!.IsVisible);
+        Assert.True(page.FindControl<Control>("MeUpdateRow")!.IsVisible);
         Assert.Equal("当前版本 1.3.1120", updater.StatusText);
 
         // The quiet check at start: a release install asks the stable channel, for the android package.
@@ -140,7 +140,7 @@ public sealed class UpdaterTests : IDisposable
         var page = phone.Top<HostsPage>();
         ((HostsViewModel)page.DataContext!).SelectTabCommand.Execute(HostsViewModel.TabAccount);
         Phone.Pump();
-        Assert.False(page.FindControl<Control>("MeAboutGroup")!.IsVisible);
+        Assert.False(page.FindControl<Control>("MeUpdateRow")!.IsVisible);
         Assert.Equal("我的", ((HostsViewModel)page.DataContext!).MeTabLabel);
     }
 

@@ -504,6 +504,313 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
         ConversationOf(option.ItemId).SetOption(option);
         return Task.CompletedTask;
     }
+
+    // ---- Mobile 2.0 Platform Features: ACP Inbox, Usage, SSH/Tunnels, Host Settings ----
+
+    public HostUsageSummaryMessage UsageSummary { get; set; } = new()
+    {
+        UpdatedAt = DateTimeOffset.UtcNow,
+        Agents =
+        [
+            new()
+            {
+                AgentId = "claude",
+                AgentName = "Claude Code",
+                Account = "ada@example.com",
+                Plan = "Max 5x",
+                UpdatedAt = DateTimeOffset.UtcNow,
+                SessionCostUsd = 1.82,
+                ContextPercent = 41,
+                SessionModel = "claude-opus-4-6",
+                Windows =
+                [
+                    new() { Id = "5h", Label = "5 小时窗口", UsedPercent = 42, ResetsAt = DateTimeOffset.UtcNow.AddHours(2) },
+                    new() { Id = "7d", Label = "7 天窗口", UsedPercent = 68, ResetsAt = DateTimeOffset.UtcNow.AddDays(3) },
+                ],
+            },
+            new()
+            {
+                AgentId = "codex",
+                AgentName = "Codex",
+                Account = "ada@example.com",
+                Plan = "Pro",
+                UpdatedAt = DateTimeOffset.UtcNow,
+                SessionCostUsd = 0.45,
+                ContextPercent = 18,
+                SessionModel = "gpt-5.4",
+                Windows =
+                [
+                    new() { Id = "5h", Label = "5 小时窗口", UsedPercent = 24, ResetsAt = DateTimeOffset.UtcNow.AddHours(3) },
+                ],
+            },
+        ],
+        Accounts =
+        [
+            new() { Id = "acc-claude", AgentId = "claude", Label = "主力 Max 账号", Identity = "ada@example.com", PlanTier = "Max 5x", Origin = "oauth", IsActive = true },
+            new() { Id = "acc-codex", AgentId = "codex", Label = "Codex Pro", Identity = "ada@example.com", PlanTier = "Pro", Origin = "oauth", IsActive = true },
+        ],
+    };
+
+    public List<SshHostMessage> SshHosts { get; } =
+    [
+        new() { Alias = "gpu-prod", HostName = "10.0.4.22", User = "ubuntu", Port = 22, Protocol = "ssh", Editable = true },
+        new() { Alias = "staging-db", HostName = "10.0.4.88", User = "ops", Port = 2222, Protocol = "mosh", Editable = false },
+    ];
+
+    public List<TunnelItemMessage> Tunnels { get; } =
+    [
+        new()
+        {
+            ProjectId = "p-default",
+            ProjectName = "Octopus",
+            SshHost = "gpu-prod",
+            TunnelId = "tun-1",
+            Name = "API Gateway",
+            Kind = "local",
+            BindAddress = "127.0.0.1",
+            ListenPort = 8080,
+            TargetHost = "localhost",
+            TargetPort = 8080,
+            AutoStart = true,
+            AutoReconnect = true,
+            State = "running",
+            Detail = "Connected 12m",
+            IsActive = true,
+            RecentLog = ["[10:00:01] SSH tunnel established 127.0.0.1:8080 -> localhost:8080"],
+        },
+    ];
+
+    public HostSettingsSnapshotMessage HostSettings { get; } = new()
+    {
+        Theme = "dark",
+        Density = "compact",
+        Language = "zh-CN",
+        LaunchAtLogin = true,
+        CloseToTray = true,
+        UpdateMode = "notify",
+        UpdateChannel = "stable",
+        TerminalFontSize = 13,
+        ScrollbackLines = 10000,
+        Shell = "/bin/zsh",
+        AvailableShells = ["/bin/zsh", "/bin/bash"],
+        RestoreItemsOnStartup = true,
+        ResumeAgentsOnRestart = true,
+        ConfirmMultilinePaste = true,
+        DefaultAgentId = "claude",
+        DefaultSurface = "gui",
+        DefaultPermission = "default",
+        UseSystemProxy = false,
+        CollabEnabled = true,
+        AllowRemoteHosts = true,
+        Agents =
+        [
+            new() { Id = "claude", Name = "Claude Code", Installed = true, Version = "2.1.12", Enabled = true, DefaultModel = "opus-5", SupportsAcp = true },
+            new() { Id = "codex", Name = "Codex CLI", Installed = true, Version = "0.52.0", Enabled = true, DefaultModel = "gpt-5.4", SupportsAcp = true },
+        ],
+        Providers =
+        [
+            new() { Id = "anthropic", Name = "Anthropic Direct", Protocol = "anthropic", Enabled = true, HasSecret = true, ModelCount = 4 },
+            new() { Id = "openai", Name = "OpenAI API", Protocol = "openai", Enabled = false, HasSecret = true, ModelCount = 6 },
+        ],
+        CleanupDeleteMerged = true,
+        CleanupDeleteUnchanged = false,
+        CleanupDeleteInactive = true,
+        CleanupInactiveDays = 14,
+        CleanupCandidateCount = 2,
+        Plugins =
+        [
+            new() { Id = "github-pr", Name = "GitHub PR Toolkit", Version = "1.2.0", Source = "builtin", Enabled = true, State = "Loaded" },
+        ],
+    };
+
+    public int CleanupRunCount { get; private set; }
+
+    public Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync()
+    {
+        List<PendingApprovalMessage> results = [];
+        lock (_gate)
+        {
+            foreach (var item in _items.Where(i => i.Surface == ItemSurfaces.Gui))
+            {
+                if (!_conversations.TryGetValue(item.Id, out var conv))
+                {
+                    if (item.Activity != ItemActivities.Waiting) continue;
+                    conv = new FakeConversation(item.Id);
+                    _conversations[item.Id] = conv;
+                }
+                var project = _projects.FirstOrDefault(p => p.Id == item.ProjectId);
+                foreach (var pending in conv.PendingApprovals(project?.Id ?? item.ProjectId, project?.Name ?? "", item.Title, item.AgentId))
+                {
+                    results.Add(pending);
+                }
+            }
+        }
+        return Task.FromResult<IReadOnlyList<PendingApprovalMessage>>(results);
+    }
+
+    public Task<HostUsageSummaryMessage> GetUsageSummaryAsync(UsageSummaryRequestMessage request, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            UsageSummary.UpdatedAt = DateTimeOffset.UtcNow;
+            return Task.FromResult(UsageSummary);
+        }
+    }
+
+    public Task<IReadOnlyList<SshHostMessage>> ListSshHostsAsync()
+    {
+        lock (_gate) return Task.FromResult<IReadOnlyList<SshHostMessage>>([.. SshHosts]);
+    }
+
+    public Task<SshHostTestResultMessage> TestSshHostAsync(string alias, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            var host = SshHosts.FirstOrDefault(h => string.Equals(h.Alias, alias, StringComparison.OrdinalIgnoreCase));
+            return Task.FromResult(host is null
+                ? new SshHostTestResultMessage { Outcome = "failed", Detail = $"Unknown host {alias}" }
+                : new SshHostTestResultMessage { Outcome = "connected", Detail = $"SSH handshake OK ({host.HostName ?? host.Alias}, 18 ms)" });
+        }
+    }
+
+    public Task<IReadOnlyList<TunnelItemMessage>> ListTunnelsAsync()
+    {
+        lock (_gate) return Task.FromResult<IReadOnlyList<TunnelItemMessage>>([.. Tunnels]);
+    }
+
+    public Task<TunnelItemMessage> CreateTunnelAsync(CreateTunnelMessage request)
+    {
+        lock (_gate)
+        {
+            var project = _projects.FirstOrDefault(p => p.Id == request.ProjectId) ?? _projects.FirstOrDefault();
+            var tunnel = new TunnelItemMessage
+            {
+                ProjectId = project?.Id ?? request.ProjectId ?? "p-default",
+                ProjectName = project?.Name ?? "Octopus",
+                SshHost = request.SshHost,
+                TunnelId = "tun-" + Interlocked.Increment(ref _nextId),
+                Name = string.IsNullOrWhiteSpace(request.Name) ? $"{request.ListenPort}->{request.TargetPort}" : request.Name,
+                Kind = request.Kind,
+                BindAddress = request.BindAddress,
+                ListenPort = request.ListenPort,
+                TargetHost = request.TargetHost,
+                TargetPort = request.TargetPort,
+                AutoStart = request.AutoStart,
+                AutoReconnect = request.AutoReconnect,
+                State = request.StartImmediately ? "running" : "stopped",
+                Detail = request.StartImmediately ? "Running" : "Stopped",
+                IsActive = request.StartImmediately,
+                RecentLog = [$"Created tunnel {request.BindAddress}:{request.ListenPort} -> {request.TargetHost}:{request.TargetPort}"],
+            };
+            Tunnels.Add(tunnel);
+            return Task.FromResult(tunnel);
+        }
+    }
+
+    public Task<TunnelItemMessage> StartTunnelAsync(TunnelRefMessage request)
+    {
+        lock (_gate)
+        {
+            var tunnel = Tunnels.FirstOrDefault(t => t.TunnelId == request.TunnelId)
+                ?? throw new RemoteException(RemoteMethods.NotFound, "No such tunnel.");
+            tunnel.State = "running";
+            tunnel.IsActive = true;
+            tunnel.Detail = "Running";
+            tunnel.RecentLog.Add("Started");
+            return Task.FromResult(tunnel);
+        }
+    }
+
+    public Task<TunnelItemMessage> StopTunnelAsync(TunnelRefMessage request)
+    {
+        lock (_gate)
+        {
+            var tunnel = Tunnels.FirstOrDefault(t => t.TunnelId == request.TunnelId)
+                ?? throw new RemoteException(RemoteMethods.NotFound, "No such tunnel.");
+            tunnel.State = "stopped";
+            tunnel.IsActive = false;
+            tunnel.Detail = "Stopped";
+            tunnel.RecentLog.Add("Stopped");
+            return Task.FromResult(tunnel);
+        }
+    }
+
+    public Task DeleteTunnelAsync(TunnelRefMessage request)
+    {
+        lock (_gate)
+        {
+            var removed = Tunnels.RemoveAll(t => t.TunnelId == request.TunnelId);
+            if (removed == 0) throw new RemoteException(RemoteMethods.NotFound, "No such tunnel.");
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<HostSettingsSnapshotMessage> GetHostSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_gate) return Task.FromResult(HostSettings);
+    }
+
+    public Task<HostSettingsSnapshotMessage> UpdateHostSettingsAsync(UpdateHostSettingsMessage request, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (request.Theme is not null) HostSettings.Theme = request.Theme;
+            if (request.Density is not null) HostSettings.Density = request.Density;
+            if (request.LaunchAtLogin.HasValue) HostSettings.LaunchAtLogin = request.LaunchAtLogin.Value;
+            if (request.CloseToTray.HasValue) HostSettings.CloseToTray = request.CloseToTray.Value;
+            if (request.TerminalFontSize.HasValue) HostSettings.TerminalFontSize = request.TerminalFontSize.Value;
+            if (request.RestoreItemsOnStartup.HasValue) HostSettings.RestoreItemsOnStartup = request.RestoreItemsOnStartup.Value;
+            if (request.ResumeAgentsOnRestart.HasValue) HostSettings.ResumeAgentsOnRestart = request.ResumeAgentsOnRestart.Value;
+            if (request.ConfirmMultilinePaste.HasValue) HostSettings.ConfirmMultilinePaste = request.ConfirmMultilinePaste.Value;
+            if (request.DefaultAgentId is not null) HostSettings.DefaultAgentId = request.DefaultAgentId;
+            if (request.DefaultSurface is not null) HostSettings.DefaultSurface = request.DefaultSurface;
+            if (request.DefaultPermission is not null) HostSettings.DefaultPermission = request.DefaultPermission;
+            if (request.UseSystemProxy.HasValue) HostSettings.UseSystemProxy = request.UseSystemProxy.Value;
+            if (request.CollabEnabled.HasValue) HostSettings.CollabEnabled = request.CollabEnabled.Value;
+            if (request.AllowRemoteHosts.HasValue) HostSettings.AllowRemoteHosts = request.AllowRemoteHosts.Value;
+            if (request.CleanupDeleteMerged.HasValue) HostSettings.CleanupDeleteMerged = request.CleanupDeleteMerged.Value;
+            if (request.CleanupDeleteUnchanged.HasValue) HostSettings.CleanupDeleteUnchanged = request.CleanupDeleteUnchanged.Value;
+            if (request.CleanupDeleteInactive.HasValue) HostSettings.CleanupDeleteInactive = request.CleanupDeleteInactive.Value;
+            if (request.CleanupInactiveDays.HasValue) HostSettings.CleanupInactiveDays = request.CleanupInactiveDays.Value;
+            if (request.ToggleAgentId is not null && request.ToggleAgentEnabled.HasValue)
+            {
+                var agent = HostSettings.Agents.FirstOrDefault(a => a.Id == request.ToggleAgentId);
+                agent?.Enabled = request.ToggleAgentEnabled.Value;
+            }
+            if (request.ToggleProviderId is not null && request.ToggleProviderEnabled.HasValue)
+            {
+                var provider = HostSettings.Providers.FirstOrDefault(p => p.Id == request.ToggleProviderId);
+                provider?.Enabled = request.ToggleProviderEnabled.Value;
+            }
+            if (request.TogglePluginId is not null && request.TogglePluginEnabled.HasValue)
+            {
+                var plugin = HostSettings.Plugins.FirstOrDefault(p => p.Id == request.TogglePluginId);
+                if (plugin is not null)
+                {
+                    plugin.Enabled = request.TogglePluginEnabled.Value;
+                    plugin.State = plugin.Enabled ? "Loaded" : "Disabled";
+                }
+            }
+            return Task.FromResult(HostSettings);
+        }
+    }
+
+    public Task<CleanupRunResultMessage> RunWorkspaceCleanupAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            CleanupRunCount++;
+            var removed = HostSettings.CleanupCandidateCount;
+            HostSettings.CleanupCandidateCount = 0;
+            HostSettings.CleanupLastSummary = $"Removed {removed} stale workspaces";
+            return Task.FromResult(new CleanupRunResultMessage
+            {
+                RemovedCount = removed,
+                SkippedCount = 0,
+                Summary = HostSettings.CleanupLastSummary,
+            });
+        }
+    }
 }
 
 /// <summary>In-memory ACP conversation on <see cref="FakeHostWorkspace"/> for protocol-level mobile tests.</summary>
@@ -547,6 +854,35 @@ internal sealed class FakeConversation(string itemId)
     public ConcurrentQueue<AcpSetOptionMessage> OptionChanges { get; } = new();
     public int CancelCount { get; private set; }
     public int Viewers { get { lock (_gate) return _listeners.Count; } }
+
+    public IReadOnlyList<PendingApprovalMessage> PendingApprovals(string projectId, string projectName, string sessionTitle, string? agentId)
+    {
+        lock (_gate)
+        {
+            List<PendingApprovalMessage> pending = [];
+            foreach (var entry in _entries)
+            {
+                if (entry.Permission is { IsResolved: false } perm)
+                {
+                    pending.Add(new PendingApprovalMessage
+                    {
+                        ItemId = itemId,
+                        ProjectId = projectId,
+                        ProjectName = projectName,
+                        SessionTitle = sessionTitle,
+                        AgentId = agentId,
+                        EntryId = entry.Id,
+                        Kind = "permission",
+                        Title = perm.Title,
+                        Detail = perm.Detail,
+                        Warning = perm.Warning,
+                        Options = [.. perm.Options],
+                    });
+                }
+            }
+            return pending;
+        }
+    }
 
     public IAcpAttachment Attach(Action<AcpUpdateMessage> updated)
     {

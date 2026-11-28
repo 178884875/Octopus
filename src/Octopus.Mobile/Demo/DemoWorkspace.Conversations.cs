@@ -35,9 +35,10 @@ public sealed partial class DemoWorkspace
         private readonly DemoWorkspace _workspace;
         private readonly List<AcpEntryMessage> _entries;
         private readonly AcpComposerMessage _composer;
-        private readonly Queue<(string Text, List<string>? Attachments)> _queued = new();
+        private readonly List<(string Id, string Text, List<string>? Attachments)> _queued = [];
         private long _sequence;
         private int _nextId = 1;
+        private int _nextQueuedId = 1;
         private string _state;
         private bool _disposed;
 
@@ -140,8 +141,8 @@ public sealed partial class DemoWorkspace
                     StartTurn(text, attachments);
                     return Task.CompletedTask;
                 }
-                _queued.Enqueue((text, attachments is { Count: > 0 } ? [.. attachments] : null));
-                Send(new AcpUpdateMessage { QueuedCount = _queued.Count });
+                _queued.Add(("dq" + _nextQueuedId++, text, attachments is { Count: > 0 } ? [.. attachments] : null));
+                Send(new AcpUpdateMessage { QueuedCount = _queued.Count, QueuedPrompts = QueuedMessages() });
                 return Task.CompletedTask;
             }
             StartTurn(text, attachments);
@@ -151,7 +152,7 @@ public sealed partial class DemoWorkspace
         public override Task CancelAsync(CancellationToken cancellationToken = default)
         {
             if (_state is not (AcpStates.Working or AcpStates.Waiting)) return Task.CompletedTask;
-            var update = new AcpUpdateMessage { State = AcpStates.Ready, QueuedCount = 0 };
+            var update = new AcpUpdateMessage { State = AcpStates.Ready, QueuedCount = 0, QueuedPrompts = [] };
             _queued.Clear();
             foreach (var entry in _entries)
             {
@@ -254,6 +255,74 @@ public sealed partial class DemoWorkspace
             return Task.CompletedTask;
         }
 
+        public override Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default)
+        {
+            switch (action)
+            {
+                case AcpQueueActions.Clear:
+                    if (_queued.Count > 0)
+                    {
+                        _queued.Clear();
+                        Send(new AcpUpdateMessage { QueuedCount = 0, QueuedPrompts = [] });
+                    }
+                    return Task.CompletedTask;
+                case AcpQueueActions.SendNow:
+                case AcpQueueActions.MoveUp:
+                case AcpQueueActions.MoveDown:
+                case AcpQueueActions.Remove:
+                {
+                    var idx = _queued.FindIndex(q => q.Id == promptId);
+                    if (idx < 0) return Task.CompletedTask;
+                    switch (action)
+                    {
+                        case AcpQueueActions.SendNow:
+                        {
+                            var item = _queued[idx];
+                            _queued.RemoveAt(idx);
+                            var update = new AcpUpdateMessage { State = AcpStates.Ready, QueuedCount = _queued.Count, QueuedPrompts = QueuedMessages() };
+                            foreach (var entry in _entries)
+                            {
+                                if (entry.Permission is { IsResolved: false } permission)
+                                {
+                                    permission.IsResolved = true;
+                                    permission.ResolvedSummary = "已取消";
+                                    update.Upserts.Add(entry);
+                                }
+                                else if (entry.IsStreaming)
+                                {
+                                    entry.IsStreaming = false;
+                                    entry.ErrorText = "已停止";
+                                    update.Upserts.Add(entry);
+                                }
+                            }
+                            Send(update);
+                            Sent.Add(item.Text);
+                            SentMentions.Add([]);
+                            SentAttachments.Add(item.Attachments is { Count: > 0 } ? [.. item.Attachments] : []);
+                            SentImmediate.Add(true);
+                            StartTurn(item.Text, item.Attachments);
+                            break;
+                        }
+                        case AcpQueueActions.MoveUp when idx > 0:
+                            (_queued[idx - 1], _queued[idx]) = (_queued[idx], _queued[idx - 1]);
+                            Send(new AcpUpdateMessage { QueuedCount = _queued.Count, QueuedPrompts = QueuedMessages() });
+                            break;
+                        case AcpQueueActions.MoveDown when idx < _queued.Count - 1:
+                            (_queued[idx], _queued[idx + 1]) = (_queued[idx + 1], _queued[idx]);
+                            Send(new AcpUpdateMessage { QueuedCount = _queued.Count, QueuedPrompts = QueuedMessages() });
+                            break;
+                        case AcpQueueActions.Remove:
+                            _queued.RemoveAt(idx);
+                            Send(new AcpUpdateMessage { QueuedCount = _queued.Count, QueuedPrompts = QueuedMessages() });
+                            break;
+                    }
+                    return Task.CompletedTask;
+                }
+                default:
+                    return Task.CompletedTask;
+            }
+        }
+
         /// <summary>The agent asks a question (for the tests and the screenshots): a card with choices and free text.</summary>
         public void Ask()
         {
@@ -315,10 +384,20 @@ public sealed partial class DemoWorkspace
 
         private void NextQueued()
         {
-            if (!_queued.TryDequeue(out var next)) return;
-            Send(new AcpUpdateMessage { QueuedCount = _queued.Count });
+            if (_queued.Count == 0) return;
+            var next = _queued[0];
+            _queued.RemoveAt(0);
+            Send(new AcpUpdateMessage { QueuedCount = _queued.Count, QueuedPrompts = QueuedMessages() });
             StartTurn(next.Text, next.Attachments);
         }
+
+        private List<AcpQueuedPromptMessage> QueuedMessages() =>
+            [.. _queued.Select(q => new AcpQueuedPromptMessage
+            {
+                Id = q.Id,
+                Text = q.Text,
+                Attachments = q.Attachments is { Count: > 0 } ? [.. q.Attachments.Select(Path.GetFileName).OfType<string>().Where(n => n.Length > 0)] : null,
+            })];
 
         // What a host sends: the next sequence number, applied through the same timeline as a real host's updates.
         private void Send(AcpUpdateMessage update)
@@ -358,6 +437,12 @@ public sealed partial class DemoWorkspace
             StatusDetail = update.StatusDetail,
             ErrorText = update.ErrorText,
             QueuedCount = update.QueuedCount,
+            QueuedPrompts = update.QueuedPrompts?.Select(q => new AcpQueuedPromptMessage
+            {
+                Id = q.Id,
+                Text = q.Text,
+                Attachments = q.Attachments is null ? null : [.. q.Attachments],
+            }).ToList(),
             Composer = update.Composer is { } composer ? new AcpComposerMessage
             {
                 Models = composer.Models,

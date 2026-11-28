@@ -20,6 +20,8 @@ public partial class ConversationPage : Page, IClosablePage
     private readonly ConversationViewModel _viewModel;
     private bool _pinnedToBottom = true;
     private bool _scrollQueued;
+    private bool _pointerPressedInTimeline;
+    private bool _adjustingScroll;
     private Point _holdOrigin;
     private bool _holding;
 
@@ -36,6 +38,9 @@ public partial class ConversationPage : Page, IClosablePage
         viewModel.TimelineChanged += OnTimelineChanged;
         viewModel.ScrollToBottomRequested += ScrollToBottomOnEntry;
         TimelineScroll.ScrollChanged += OnTimelineScrollChanged;
+        TimelineScroll.AddHandler(PointerPressedEvent, OnTimelinePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        TimelineScroll.AddHandler(PointerReleasedEvent, OnTimelinePointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        TimelineScroll.AddHandler(PointerCaptureLostEvent, OnTimelinePointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
         PromptField.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         PromptField.GotFocus += OnPromptGotFocus;
         HoldToTalkBar.PointerPressed += OnHoldPressed;
@@ -58,6 +63,9 @@ public partial class ConversationPage : Page, IClosablePage
         _viewModel.TimelineChanged -= OnTimelineChanged;
         _viewModel.ScrollToBottomRequested -= ScrollToBottomOnEntry;
         TimelineScroll.ScrollChanged -= OnTimelineScrollChanged;
+        TimelineScroll.RemoveHandler(PointerPressedEvent, OnTimelinePointerPressed);
+        TimelineScroll.RemoveHandler(PointerReleasedEvent, OnTimelinePointerReleased);
+        TimelineScroll.RemoveHandler(PointerCaptureLostEvent, OnTimelinePointerCaptureLost);
         PromptField.RemoveHandler(KeyDownEvent, OnPromptKeyDown);
         PromptField.GotFocus -= OnPromptGotFocus;
         HoldToTalkBar.PointerPressed -= OnHoldPressed;
@@ -115,13 +123,20 @@ public partial class ConversationPage : Page, IClosablePage
         OptionSheet.IsOpen = true;
     }
 
+    private void OnTimelinePointerPressed(object? sender, PointerPressedEventArgs e) => _pointerPressedInTimeline = true;
+
+    private void OnTimelinePointerReleased(object? sender, PointerReleasedEventArgs e) => _pointerPressedInTimeline = false;
+
+    private void OnTimelinePointerCaptureLost(object? sender, PointerCaptureLostEventArgs e) => _pointerPressedInTimeline = false;
+
     private void OnTimelineChanged()
     {
-        if (_pinnedToBottom) PostScrollToBottom();
+        if (_pinnedToBottom && !_pointerPressedInTimeline) PostScrollToBottom();
     }
 
     private void OnTimelineScrollChanged(object? sender, Avalonia.Controls.ScrollChangedEventArgs e)
     {
+        if (_adjustingScroll) return;
         var extentY = TimelineScroll.Extent.Height;
         var viewportY = TimelineScroll.Viewport.Height;
         if (extentY <= viewportY + 1)
@@ -149,7 +164,12 @@ public partial class ConversationPage : Page, IClosablePage
 
         if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
         {
-            if (_pinnedToBottom && distanceFromBottom > 0.5) TimelineScroll.ScrollToEnd();
+            if (_pinnedToBottom && !_pointerPressedInTimeline && distanceFromBottom > 0.5)
+            {
+                _adjustingScroll = true;
+                try { TimelineScroll.ScrollToEnd(); }
+                finally { _adjustingScroll = false; }
+            }
             return;
         }
 
@@ -161,12 +181,15 @@ public partial class ConversationPage : Page, IClosablePage
 
     private void PostScrollToBottom()
     {
-        if (_scrollQueued) return;
+        if (_scrollQueued || _pointerPressedInTimeline) return;
         _scrollQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
             _scrollQueued = false;
-            if (_pinnedToBottom) TimelineScroll.ScrollToEnd();
+            if (!_pinnedToBottom || _pointerPressedInTimeline) return;
+            _adjustingScroll = true;
+            try { TimelineScroll.ScrollToEnd(); }
+            finally { _adjustingScroll = false; }
         }, DispatcherPriority.Background);
     }
 

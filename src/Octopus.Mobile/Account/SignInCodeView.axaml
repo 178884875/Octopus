@@ -1,11 +1,15 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
              xmlns:l="using:Octopus.Mobile.Localization"
              xmlns:vm="using:Octopus.Mobile.Account"
              x:Class="Octopus.Mobile.Account.SignInCodeView"
              x:DataType="vm:SignInFlow">
+    <UserControl.Styles>
+        <shell:MobileRarePageStyles />
+    </UserControl.Styles>
     <!-- The code, to be confirmed in the browser: monospace code card, copy, open browser & live polling state. -->
     <StackPanel Spacing="14">
         <TextBlock Classes="secondary"

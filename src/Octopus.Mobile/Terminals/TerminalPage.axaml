@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:l="using:Octopus.Mobile.Localization"
@@ -9,6 +10,9 @@
            x:Class="Octopus.Mobile.Terminals.TerminalPage"
            x:DataType="vm:TerminalViewModel"
            AvoidKeyboard="True">
+    <arcm:Page.Styles>
+        <shell:MobileRarePageStyles />
+    </arcm:Page.Styles>
     <arcm:Page.Resources>
         <StreamGeometry x:Key="MoreGlyph">M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z</StreamGeometry>
     </arcm:Page.Resources>
@@ -23,7 +27,15 @@
         keyboard and the terminal gets what is left. While fitted the smaller grid goes to the host as the new size.
     -->
     <Grid RowDefinitions="*,Auto">
-        <term:TerminalControl Name="Terminal" Grid.Row="0" FontSize="{Binding FontSize}" />
+        <Panel Grid.Row="0">
+            <term:TerminalControl Name="Terminal" FontSize="{Binding FontSize}" />
+            <common:SessionLoadingView Name="TerminalLoadingView"
+                                       Mode="Terminal"
+                                       Background="{arc:ArcDesignTokenResource Background}"
+                                       StatusText="{Binding LoadingStatusText}"
+                                       LocationText="{Binding Location}"
+                                       IsVisible="{Binding IsInitialLoading}" />
+        </Panel>
 
         <StackPanel Name="InputBars" Grid.Row="1">
             <!-- A picture on its way to the host: how far it is. -->

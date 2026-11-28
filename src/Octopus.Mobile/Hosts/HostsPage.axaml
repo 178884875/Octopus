@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:voice="using:Octopus.Mobile.Voice"
@@ -10,13 +11,22 @@
            x:Class="Octopus.Mobile.Hosts.HostsPage"
            x:DataType="vm:HostsViewModel"
            IsScrollable="True">
+    <arcm:Page.Styles>
+        <shell:MobileMarkdownStyles />
+        <shell:MobileCardStyles />
+        <shell:MobileHostsExtrasStyles />
+    </arcm:Page.Styles>
     <arcm:Page.Resources>
         <StreamGeometry x:Key="GroupUsersGlyph">M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75</StreamGeometry>
         <StreamGeometry x:Key="SettingsGlyph">M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z</StreamGeometry>
-        <!-- One computer row: how it is reached, and a pill with what needs the person there (a lock: its access
-             password gets in). Offline it is faded and does nothing. -->
+        <StreamGeometry x:Key="SearchGlyph">M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35</StreamGeometry>
+        <StreamGeometry x:Key="UsageChartGlyph">M18 20V10 M12 20V4 M6 20v-6</StreamGeometry>
+        <StreamGeometry x:Key="TunnelLinkGlyph">M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71 M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71</StreamGeometry>
+        <StreamGeometry x:Key="SlidersGlyph">M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6</StreamGeometry>
+        <StreamGeometry x:Key="CloudGlyph">M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z</StreamGeometry>
+        <!-- One computer row (desktop or Octopus Cloud): how it is reached, and a pill with status or wake/pair action. -->
         <DataTemplate x:Key="HostRow" x:DataType="vm:HostRowViewModel">
-            <arcm:ListItem Icon="{x:Static arc:ArcIcons.Monitor}"
+            <arcm:ListItem Icon="{Binding RowIcon}"
                            Classes.dimmed="{Binding IsDimmed}"
                            Content="{Binding Name}"
                            Subtitle="{Binding Summary}"
@@ -118,6 +128,12 @@
             </arcm:Navbar.Leading>
             <arcm:Navbar.Trailing>
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <!-- Global Quick Search across hosts, groups, projects, sessions & bots -->
+                    <arcm:IconButton Name="NavSearchButton"
+                                     Icon="{StaticResource SearchGlyph}"
+                                     Command="{Binding OpenQuickSearchCommand}"
+                                     AutomationProperties.Name="{l:MobileLangResource GlobalSearchTitle}"
+                                     IsVisible="{Binding ShowSearchAction}" />
                     <!-- Quick new group + import link + create Bot on Bots tab -->
                     <arcm:IconButton Name="NavNewGroupButton"
                                      Icon="{StaticResource GroupUsersGlyph}"
@@ -148,18 +164,13 @@
                                      Command="{Binding SelectAccountTabCommand}"
                                      IsVisible="{Binding IsSignedOut}" />
                     </Panel>
-                    <!-- Connection badge + Settings entry button on Me tab -->
+                    <!-- Connection badge on Me tab -->
                     <Border Classes="pill"
                             Classes.success="{Binding IsSignedIn}"
                             IsVisible="{Binding IsAccountTab}"
                             Margin="0,0,2,0">
                         <TextBlock Text="{Binding AccountStatusBadge}" />
                     </Border>
-                    <arcm:IconButton Name="NavSettingsButton"
-                                     Icon="{StaticResource SettingsGlyph}"
-                                     Command="{Binding OpenSettingsCommand}"
-                                     AutomationProperties.Name="{l:MobileLangResource SettingsTitle}"
-                                     IsVisible="{Binding IsAccountTab}" />
                 </StackPanel>
             </arcm:Navbar.Trailing>
         </arcm:Navbar>
@@ -335,6 +346,157 @@
                 </Grid>
             </Border>
 
+            <!-- Active Desktop Workspace Hero Card: Device Switcher Pill + 1-tap project/group jump chips -->
+            <Border Name="ActiveWorkspaceCard"
+                    Classes="workspaceQuickCard"
+                    Margin="16,2,16,0"
+                    IsVisible="{Binding HasActiveWorkspaceHost}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Button Name="DeviceSwitcherPill"
+                                Grid.Column="0"
+                                Classes="deviceSwitcherPill"
+                                Command="{Binding OpenDeviceSwitcherCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9">
+                                <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9"
+                                        Background="{arc:ArcDesignTokenResource Accent}">
+                                    <TextBlock Text="{Binding ActiveWorkspaceHostInitial}"
+                                               Foreground="White"
+                                               FontSize="13"
+                                               FontWeight="Bold"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                    <TextBlock Text="{Binding ActiveWorkspaceHostName}"
+                                               FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                               FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Classes="secondary"
+                                               FontSize="11"
+                                               Text="{Binding ActiveWorkspaceHostSubtitle}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <arc:ArcGlyph Grid.Column="2"
+                                              Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                              Size="14"
+                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                              VerticalAlignment="Center"
+                                              IsVisible="{Binding CanSwitchDevices}" />
+                            </Grid>
+                        </Button>
+                        <Button Name="OpenActiveWorkspaceButton"
+                                Grid.Column="1"
+                                Classes="chipBtn active"
+                                VerticalAlignment="Center"
+                                Command="{Binding OpenActiveWorkspaceCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <TextBlock Text="{l:MobileLangResource WorkspaceOpenHostAll}" VerticalAlignment="Center" />
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}" Size="12" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- 1-tap horizontal project & group quick chips -->
+                    <ScrollViewer HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  IsVisible="{Binding HasWorkspaceQuickChips}">
+                        <ItemsControl Name="WorkspaceQuickChipsList" ItemsSource="{Binding WorkspaceQuickChips}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:WorkspaceQuickChipViewModel">
+                                    <Button Classes="chipBtn" Command="{Binding OpenCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <Border Width="7" Height="7" CornerRadius="3.5"
+                                                    Background="{Binding DotBrush}"
+                                                    VerticalAlignment="Center"
+                                                    IsVisible="{Binding HasColorDot}" />
+                                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                                            <TextBlock Classes="monoCount"
+                                                       Text="{Binding CountText}"
+                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                       IsVisible="{Binding HasActiveCount}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+
+            <!-- Inline Quick-Approval Cards (answer ACP permissions/plans directly from inbox) -->
+            <StackPanel Name="InboxApprovalsSection" Spacing="8" Margin="16,0" IsVisible="{Binding HasPendingApprovals}">
+                <TextBlock Classes="sectionHeader" Margin="2,0" Text="{l:MobileLangResource InboxApprovalsHeader}" />
+                <ItemsControl Name="InboxApprovalsList" ItemsSource="{Binding PendingApprovals}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Spacing="10" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:InboxApprovalCardViewModel">
+                            <Border Classes="inboxApprovalCard">
+                                <StackPanel Spacing="8">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                        <Border Grid.Column="0" Classes="pill waiting">
+                                            <TextBlock Text="{Binding KindBadge}" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1"
+                                                   Classes="sessionTitle"
+                                                   Text="{Binding Title}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <Button Grid.Column="2"
+                                                Classes="inlineLinkBtn"
+                                                Content="{l:MobileLangResource InboxApprovalOpenSession}"
+                                                Command="{Binding OpenSessionCommand}" />
+                                    </Grid>
+                                    <TextBlock Classes="secondary"
+                                               FontSize="11.5"
+                                               Text="{Binding ContextLine}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <Border Classes="approvalCodeBox" IsVisible="{Binding HasDetail}">
+                                        <TextBlock Text="{Binding Detail}"
+                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                   FontSize="11.5"
+                                                   MaxLines="3"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   TextWrapping="Wrap" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Warning}"
+                                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                                               FontSize="11.5"
+                                               TextWrapping="Wrap"
+                                               IsVisible="{Binding HasWarning}" />
+                                    <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding !IsBusy}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:InboxApprovalOptionViewModel">
+                                                <Button Classes="approvalActionBtn"
+                                                        Classes.allow="{Binding IsAllow}"
+                                                        Classes.reject="{Binding IsReject}"
+                                                        Content="{Binding Label}"
+                                                        Command="{Binding ChooseCommand}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
             <!-- Cross-host sessions waiting for approval or failed -->
             <arcm:ListGroup Name="AttentionGroup"
                             Header="{l:MobileLangResource ActivityWaitingHeader}"
@@ -372,7 +534,35 @@
                             IsVisible="{Binding HasOnline}" />
 
             <!-- Empty state when no hosts exist yet -->
-            <StackPanel Name="ActivityEmpty" Margin="32,32,32,0" Spacing="16" IsVisible="{Binding IsEmpty}">
+            <StackPanel Name="ActivityEmpty" Margin="20,24,20,0" Spacing="16" IsVisible="{Binding IsEmpty}">
+                <!-- One-tap Octopus Cloud onboarding card for mobile-only users with no desktop computer -->
+                <Border Name="ActivityCloudProvisionCard"
+                        Classes="surfaceCard"
+                        IsVisible="{Binding ShowCloudProvisionCard}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <arc:ArcGlyph Data="{StaticResource CloudGlyph}" Size="18"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                            <TextBlock Text="{l:MobileLangResource CloudFreeTitle}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeLG}"
+                                       FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Classes="secondary" Text="{Binding CloudSpecText}" />
+                        <TextBlock Classes="secondary" Text="{l:MobileLangResource CloudFreeHint}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding CloudErrorText}"
+                                   Foreground="{arc:ArcDesignTokenResource Danger}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding HasCloudError}" />
+                        <arcm:Button Name="ActivityProvisionCloudButton"
+                                     Variant="Filled"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     IsEnabled="{Binding !IsCloudBusy}"
+                                     Content="{Binding CloudProvisionButtonText}"
+                                     Command="{Binding ProvisionCloudCommand}" />
+                    </StackPanel>
+                </Border>
                 <TextBlock Classes="muted"
                            Text="{Binding EmptyText}"
                            TextWrapping="Wrap"
@@ -710,6 +900,41 @@
 
         <!-- ==================== Tab 2: Computers (电脑分组) ==================== -->
         <StackPanel Name="HostsTabContent" Spacing="18">
+            <!-- Cloud error banner on Computers tab -->
+            <Border Margin="16,0" Padding="12,8" CornerRadius="10"
+                    Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                    IsVisible="{Binding HasCloudError}">
+                <TextBlock Text="{Binding CloudErrorText}"
+                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                           TextWrapping="Wrap"
+                           FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+            </Border>
+
+            <!-- Free Cloud computer offer on Computers tab when not yet provisioned -->
+            <Border Name="HostsCloudProvisionCard"
+                    Classes="surfaceCard"
+                    Margin="16,4,16,0"
+                    IsVisible="{Binding ShowCloudProvisionCard}">
+                <StackPanel Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <arc:ArcGlyph Data="{StaticResource CloudGlyph}" Size="18"
+                                      Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                        <TextBlock Text="{l:MobileLangResource CloudFreeTitle}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeLG}"
+                                   FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Classes="secondary" Text="{Binding CloudSpecText}" />
+                    <TextBlock Classes="secondary" Text="{l:MobileLangResource CloudFreeHint}" TextWrapping="Wrap" />
+                    <arcm:Button Name="HostsProvisionCloudButton"
+                                 Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 IsEnabled="{Binding !IsCloudBusy}"
+                                 Content="{Binding CloudProvisionButtonText}"
+                                 Command="{Binding ProvisionCloudCommand}" />
+                </StackPanel>
+            </Border>
+
             <arcm:ListGroup Name="OnlineGroup"
                             Header="{l:MobileLangResource HostsOnline}"
                             ItemsSource="{Binding Online}"
@@ -822,17 +1047,141 @@
                 </StackPanel>
             </Border>
 
-            <!-- Dedicated Settings Center entry inside Me tab -->
-            <arcm:ListGroup Name="MeSettingsGroup">
-                <arcm:ListItem Name="MeSettingsRow"
-                               Icon="{StaticResource SettingsGlyph}"
-                               Content="{l:MobileLangResource SettingsTitle}"
-                               Subtitle="{l:MobileLangResource SettingsEntrySubtitle}"
-                               ShowChevron="True"
-                               Command="{Binding OpenSettingsCommand}" />
-            </arcm:ListGroup>
+            <!-- Octopus Cloud status & lifecycle card inside Me tab -->
+            <Border Name="MeCloudCard"
+                    Classes="surfaceCard"
+                    Margin="16,0"
+                    IsVisible="{Binding ShowMeCloudCard}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <arc:ArcGlyph Data="{StaticResource CloudGlyph}" Size="18"
+                                      Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock Text="{Binding CloudMachineName}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeBase}"
+                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Classes="secondary" FontSize="11.5" Text="{Binding CloudSpecText}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Border Grid.Column="2" Classes="pill"
+                                Classes.success="{Binding IsCloudRunning}"
+                                Classes.working="{Binding IsCloudTransitioning}"
+                                IsVisible="{Binding HasCloudMachine}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <arc:ArcSpinner IsVisible="{Binding IsCloudTransitioning}" />
+                                <TextBlock Text="{Binding CloudStateText}" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                    <TextBlock Classes="secondary" FontSize="11.5"
+                               Text="{Binding CloudStageText}"
+                               IsVisible="{Binding HasCloudStageText}" />
+                    <TextBlock Classes="secondary" FontSize="11.5"
+                               Text="{Binding CloudUsageText}"
+                               IsVisible="{Binding HasCloudMachine}" />
+                    <TextBlock Classes="secondary"
+                               Text="{l:MobileLangResource CloudFreeHint}"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding ShowCloudProvisionCard}" />
+                    <TextBlock Text="{Binding CloudErrorText}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding HasCloudError}" />
+                    <arcm:Button Name="MeProvisionCloudButton"
+                                 Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 IsEnabled="{Binding !IsCloudBusy}"
+                                 Content="{Binding CloudProvisionButtonText}"
+                                 Command="{Binding ProvisionCloudCommand}"
+                                 IsVisible="{Binding ShowCloudProvisionCard}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasCloudMachine}">
+                        <arcm:Button Name="MeOpenCloudWorkspaceButton"
+                                     Grid.Column="0"
+                                     Variant="Filled"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     IsEnabled="{Binding CanOpenCloudWorkspace}"
+                                     Content="{l:MobileLangResource CloudOpenWorkspaceButton}"
+                                     Command="{Binding OpenCloudWorkspaceCommand}" />
+                        <Panel Grid.Column="1">
+                            <arcm:Button Name="MeStartCloudButton"
+                                         Variant="Tinted"
+                                         Content="{l:MobileLangResource CloudStartButton}"
+                                         Command="{Binding StartCloudCommand}"
+                                         IsVisible="{Binding CanStartCloud}" />
+                            <arcm:Button Name="MeStopCloudButton"
+                                         Variant="Tinted"
+                                         Content="{l:MobileLangResource CloudStopButton}"
+                                         Command="{Binding StopCloudCommand}"
+                                         IsVisible="{Binding CanStopCloud}" />
+                        </Panel>
+                    </Grid>
+                </StackPanel>
+            </Border>
 
-            <!-- Account & connection actions -->
+            <!-- 2x2 Quick Desktop Feature Modules Grid inside Me Tab -->
+            <Grid Name="MeQuickModulesGrid"
+                  Margin="16,0"
+                  ColumnDefinitions="*,*"
+                  RowDefinitions="Auto,Auto"
+                  ColumnSpacing="10"
+                  RowSpacing="10">
+                <Button Name="MeUsageTile" Grid.Row="0" Grid.Column="0" Classes="meModuleTile" Command="{Binding OpenUsageCommand}">
+                    <StackPanel Spacing="7">
+                        <Border Classes="meTileIcon">
+                            <arc:ArcGlyph Data="{StaticResource UsageChartGlyph}" Size="16"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="{l:MobileLangResource MeModuleUsage}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleUsageHint}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+                <Button Name="MeTunnelsTile" Grid.Row="0" Grid.Column="1" Classes="meModuleTile" Command="{Binding OpenTunnelsCommand}">
+                    <StackPanel Spacing="7">
+                        <Border Classes="meTileIcon">
+                            <arc:ArcGlyph Data="{StaticResource TunnelLinkGlyph}" Size="16"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="{l:MobileLangResource MeModuleTunnels}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleTunnelsHint}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+                <Button Name="MeDesktopSettingsTile" Grid.Row="1" Grid.Column="0" Classes="meModuleTile" Command="{Binding OpenDesktopSettingsCommand}">
+                    <StackPanel Spacing="7">
+                        <Border Classes="meTileIcon">
+                            <arc:ArcGlyph Data="{StaticResource SlidersGlyph}" Size="16"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="{l:MobileLangResource MeModuleDesktopSettings}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleDesktopSettingsHint}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+                <Button Name="MeQuickSearchTile" Grid.Row="1" Grid.Column="1" Classes="meModuleTile" Command="{Binding OpenQuickSearchCommand}">
+                    <StackPanel Spacing="7">
+                        <Border Classes="meTileIcon">
+                            <arc:ArcGlyph Data="{StaticResource SearchGlyph}" Size="16"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Spacing="1">
+                            <TextBlock Text="{l:MobileLangResource MeModuleQuickSearch}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleQuickSearchHint}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Account & server management (zero duplication with SettingsPage) -->
             <arcm:ListGroup Name="MeConnectionGroup" Header="{l:MobileLangResource MeSectionAccount}">
                 <arcm:ListItem Name="MeManageWebRow"
                                Icon="{x:Static arc:ArcIcons.ExternalLink}"
@@ -847,35 +1196,36 @@
                                Subtitle="{l:MobileLangResource MeSwitchCustomHint}"
                                ShowChevron="True"
                                Command="{Binding OpenCustomServerCommand}" />
-                <arcm:ListItem Name="MeAddHostRow"
-                               Icon="{x:Static arc:ArcIcons.Plus}"
-                               Content="{l:MobileLangResource AddHost}"
-                               Subtitle="{l:MobileLangResource UseLocalHint}"
-                               ShowChevron="True"
-                               Command="{Binding AddHostCommand}" />
             </arcm:ListGroup>
 
-            <!-- Input: voice input, where the phone can recognize or record speech -->
-            <arcm:ListGroup Name="MeInputGroup" Header="{l:MobileLangResource MeSectionInput}" IsVisible="{Binding IsVoiceSupported}">
-                <arcm:ListItem Name="MeVoiceRow"
-                               Icon="{x:Static voice:VoiceGlyphs.Microphone}"
-                               Content="{l:MobileLangResource MeVoiceInput}"
-                               Subtitle="{Binding VoiceEngineName}"
-                               ShowChevron="True"
-                               Command="{Binding OpenVoiceSettingsCommand}" />
-            </arcm:ListGroup>
-
-            <!-- App version and updates (Android only: a platform without an updater shows no group) -->
-            <StackPanel Spacing="10" IsVisible="{Binding Updater.IsSupported}">
-                <arcm:ListGroup Name="MeAboutGroup"
-                                Header="{l:MobileLangResource MeSectionAbout}"
-                                IsVisible="{Binding Updater.IsSupported}">
+            <!-- App preferences, opt-in diagnostics & updates -->
+            <StackPanel Spacing="10">
+                <arcm:ListGroup Name="MeSettingsGroup" Header="{l:MobileLangResource MeSectionAbout}">
+                    <arcm:ListItem Name="MeSettingsRow"
+                                   Icon="{StaticResource SettingsGlyph}"
+                                   Content="{l:MobileLangResource SettingsTitle}"
+                                   Subtitle="{l:MobileLangResource SettingsEntrySubtitle}"
+                                   ShowChevron="True"
+                                   Command="{Binding OpenSettingsCommand}" />
+                    <arcm:ListItem Name="MeDiagnosticsRow"
+                                   Icon="{x:Static arc:ArcIcons.FileText}"
+                                   Content="{l:MobileLangResource DiagnosticsTitle}"
+                                   Subtitle="{l:MobileLangResource DiagnosticsEntrySubtitle}"
+                                   ShowChevron="True"
+                                   Command="{Binding OpenDiagnosticsCommand}">
+                        <arcm:ListItem.Trailing>
+                            <arc:Badge Size="Small"
+                                       Tone="{Binding DiagnosticsBadgeTone}"
+                                       Content="{Binding DiagnosticsBadgeText}" />
+                        </arcm:ListItem.Trailing>
+                    </arcm:ListItem>
                     <arcm:ListItem Name="MeUpdateRow"
                                    Icon="{x:Static arc:ArcIcons.RefreshCw}"
                                    Content="{l:MobileLangResource UpdateRowTitle}"
                                    Subtitle="{Binding Updater.StatusText}"
                                    ShowChevron="{Binding !Updater.IsBusy}"
-                                   Command="{Binding Updater.ActCommand}">
+                                   Command="{Binding Updater.ActCommand}"
+                                   IsVisible="{Binding Updater.IsSupported}">
                         <arcm:ListItem.Trailing>
                             <Panel>
                                 <arc:ArcSpinner IsVisible="{Binding Updater.IsBusy}" VerticalAlignment="Center" />
@@ -886,7 +1236,7 @@
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                     <arcm:ListItem Name="MeUpdateNotesRow"
-                                   Icon="{x:Static arc:ArcIcons.FileText}"
+                                   Icon="{x:Static arc:ArcIcons.Info}"
                                    Content="{l:MobileLangResource UpdateNotes}"
                                    Subtitle="{Binding Updater.OfferedMetaText}"
                                    ShowChevron="True"
@@ -980,6 +1330,90 @@
                                       IsDestructive="True"
                                       Command="{Binding LeaveLocalCommand}" />
             </arcm:ActionSheet>
+
+            <!-- Active Desktop Workspace Device Switcher Sheet -->
+            <arcm:Sheet Name="DeviceSwitcherSheet"
+                        IsOpen="{Binding IsDeviceSwitcherOpen, Mode=TwoWay}"
+                        Title="{l:MobileLangResource WorkspaceSwitchDevice}">
+                <StackPanel Margin="0,4,0,20" Spacing="12">
+                    <arcm:ListGroup ItemsSource="{Binding DeviceSwitcherRows}">
+                        <arcm:ListGroup.ItemTemplate>
+                            <DataTemplate x:DataType="vm:DeviceSwitcherRowViewModel">
+                                <arcm:ListItem Icon="{x:Static arc:ArcIcons.Monitor}"
+                                               Content="{Binding Name}"
+                                               Subtitle="{Binding Subtitle}"
+                                               Command="{Binding SelectCommand}">
+                                    <arcm:ListItem.Trailing>
+                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="17"
+                                                      Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                      IsVisible="{Binding IsSelected}" />
+                                    </arcm:ListItem.Trailing>
+                                </arcm:ListItem>
+                            </DataTemplate>
+                        </arcm:ListGroup.ItemTemplate>
+                    </arcm:ListGroup>
+                    <arcm:Button Margin="16,0"
+                                 Variant="Tinted"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource AddHost}"
+                                 Command="{Binding AddHostCommand}" />
+                </StackPanel>
+            </arcm:Sheet>
+
+            <!-- Global Quick Search Sheet across hosts, groups, projects, sessions & bots -->
+            <arcm:Sheet Name="GlobalSearchSheet"
+                        DataContext="{Binding QuickSearch}"
+                        x:DataType="vm:QuickSearchViewModel"
+                        IsOpen="{Binding IsOpen, Mode=TwoWay}"
+                        MaxHeightFraction="0.88"
+                        Title="{l:MobileLangResource GlobalSearchTitle}">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="16,4,16,10">
+                        <arcm:TextField Name="GlobalSearchField"
+                                        Grid.Column="0"
+                                        Classes="hostSearch"
+                                        Text="{Binding Query, Mode=TwoWay}"
+                                        PlaceholderText="{l:MobileLangResource GlobalSearchPlaceholder}" />
+                        <arcm:IconButton Grid.Column="1"
+                                         Icon="{x:Static arc:ArcIcons.X}"
+                                         Command="{Binding ClearCommand}"
+                                         IsVisible="{Binding !!Query}" />
+                    </Grid>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,0,0,24" Spacing="10">
+                            <arcm:ListGroup ItemsSource="{Binding Results}" IsVisible="{Binding HasResults}">
+                                <arcm:ListGroup.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:QuickSearchHitViewModel">
+                                        <arcm:ListItem Content="{Binding Title}"
+                                                       Subtitle="{Binding Subtitle}"
+                                                       ShowChevron="True"
+                                                       Command="{Binding OpenCommand}">
+                                            <arcm:ListItem.Leading>
+                                                <Border Width="10" Height="10" CornerRadius="5"
+                                                        Background="{Binding DotBrush}"
+                                                        VerticalAlignment="Center"
+                                                        IsVisible="{Binding HasColorDot}" />
+                                            </arcm:ListItem.Leading>
+                                            <arcm:ListItem.Trailing>
+                                                <Border Classes="pill">
+                                                    <TextBlock Text="{Binding Badge}" />
+                                                </Border>
+                                            </arcm:ListItem.Trailing>
+                                        </arcm:ListItem>
+                                    </DataTemplate>
+                                </arcm:ListGroup.ItemTemplate>
+                            </arcm:ListGroup>
+                            <Border Classes="emptyCard" Margin="16,8" IsVisible="{Binding IsEmpty}">
+                                <TextBlock Classes="muted"
+                                           Text="{l:MobileLangResource GlobalSearchEmpty}"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </arcm:Sheet>
 
             <!-- New Bot Group Sheet -->
             <arcm:Sheet Name="NewBotGroupSheet"

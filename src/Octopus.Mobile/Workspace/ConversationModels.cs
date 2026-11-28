@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Octopus.Mobile.Localization;
 using Octopus.Ticker;
 
@@ -80,12 +81,202 @@ public sealed partial class ConversationUserEntry(string id) : ConversationEntry
 /// <summary>One intermediate assistant text segment folded into the mobile work area.</summary>
 public sealed record ConversationWorkNote(string Text, int BeforeToolIndex);
 
-/// <summary>One turn of the agent: unified Scheme C pure-text work area (thought, tools, plan, folded text) + Markdown answer.</summary>
+/// <summary>Base class for one chronological segment inside a mobile <see cref="ConversationAssistantEntry"/> (ACP 2.0).</summary>
+public abstract class ConversationAssistantSegment : ObservableObject;
+
+/// <summary>
+/// A contiguous cluster of work steps (thinking, tools, plan) rendered in-place at its exact chronological
+/// position in an ACP 2.0 assistant turn on Mobile.
+/// </summary>
+public sealed partial class ConversationWorkClusterSegment : ConversationAssistantSegment
+{
+    private readonly List<ConversationWorkStep> _steps = [];
+    private ObservableCollection<ConversationWorkStep>? _expandedSteps;
+    private ConversationWorkTicker? _ticker;
+    private bool _isActive;
+    private string _headerTitle = "";
+    private string _headerCounts = "";
+    private string _headerFailedText = "";
+    private string? _duration;
+
+    public IReadOnlyList<ConversationWorkStep> Steps => _steps;
+    public int StepCount => _steps.Count;
+    public bool CanExpand => _steps.Count > 0;
+
+    [ObservableProperty] public partial bool IsExpanded { get; set; }
+
+    public ObservableCollection<ConversationWorkStep>? ExpandedSteps => _expandedSteps;
+    public bool ShowLiveTicker => _isActive && !IsExpanded;
+    public ConversationWorkTicker? LiveTicker => ShowLiveTicker ? _ticker : null;
+
+    public string HeaderTitle => _headerTitle;
+    public string HeaderCounts => _headerCounts;
+    public bool HasHeaderCounts => !string.IsNullOrEmpty(_headerCounts);
+    public string HeaderFailedText => _headerFailedText;
+    public bool HasFailures => !string.IsNullOrEmpty(_headerFailedText);
+    public string? Duration => _duration;
+    public bool HasDuration => !string.IsNullOrEmpty(_duration);
+
+    partial void OnIsExpandedChanged(bool value)
+    {
+        if (value && _steps.Count > 0)
+        {
+            _expandedSteps = new ObservableCollection<ConversationWorkStep>(_steps);
+        }
+        else if (_expandedSteps is not null)
+        {
+            for (var i = 0; i < _steps.Count; i++)
+            {
+                if (_steps[i].IsExpanded) _steps[i].IsExpanded = false;
+            }
+            _expandedSteps = null;
+        }
+        OnPropertyChanged(nameof(ExpandedSteps));
+        SyncLiveTicker();
+    }
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        if (CanExpand) IsExpanded = !IsExpanded;
+    }
+
+    internal void Sync(List<ConversationWorkStep> steps, bool isActive, string? duration, bool collapseIfJustSealed)
+    {
+        var hadExpandable = CanExpand;
+        var prevCount = _steps.Count;
+        _steps.Clear();
+        _steps.AddRange(steps);
+        if (_expandedSteps is not null)
+        {
+            if (_steps.Count == 0) IsExpanded = false;
+            else ConversationTimeline.Sync(_expandedSteps, _steps);
+        }
+        if (collapseIfJustSealed && IsExpanded) IsExpanded = false;
+        _isActive = isActive;
+        if (!string.Equals(_duration, duration, StringComparison.Ordinal))
+        {
+            _duration = duration;
+            OnPropertyChanged(nameof(Duration));
+            OnPropertyChanged(nameof(HasDuration));
+        }
+
+        var (title, counts, failed) = ConversationAssistantEntry.FormatWorkSummary(_steps, _isActive);
+        if (_headerTitle != title) { _headerTitle = title; OnPropertyChanged(nameof(HeaderTitle)); }
+        if (_headerCounts != counts) { _headerCounts = counts; OnPropertyChanged(nameof(HeaderCounts)); OnPropertyChanged(nameof(HasHeaderCounts)); }
+        if (_headerFailedText != failed) { _headerFailedText = failed; OnPropertyChanged(nameof(HeaderFailedText)); OnPropertyChanged(nameof(HasFailures)); }
+        if (prevCount != _steps.Count) OnPropertyChanged(nameof(StepCount));
+        if (hadExpandable != CanExpand) OnPropertyChanged(nameof(CanExpand));
+        SyncLiveTicker();
+    }
+
+    internal void Refresh()
+    {
+        var (title, counts, failed) = ConversationAssistantEntry.FormatWorkSummary(_steps, _isActive);
+        if (_headerTitle != title) { _headerTitle = title; OnPropertyChanged(nameof(HeaderTitle)); }
+        if (_headerCounts != counts) { _headerCounts = counts; OnPropertyChanged(nameof(HeaderCounts)); OnPropertyChanged(nameof(HasHeaderCounts)); }
+        if (_headerFailedText != failed) { _headerFailedText = failed; OnPropertyChanged(nameof(HeaderFailedText)); OnPropertyChanged(nameof(HasFailures)); }
+        SyncLiveTicker();
+    }
+
+    internal bool HasAnyRunningTool()
+    {
+        for (var i = 0; i < _steps.Count; i++)
+        {
+            if (_steps[i].StepKind == ConversationWorkStepKind.Tool && _steps[i].IsRunning) return true;
+        }
+        return false;
+    }
+
+    private void SyncLiveTicker()
+    {
+        if (ShowLiveTicker)
+        {
+            var created = _ticker is null;
+            _ticker ??= new ConversationWorkTicker();
+            _ticker.Sync(_steps);
+            OnPropertyChanged(nameof(ShowLiveTicker));
+            if (created) OnPropertyChanged(nameof(LiveTicker));
+        }
+        else if (_ticker is not null)
+        {
+            _ticker = null;
+            OnPropertyChanged(nameof(ShowLiveTicker));
+            OnPropertyChanged(nameof(LiveTicker));
+        }
+    }
+}
+
+/// <summary>An interleaved Markdown prose segment in an ACP 2.0 mobile assistant turn.</summary>
+public sealed partial class ConversationMarkdownSegment(string blockId) : ConversationAssistantSegment
+{
+    public string BlockId { get; } = blockId;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasText))]
+    public partial string Text { get; set; } = "";
+
+    [ObservableProperty]
+    public partial bool IsStreaming { get; set; }
+
+    public bool HasText => Text.Length > 0;
+}
+
+/// <summary>An inline generated image status/link chip in an ACP 2.0 mobile assistant turn.</summary>
+public sealed partial class ConversationImageSegment(string imageId) : ConversationAssistantSegment
+{
+    public string ImageId { get; } = imageId;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayLabel))]
+    public partial string? Prompt { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFilePath), nameof(DisplayLabel))]
+    public partial string? FilePath { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsWorking), nameof(HasError), nameof(DisplayLabel))]
+    public partial string Status { get; set; } = "done";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    public partial string? ErrorMessage { get; set; }
+
+    public bool HasFilePath => !string.IsNullOrEmpty(FilePath);
+    public bool IsWorking => Status is "queued" or "generating";
+    public bool HasError => Status == "error" || !string.IsNullOrEmpty(ErrorMessage);
+    public string DisplayLabel => !string.IsNullOrEmpty(FilePath)
+        ? Path.GetFileName(FilePath)
+        : !string.IsNullOrEmpty(Prompt)
+            ? Prompt!
+            : Status;
+}
+
+/// <summary>A lightweight notice strip (compaction or stop reason) in an ACP 2.0 mobile assistant turn.</summary>
+public sealed partial class ConversationNoticeSegment(string noticeKind) : ConversationAssistantSegment
+{
+    public string NoticeKind { get; } = noticeKind;
+
+    [ObservableProperty]
+    public partial string Text { get; set; } = "";
+
+    public bool IsWarning => string.Equals(NoticeKind, Octopus.Remote.Protocol.AcpNoticeKinds.StopReason, StringComparison.Ordinal);
+}
+
+/// <summary>One turn of the agent: supports both ACP 2.0 chronological interleaved segments and v1 single-slot fallback.</summary>
 public sealed partial class ConversationAssistantEntry(string id) : ConversationEntry(id)
 {
     private readonly List<ConversationWorkStep> _workSteps = [];
     private readonly Dictionary<string, ConversationWorkStep> _toolStepsById = new(StringComparer.Ordinal);
     private readonly List<ConversationWorkStep> _noteSteps = [];
+    private Dictionary<string, ConversationMarkdownSegment>? _v2MarkdownById;
+    private Dictionary<string, ConversationWorkStep>? _v2ThoughtById;
+    private Dictionary<string, ConversationWorkClusterSegment>? _v2ClustersByKey;
+    private Dictionary<string, ConversationImageSegment>? _v2ImagesById;
+    private Dictionary<string, ConversationNoticeSegment>? _v2NoticesById;
+    private ConversationWorkClusterSegment? _lastV2Cluster;
+    private bool _usesV2Blocks;
     private ConversationWorkStep? _thoughtStep;
     private ConversationWorkStep? _planStep;
     private ObservableCollection<ConversationWorkStep>? _expandedWorkSteps;
@@ -112,12 +303,29 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
     private int _phraseIndex = Random.Shared.Next(WorkingPhrases.Length);
     private string _workHeaderFailedText = "";
 
+    private string? _blocksSourceText;
+    private IReadOnlyList<ConversationTextBlock> _blocks = [];
+
     /// <summary>The answer as Markdown, as the host has it so far.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasText))]
     public partial string Text { get; set; } = "";
-    /// <summary>The answer cut into blocks for the page; follows <see cref="Text"/>.</summary>
-    [ObservableProperty] public partial IReadOnlyList<ConversationTextBlock> Blocks { get; private set; } = [];
+    /// <summary>
+    /// Legacy parsed blocks computed lazily on demand so high-frequency streaming updates do not
+    /// burn CPU/GC parsing unused blocks while <c>MobileMarkdownView</c> renders <see cref="Text"/> directly.
+    /// </summary>
+    public IReadOnlyList<ConversationTextBlock> Blocks
+    {
+        get
+        {
+            if (!string.Equals(_blocksSourceText, Text, StringComparison.Ordinal))
+            {
+                _blocksSourceText = Text;
+                _blocks = ConversationMarkdown.Parse(Text);
+            }
+            return _blocks;
+        }
+    }
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasThought))]
     public partial string? Thought { get; set; }
@@ -148,6 +356,14 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
     public bool HasDuration => !string.IsNullOrEmpty(Duration);
     public bool HasMeta => IsStreaming || HasDuration;
     public bool HasPlan => Plan.Count > 0;
+
+    /// <summary>ACP 2.0 chronological interleaved segments (empty for 1.x hosts).</summary>
+    public ObservableCollection<ConversationAssistantSegment> Segments { get; } = [];
+    /// <summary>True when backed by ACP 2.0 chronological <see cref="Segments"/>.</summary>
+    public bool UsesInterleavedSegments => _usesV2Blocks;
+    /// <summary>True when showing the legacy 1.x single-slot work area + Markdown body.</summary>
+    public bool ShowLegacyWorkArea => !_usesV2Blocks && HasWorkArea;
+    public bool ShowLegacyText => !_usesV2Blocks && HasText;
 
     /// <summary>All unified work steps (thought, tools, plan) for this turn.</summary>
     public IReadOnlyList<ConversationWorkStep> WorkSteps => _workSteps;
@@ -191,7 +407,15 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
         }
     }
 
-    partial void OnTextChanged(string value) => Blocks = ConversationMarkdown.Parse(value);
+    partial void OnTextChanged(string value)
+    {
+        if (_blocksSourceText is not null && !string.Equals(_blocksSourceText, value, StringComparison.Ordinal))
+        {
+            _blocksSourceText = null;
+            _blocks = [];
+        }
+        OnPropertyChanged(nameof(ShowLegacyText));
+    }
 
     partial void OnIsWorkExpandedChanged(bool value)
     {
@@ -212,11 +436,363 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
     }
 
     /// <summary>
+    /// Synchronizes an ACP 2.0 assistant entry directly from its chronological <paramref name="blocks"/> stream
+    /// (Scheme A interleaved clusters, Markdown prose, images, and notices).
+    /// </summary>
+    public void SyncFromV2Blocks(IReadOnlyList<Octopus.Remote.Protocol.AcpBlockMessage> blocks)
+    {
+        var hadV2 = _usesV2Blocks;
+        var hadWork = HasWorkArea;
+        var hadExpandable = CanExpandWork;
+        var prevCount = _workSteps.Count;
+        var justFinished = _wasStreaming && !IsStreaming;
+        if (justFinished && IsWorkExpanded) IsWorkExpanded = false;
+        _wasStreaming = IsStreaming;
+        _usesV2Blocks = true;
+
+        _v2MarkdownById ??= new Dictionary<string, ConversationMarkdownSegment>(StringComparer.Ordinal);
+        _v2ThoughtById ??= new Dictionary<string, ConversationWorkStep>(StringComparer.Ordinal);
+        _v2ClustersByKey ??= new Dictionary<string, ConversationWorkClusterSegment>(StringComparer.Ordinal);
+        _v2ImagesById ??= new Dictionary<string, ConversationImageSegment>(StringComparer.Ordinal);
+        _v2NoticesById ??= new Dictionary<string, ConversationNoticeSegment>(StringComparer.Ordinal);
+
+        // Keep tool step wrappers synchronized by tool id.
+        var toolsById = new Dictionary<string, ConversationTool>(Tools.Count, StringComparer.Ordinal);
+        for (var i = 0; i < Tools.Count; i++) toolsById[Tools[i].Id] = Tools[i];
+        foreach (var stale in _toolStepsById.Keys.Where(k => !toolsById.ContainsKey(k)).ToList())
+        {
+            _toolStepsById.Remove(stale);
+        }
+
+        var nextSegments = new List<ConversationAssistantSegment>(blocks.Count);
+        var nextWorkSteps = new List<ConversationWorkStep>(blocks.Count);
+        var seenMarkdownIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenThoughtIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenClusterKeys = new HashSet<string>(StringComparer.Ordinal);
+        var seenImageIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenNoticeIds = new HashSet<string>(StringComparer.Ordinal);
+
+        List<ConversationWorkStep>? pendingSteps = null;
+        string? pendingKey = null;
+        ConversationWorkClusterSegment? lastCluster = null;
+
+        void FlushCluster()
+        {
+            if (pendingSteps is not { Count: > 0 } || pendingKey is null) return;
+            seenClusterKeys.Add(pendingKey);
+            if (!_v2ClustersByKey.TryGetValue(pendingKey, out var cluster))
+            {
+                cluster = new ConversationWorkClusterSegment();
+                _v2ClustersByKey[pendingKey] = cluster;
+            }
+            nextSegments.Add(cluster);
+            lastCluster = cluster;
+            // Cluster active/duration flags are finalized after the loop once we know if it sits at the tail.
+            cluster.Sync(pendingSteps, isActive: false, duration: null, collapseIfJustSealed: justFinished);
+            pendingSteps = null;
+            pendingKey = null;
+        }
+
+        for (var i = 0; i < blocks.Count; i++)
+        {
+            var block = blocks[i];
+            var blockId = string.IsNullOrEmpty(block.Id) ? $"blk-{i}" : block.Id;
+            switch (block.Kind)
+            {
+                case Octopus.Remote.Protocol.AcpBlockKinds.Thought:
+                {
+                    var text = block.Text ?? "";
+                    if (string.IsNullOrWhiteSpace(text)) break;
+                    seenThoughtIds.Add(blockId);
+                    var active = IsStreaming && block.IsStreaming;
+                    if (!_v2ThoughtById.TryGetValue(blockId, out var step))
+                    {
+                        step = ConversationWorkStep.CreateThought(text, active);
+                        _v2ThoughtById[blockId] = step;
+                    }
+                    else
+                    {
+                        step.UpdateThought(text, active);
+                    }
+                    pendingKey ??= blockId;
+                    pendingSteps ??= [];
+                    pendingSteps.Add(step);
+                    nextWorkSteps.Add(step);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Tool:
+                {
+                    if (string.IsNullOrEmpty(block.ToolId) || !toolsById.TryGetValue(block.ToolId, out var tool)) break;
+                    if (!_toolStepsById.TryGetValue(tool.Id, out var step))
+                    {
+                        step = ConversationWorkStep.CreateTool(tool);
+                        _toolStepsById[tool.Id] = step;
+                    }
+                    else
+                    {
+                        step.NotifyToolUpdated();
+                    }
+                    pendingKey ??= blockId;
+                    pendingSteps ??= [];
+                    pendingSteps.Add(step);
+                    nextWorkSteps.Add(step);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Plan:
+                {
+                    if (!HasPlan) break;
+                    _planStep ??= ConversationWorkStep.CreatePlan(Plan, PlanText);
+                    _planStep.UpdatePlan(Plan, PlanText);
+                    pendingKey ??= blockId;
+                    pendingSteps ??= [];
+                    pendingSteps.Add(_planStep);
+                    nextWorkSteps.Add(_planStep);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Markdown:
+                {
+                    FlushCluster();
+                    var text = block.Text ?? "";
+                    if (string.IsNullOrWhiteSpace(text)) break;
+                    seenMarkdownIds.Add(blockId);
+                    if (!_v2MarkdownById.TryGetValue(blockId, out var md))
+                    {
+                        md = new ConversationMarkdownSegment(blockId);
+                        _v2MarkdownById[blockId] = md;
+                    }
+                    if (!string.Equals(md.Text, text, StringComparison.Ordinal)) md.Text = text;
+                    md.IsStreaming = IsStreaming && block.IsStreaming;
+                    nextSegments.Add(md);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Image when block.Image is { } img:
+                {
+                    FlushCluster();
+                    var imgId = string.IsNullOrWhiteSpace(img.Id) ? blockId : img.Id;
+                    seenImageIds.Add(imgId);
+                    if (!_v2ImagesById.TryGetValue(imgId, out var seg))
+                    {
+                        seg = new ConversationImageSegment(imgId);
+                        _v2ImagesById[imgId] = seg;
+                    }
+                    seg.Prompt = string.IsNullOrWhiteSpace(img.Prompt) ? img.AltText : img.Prompt;
+                    seg.FilePath = string.IsNullOrWhiteSpace(img.FilePath) ? null : img.FilePath;
+                    seg.Status = string.IsNullOrWhiteSpace(img.Status) ? "done" : img.Status;
+                    seg.ErrorMessage = string.IsNullOrWhiteSpace(img.ErrorMessage) ? null : img.ErrorMessage;
+                    nextSegments.Add(seg);
+                    break;
+                }
+
+                case Octopus.Remote.Protocol.AcpBlockKinds.Notice when !string.IsNullOrWhiteSpace(block.Text):
+                {
+                    FlushCluster();
+                    seenNoticeIds.Add(blockId);
+                    if (!_v2NoticesById.TryGetValue(blockId, out var notice))
+                    {
+                        notice = new ConversationNoticeSegment(block.NoticeKind ?? "");
+                        _v2NoticesById[blockId] = notice;
+                    }
+                    notice.Text = block.Text!;
+                    nextSegments.Add(notice);
+                    break;
+                }
+
+                default:
+                    if (!string.IsNullOrWhiteSpace(block.Text))
+                    {
+                        FlushCluster();
+                        seenMarkdownIds.Add(blockId);
+                        if (!_v2MarkdownById.TryGetValue(blockId, out var fallbackMd))
+                        {
+                            fallbackMd = new ConversationMarkdownSegment(blockId);
+                            _v2MarkdownById[blockId] = fallbackMd;
+                        }
+                        fallbackMd.Text = block.Text!;
+                        fallbackMd.IsStreaming = false;
+                        nextSegments.Add(fallbackMd);
+                    }
+                    break;
+            }
+        }
+
+        FlushCluster();
+
+        foreach (var stale in _v2MarkdownById.Keys.Where(k => !seenMarkdownIds.Contains(k)).ToList()) _v2MarkdownById.Remove(stale);
+        foreach (var stale in _v2ThoughtById.Keys.Where(k => !seenThoughtIds.Contains(k)).ToList()) _v2ThoughtById.Remove(stale);
+        foreach (var stale in _v2ClustersByKey.Keys.Where(k => !seenClusterKeys.Contains(k)).ToList()) _v2ClustersByKey.Remove(stale);
+        foreach (var stale in _v2ImagesById.Keys.Where(k => !seenImageIds.Contains(k)).ToList()) _v2ImagesById.Remove(stale);
+        foreach (var stale in _v2NoticesById.Keys.Where(k => !seenNoticeIds.Contains(k)).ToList()) _v2NoticesById.Remove(stale);
+
+        var tailIsCluster = nextSegments.Count > 0 && ReferenceEquals(nextSegments[^1], lastCluster);
+        if (lastCluster is not null)
+        {
+            var clusterActive = IsStreaming && (tailIsCluster || lastCluster.HasAnyRunningTool());
+            lastCluster.Sync([.. lastCluster.Steps], clusterActive, Duration, collapseIfJustSealed: justFinished);
+        }
+        _lastV2Cluster = lastCluster;
+
+        ConversationTimeline.Sync(Segments, nextSegments);
+
+        _workSteps.Clear();
+        _workSteps.AddRange(nextWorkSteps);
+        if (_expandedWorkSteps is not null)
+        {
+            if (_workSteps.Count == 0) IsWorkExpanded = false;
+            else ConversationTimeline.Sync(_expandedWorkSteps, _workSteps);
+        }
+
+        RefreshWorkSummary();
+        SyncLiveTicker();
+
+        if (!hadV2)
+        {
+            OnPropertyChanged(nameof(UsesInterleavedSegments));
+            OnPropertyChanged(nameof(ShowLegacyWorkArea));
+            OnPropertyChanged(nameof(ShowLegacyText));
+        }
+        if (prevCount != _workSteps.Count) OnPropertyChanged(nameof(WorkStepCount));
+        if (hadWork != HasWorkArea)
+        {
+            OnPropertyChanged(nameof(HasWorkArea));
+            OnPropertyChanged(nameof(ShowLegacyWorkArea));
+            OnPropertyChanged(nameof(ShowStandaloneDuration));
+        }
+        if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
+    }
+
+    /// <summary>Applies an ACP 2.0 incremental append delta directly to the target segment in O(1).</summary>
+    public void ApplyBlockDelta(Octopus.Remote.Protocol.AcpBlockDeltaMessage delta)
+    {
+        if (string.IsNullOrEmpty(delta.BlockId)) return;
+
+        switch (delta.Kind)
+        {
+            case Octopus.Remote.Protocol.AcpBlockKinds.Markdown:
+            {
+                _v2MarkdownById ??= new Dictionary<string, ConversationMarkdownSegment>(StringComparer.Ordinal);
+                var hadV2 = _usesV2Blocks;
+                _usesV2Blocks = true;
+
+                if (!_v2MarkdownById.TryGetValue(delta.BlockId, out var md))
+                {
+                    md = new ConversationMarkdownSegment(delta.BlockId)
+                    {
+                        Text = delta.AppendText ?? "",
+                        IsStreaming = delta.IsStreaming ?? IsStreaming,
+                    };
+                    _v2MarkdownById[delta.BlockId] = md;
+                    if (_lastV2Cluster is not null && !_lastV2Cluster.HasAnyRunningTool())
+                    {
+                        _lastV2Cluster.Sync([.. _lastV2Cluster.Steps], isActive: false, Duration, collapseIfJustSealed: false);
+                    }
+                    Segments.Add(md);
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(delta.AppendText))
+                    {
+                        md.Text += delta.AppendText;
+                    }
+                    if (delta.IsStreaming is { } streaming)
+                    {
+                        md.IsStreaming = streaming;
+                    }
+                }
+
+                // Keep flat Text synced for copy / fallback consumers.
+                if (!string.IsNullOrEmpty(delta.AppendText))
+                {
+                    Text = string.IsNullOrEmpty(Text) ? md.Text : Text + delta.AppendText;
+                }
+                if (!hadV2)
+                {
+                    OnPropertyChanged(nameof(UsesInterleavedSegments));
+                    OnPropertyChanged(nameof(ShowLegacyWorkArea));
+                    OnPropertyChanged(nameof(ShowLegacyText));
+                }
+                SyncLiveTicker();
+                break;
+            }
+
+            case Octopus.Remote.Protocol.AcpBlockKinds.Thought:
+            {
+                _v2ThoughtById ??= new Dictionary<string, ConversationWorkStep>(StringComparer.Ordinal);
+                _v2ClustersByKey ??= new Dictionary<string, ConversationWorkClusterSegment>(StringComparer.Ordinal);
+                var hadV2 = _usesV2Blocks;
+                var hadWork = HasWorkArea;
+                var hadExpandable = CanExpandWork;
+                _usesV2Blocks = true;
+
+                if (!_v2ThoughtById.TryGetValue(delta.BlockId, out var step))
+                {
+                    step = ConversationWorkStep.CreateThought(delta.AppendText ?? "", delta.IsStreaming ?? IsStreaming);
+                    _v2ThoughtById[delta.BlockId] = step;
+                    _workSteps.Add(step);
+                    _expandedWorkSteps?.Add(step);
+
+                    if (_lastV2Cluster is not null && Segments.Count > 0 && ReferenceEquals(Segments[^1], _lastV2Cluster))
+                    {
+                        _lastV2Cluster.Sync([.. _lastV2Cluster.Steps, step], isActive: IsStreaming, Duration, collapseIfJustSealed: false);
+                    }
+                    else
+                    {
+                        var cluster = new ConversationWorkClusterSegment();
+                        _v2ClustersByKey[delta.BlockId] = cluster;
+                        cluster.Sync([step], isActive: IsStreaming, Duration, collapseIfJustSealed: false);
+                        Segments.Add(cluster);
+                        _lastV2Cluster = cluster;
+                    }
+                    OnPropertyChanged(nameof(WorkStepCount));
+                }
+                else
+                {
+                    var nextText = string.IsNullOrEmpty(delta.AppendText) ? step.ThoughtText : step.ThoughtText + delta.AppendText;
+                    step.UpdateThought(nextText, delta.IsStreaming ?? step.IsRunning);
+                    _lastV2Cluster?.Refresh();
+                }
+
+                if (!string.IsNullOrEmpty(delta.AppendText))
+                {
+                    Thought = string.IsNullOrEmpty(Thought) ? delta.AppendText : Thought + delta.AppendText;
+                }
+                RefreshWorkSummary();
+                SyncLiveTicker();
+                if (!hadV2)
+                {
+                    OnPropertyChanged(nameof(UsesInterleavedSegments));
+                    OnPropertyChanged(nameof(ShowLegacyWorkArea));
+                    OnPropertyChanged(nameof(ShowLegacyText));
+                }
+                if (hadWork != HasWorkArea)
+                {
+                    OnPropertyChanged(nameof(HasWorkArea));
+                    OnPropertyChanged(nameof(ShowLegacyWorkArea));
+                    OnPropertyChanged(nameof(ShowStandaloneDuration));
+                }
+                if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
+                break;
+            }
+        }
+    }
+
+    /// <summary>
     /// Synchronizes the unified work steps, summary counts, and 3-line sliding ticker in one pass after a remote update.
     /// Automatically collapses the work area when streaming finishes.
     /// </summary>
     public void SyncWorkArea()
     {
+        if (_usesV2Blocks)
+        {
+            _usesV2Blocks = false;
+            Segments.Clear();
+            OnPropertyChanged(nameof(UsesInterleavedSegments));
+            OnPropertyChanged(nameof(ShowLegacyWorkArea));
+            OnPropertyChanged(nameof(ShowLegacyText));
+        }
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
         var prevCount = _workSteps.Count;
@@ -339,6 +915,7 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
         if (hadWork != HasWorkArea)
         {
             OnPropertyChanged(nameof(HasWorkArea));
+            OnPropertyChanged(nameof(ShowLegacyWorkArea));
             OnPropertyChanged(nameof(ShowStandaloneDuration));
         }
         if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
@@ -372,12 +949,12 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
         }
     }
 
-    private void RefreshWorkSummary()
+    internal static (string Title, string Counts, string Failed) FormatWorkSummary(IReadOnlyList<ConversationWorkStep> steps, bool isStreaming)
     {
         int exec = 0, search = 0, read = 0, edit = 0, fetch = 0, think = 0, plan = 0, other = 0, failed = 0;
-        for (var i = 0; i < _workSteps.Count; i++)
+        for (var i = 0; i < steps.Count; i++)
         {
-            var step = _workSteps[i];
+            var step = steps[i];
             if (step.IsFailed) failed++;
             switch (step.StepKind)
             {
@@ -400,7 +977,6 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
                     }
                     break;
                 case ConversationWorkStepKind.Text:
-                    // Folded intermediate text is intentionally omitted from header counts and step totals.
                     break;
             }
         }
@@ -409,7 +985,7 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
 
         string nextTitle;
         string nextCounts;
-        if (IsStreaming)
+        if (isStreaming)
         {
             nextTitle = MobileLangResources.Get(MobileLangResourceKind.ConversationWorkArea);
             var parts = new List<string>(6);
@@ -448,6 +1024,13 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
         var nextFailed = failed > 0
             ? $"· {string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkFailedCount), failed)}"
             : "";
+
+        return (nextTitle, nextCounts, nextFailed);
+    }
+
+    private void RefreshWorkSummary()
+    {
+        var (nextTitle, nextCounts, nextFailed) = FormatWorkSummary(_workSteps, IsStreaming);
 
         if (_workHeaderTitle != nextTitle)
         {
@@ -493,6 +1076,20 @@ public sealed partial class ConversationWorkStep : ObservableObject
     private bool _isThoughtActive;
     private IReadOnlyList<ConversationPlanItem> _planItems = [];
     private string _planPreview = "";
+    private bool _lastRunning;
+    private bool _lastFailed;
+    private string _lastVerb = "";
+    private string _lastTarget = "";
+    private bool _lastHasAdded;
+    private bool _lastHasRemoved;
+    private string _lastAddedText = "";
+    private string _lastRemovedText = "";
+    private bool _lastHasCommand;
+    private string _lastCommandText = "";
+    private bool _lastHasPath;
+    private string _lastFilePath = "";
+    private string _lastMeta = "";
+    private bool _lastCanExpand;
 
     private ConversationWorkStep(ConversationWorkStepKind stepKind) => StepKind = stepKind;
 
@@ -510,8 +1107,12 @@ public sealed partial class ConversationWorkStep : ObservableObject
         return step;
     }
 
-    public static ConversationWorkStep CreateTool(ConversationTool tool) =>
-        new(ConversationWorkStepKind.Tool) { Tool = tool };
+    public static ConversationWorkStep CreateTool(ConversationTool tool)
+    {
+        var step = new ConversationWorkStep(ConversationWorkStepKind.Tool) { Tool = tool };
+        step.CaptureToolSnapshot();
+        return step;
+    }
 
     public static ConversationWorkStep CreatePlan(IReadOnlyList<ConversationPlanItem> items, string preview)
     {
@@ -680,28 +1281,120 @@ public sealed partial class ConversationWorkStep : ObservableObject
         OnPropertyChanged(nameof(CanExpand));
     }
 
+    private void CaptureToolSnapshot()
+    {
+        _lastRunning = IsRunning;
+        _lastFailed = IsFailed;
+        _lastVerb = Verb;
+        _lastTarget = Target;
+        _lastHasAdded = HasAdded;
+        _lastHasRemoved = HasRemoved;
+        _lastAddedText = AddedText;
+        _lastRemovedText = RemovedText;
+        _lastHasCommand = HasCommand;
+        _lastCommandText = CommandText;
+        _lastHasPath = HasPath;
+        _lastFilePath = FilePath;
+        _lastMeta = MetaText;
+        _lastCanExpand = CanExpand;
+    }
+
     internal void NotifyToolUpdated()
     {
-        OnPropertyChanged(nameof(IsRunning));
-        OnPropertyChanged(nameof(IsFailed));
-        OnPropertyChanged(nameof(IsCompleted));
-        OnPropertyChanged(nameof(StatusMark));
-        OnPropertyChanged(nameof(Verb));
-        OnPropertyChanged(nameof(ActiveVerb));
-        OnPropertyChanged(nameof(DoneVerb));
-        OnPropertyChanged(nameof(Target));
-        OnPropertyChanged(nameof(HasAdded));
-        OnPropertyChanged(nameof(HasRemoved));
-        OnPropertyChanged(nameof(AddedText));
-        OnPropertyChanged(nameof(RemovedText));
-        OnPropertyChanged(nameof(HasCommand));
-        OnPropertyChanged(nameof(CommandText));
-        OnPropertyChanged(nameof(HasPath));
-        OnPropertyChanged(nameof(FilePath));
-        OnPropertyChanged(nameof(MetaText));
-        OnPropertyChanged(nameof(HasMeta));
-        OnPropertyChanged(nameof(CanExpand));
-        OnPropertyChanged(nameof(ExpandedDetail));
+        var running = IsRunning;
+        var failed = IsFailed;
+        var verb = Verb;
+        var target = Target;
+        var hasAdded = HasAdded;
+        var hasRemoved = HasRemoved;
+        var addedText = AddedText;
+        var removedText = RemovedText;
+        var hasCommand = HasCommand;
+        var commandText = CommandText;
+        var hasPath = HasPath;
+        var filePath = FilePath;
+        var meta = MetaText;
+        var canExpand = CanExpand;
+
+        if (_lastRunning != running)
+        {
+            _lastRunning = running;
+            OnPropertyChanged(nameof(IsRunning));
+            OnPropertyChanged(nameof(IsCompleted));
+            OnPropertyChanged(nameof(StatusMark));
+        }
+        if (_lastFailed != failed)
+        {
+            _lastFailed = failed;
+            OnPropertyChanged(nameof(IsFailed));
+            OnPropertyChanged(nameof(IsCompleted));
+            OnPropertyChanged(nameof(StatusMark));
+        }
+        if (!string.Equals(_lastVerb, verb, StringComparison.Ordinal))
+        {
+            _lastVerb = verb;
+            OnPropertyChanged(nameof(Verb));
+            OnPropertyChanged(nameof(ActiveVerb));
+            OnPropertyChanged(nameof(DoneVerb));
+        }
+        if (!string.Equals(_lastTarget, target, StringComparison.Ordinal))
+        {
+            _lastTarget = target;
+            OnPropertyChanged(nameof(Target));
+        }
+        if (_lastHasAdded != hasAdded)
+        {
+            _lastHasAdded = hasAdded;
+            OnPropertyChanged(nameof(HasAdded));
+        }
+        if (_lastHasRemoved != hasRemoved)
+        {
+            _lastHasRemoved = hasRemoved;
+            OnPropertyChanged(nameof(HasRemoved));
+        }
+        if (!string.Equals(_lastAddedText, addedText, StringComparison.Ordinal))
+        {
+            _lastAddedText = addedText;
+            OnPropertyChanged(nameof(AddedText));
+        }
+        if (!string.Equals(_lastRemovedText, removedText, StringComparison.Ordinal))
+        {
+            _lastRemovedText = removedText;
+            OnPropertyChanged(nameof(RemovedText));
+        }
+        if (_lastHasCommand != hasCommand)
+        {
+            _lastHasCommand = hasCommand;
+            OnPropertyChanged(nameof(HasCommand));
+        }
+        if (!string.Equals(_lastCommandText, commandText, StringComparison.Ordinal))
+        {
+            _lastCommandText = commandText;
+            OnPropertyChanged(nameof(CommandText));
+        }
+        if (_lastHasPath != hasPath)
+        {
+            _lastHasPath = hasPath;
+            OnPropertyChanged(nameof(HasPath));
+        }
+        if (!string.Equals(_lastFilePath, filePath, StringComparison.Ordinal))
+        {
+            _lastFilePath = filePath;
+            OnPropertyChanged(nameof(FilePath));
+        }
+        if (!string.Equals(_lastMeta, meta, StringComparison.Ordinal))
+        {
+            var had = _lastMeta.Length > 0;
+            _lastMeta = meta;
+            OnPropertyChanged(nameof(MetaText));
+            if (had != (meta.Length > 0)) OnPropertyChanged(nameof(HasMeta));
+        }
+        if (_lastCanExpand != canExpand)
+        {
+            _lastCanExpand = canExpand;
+            OnPropertyChanged(nameof(CanExpand));
+            if (IsExpanded) OnPropertyChanged(nameof(ExpandedDetail));
+        }
     }
 
     private static string BuildThoughtPreview(string text)
@@ -1277,4 +1970,61 @@ public sealed partial class ConversationWorkflowTask(string id) : ObservableObje
     public bool HasActiveForm => IsInProgress
         && !string.IsNullOrWhiteSpace(ActiveForm)
         && !string.Equals(ActiveForm.Trim(), Title.Trim(), StringComparison.Ordinal);
+}
+
+/// <summary>One queued follow-up prompt waiting on the host while a turn runs.</summary>
+public sealed partial class ConversationQueuedPrompt(string id) : ObservableObject
+{
+    public string Id { get; } = id;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewText))]
+    public partial string Text { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewText), nameof(HasAttachments), nameof(AttachmentCount))]
+    public partial IReadOnlyList<string> Attachments { get; set; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PositionText), nameof(IsNext))]
+    public partial int Position { get; set; } = 1;
+
+    [ObservableProperty] public partial bool CanMoveUp { get; set; }
+    [ObservableProperty] public partial bool CanMoveDown { get; set; }
+
+    public string PositionText => Position.ToString();
+    public bool IsNext => Position == 1;
+    public int AttachmentCount => Attachments.Count;
+    public bool HasAttachments => Attachments.Count > 0;
+
+    public string PreviewText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Text))
+            {
+                var sb = new System.Text.StringBuilder(Math.Min(Text.Length, 160));
+                var prevSpace = false;
+                foreach (var ch in Text.Trim())
+                {
+                    if (char.IsWhiteSpace(ch))
+                    {
+                        if (!prevSpace)
+                        {
+                            sb.Append(' ');
+                            prevSpace = true;
+                        }
+                    }
+                    else
+                    {
+                        sb.Append(ch);
+                        prevSpace = false;
+                    }
+                    if (sb.Length >= 160) break;
+                }
+                return sb.ToString();
+            }
+            return Attachments.Count > 0 ? string.Join(", ", Attachments) : "";
+        }
+    }
 }

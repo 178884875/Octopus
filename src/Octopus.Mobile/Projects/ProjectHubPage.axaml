@@ -1,0 +1,211 @@
+<arcm:Page xmlns="https://github.com/avaloniaui"
+           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
+           xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+           xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:l="using:Octopus.Mobile.Localization"
+           xmlns:common="using:Octopus.Mobile.Common"
+           xmlns:vm="using:Octopus.Mobile.Projects"
+           x:Class="Octopus.Mobile.Projects.ProjectHubPage"
+           x:DataType="vm:ProjectHubViewModel"
+           IsScrollable="True">
+    <arcm:Page.Styles>
+        <shell:MobileCardStyles />
+    </arcm:Page.Styles>
+    <arcm:Page.Header>
+        <arcm:Navbar Title="{Binding Title}"
+                     ShowBack="True"
+                     BackCommand="{Binding BackCommand}">
+            <arcm:Navbar.Trailing>
+                <arcm:IconButton Name="HubRefreshButton"
+                                 Icon="{x:Static arc:ArcIcons.RefreshCw}"
+                                 Command="{Binding RefreshActiveTabCommand}"
+                                 IsVisible="{Binding !IsSessionsTab}" />
+            </arcm:Navbar.Trailing>
+        </arcm:Navbar>
+    </arcm:Page.Header>
+
+    <StackPanel Margin="0,8,0,32" Spacing="14">
+        <!-- Project Hero Summary Card -->
+        <Border Classes="surfaceCard" Margin="16,0">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                <common:ProjectBadgeView Grid.Column="0"
+                                         Project="{Binding Project}"
+                                         BadgeSize="40"
+                                         BadgeCornerRadius="11"
+                                         IconSize="20"
+                                         PixelSize="24"
+                                         InitialFontSize="16"
+                                         VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding Title}" FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <Border Classes="branchTag" IsVisible="{Binding HasDefaultBranch}">
+                            <TextBlock Text="{Binding DefaultBranch}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Classes="projectCardPath" Text="{Binding Subtitle}" />
+                </StackPanel>
+                <Button Grid.Column="2" Classes="chipBtn active" VerticalAlignment="Center" Command="{Binding QuickNewTerminalCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{l:MobileLangResource ProjectActionSession}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- 4-tab Hub Segmented Switcher (Sessions | Files | Git | Branches) -->
+        <arcm:Segmented Name="ProjectHubTabs"
+                        Margin="16,0"
+                        ItemsSource="{Binding TabLabels}"
+                        SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" />
+
+        <!-- Tab 0: Sessions -->
+        <StackPanel Name="HubSessionsTab" Spacing="10" IsVisible="{Binding IsSessionsTab}">
+            <arcm:ListGroup ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
+                <arcm:ListGroup.ItemTemplate>
+                    <DataTemplate x:DataType="common:SessionRowViewModel">
+                        <arcm:ListItem ShowChevron="True" Command="{Binding OpenCommand}">
+                            <arcm:ListItem.Trailing>
+                                <Border Classes="pill"
+                                        Classes.waiting="{Binding IsWaiting}"
+                                        Classes.working="{Binding IsWorking}"
+                                        Classes.error="{Binding IsError}"
+                                        IsVisible="{Binding HasStatus}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <arc:ArcSpinner IsVisible="{Binding IsWorking}" />
+                                        <TextBlock Text="{Binding StatusText}" />
+                                    </StackPanel>
+                                </Border>
+                            </arcm:ListItem.Trailing>
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
+                                <Panel Grid.Column="0">
+                                    <Border Classes="badge" Background="{Binding Tint}" IsVisible="{Binding IsAgent}">
+                                        <TextBlock Text="{Binding Initial}" />
+                                    </Border>
+                                    <Border Classes="badge" IsVisible="{Binding IsTerminal}">
+                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Terminal}" Size="15"
+                                                      Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </Panel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Classes="sessionTitle" Text="{Binding Title}" />
+                                    <TextBlock Classes="secondary" Text="{Binding Detail}" IsVisible="{Binding !!Detail}" />
+                                    <TextBlock Classes="preview" Text="{Binding Preview}" IsVisible="{Binding HasPreview}" />
+                                </StackPanel>
+                            </Grid>
+                        </arcm:ListItem>
+                    </DataTemplate>
+                </arcm:ListGroup.ItemTemplate>
+            </arcm:ListGroup>
+            <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsSessionsEmpty}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource WorkspaceEmpty}" TextAlignment="Center" />
+            </Border>
+        </StackPanel>
+
+        <!-- Tab 1: Files -->
+        <StackPanel Name="HubFilesTab" Spacing="10" IsVisible="{Binding IsFilesTab}">
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,12" IsVisible="{Binding IsLoadingFiles}">
+                <arc:ArcSpinner />
+                <TextBlock Classes="secondary" Text="{l:MobileLangResource LoadingFiles}" VerticalAlignment="Center" />
+            </StackPanel>
+            <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasFilesError}">
+                <TextBlock Text="{Binding FilesError}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+            </Border>
+            <arcm:ListGroup ItemsSource="{Binding Files}" IsVisible="{Binding HasFiles}">
+                <arcm:ListGroup.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ProjectHubFileRowViewModel">
+                        <arcm:ListItem Content="{Binding Name}" ShowChevron="True" Command="{Binding OpenCommand}">
+                            <arcm:ListItem.Leading>
+                                <Panel VerticalAlignment="Center">
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Folder}" Size="16"
+                                                  Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                  IsVisible="{Binding IsDirectory}" />
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.FileText}" Size="16"
+                                                  Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                  IsVisible="{Binding !IsDirectory}" />
+                                </Panel>
+                            </arcm:ListItem.Leading>
+                        </arcm:ListItem>
+                    </DataTemplate>
+                </arcm:ListGroup.ItemTemplate>
+            </arcm:ListGroup>
+            <arcm:Button Margin="16,0"
+                         Variant="Tinted"
+                         HorizontalAlignment="Stretch"
+                         HorizontalContentAlignment="Center"
+                         Content="{l:MobileLangResource ProjectHubOpenFullFiles}"
+                         Command="{Binding OpenFullFilesCommand}"
+                         IsVisible="{Binding CanBrowseFiles}" />
+        </StackPanel>
+
+        <!-- Tab 2: Git Changes -->
+        <StackPanel Name="HubChangesTab" Spacing="10" IsVisible="{Binding IsChangesTab}">
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,12" IsVisible="{Binding IsLoadingChanges}">
+                <arc:ArcSpinner />
+                <TextBlock Classes="secondary" Text="{l:MobileLangResource LoadingChanges}" VerticalAlignment="Center" />
+            </StackPanel>
+            <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasChangesError}">
+                <TextBlock Text="{Binding ChangesError}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+            </Border>
+            <arcm:ListGroup ItemsSource="{Binding Changes}" IsVisible="{Binding HasChanges}">
+                <arcm:ListGroup.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ProjectHubChangeRowViewModel">
+                        <arcm:ListItem Content="{Binding Name}"
+                                       Subtitle="{Binding Subtitle}"
+                                       ShowChevron="True"
+                                       Command="{Binding OpenCommand}">
+                            <arcm:ListItem.Trailing>
+                                <Border Classes="pill">
+                                    <TextBlock Text="{Binding StatText}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                                </Border>
+                            </arcm:ListItem.Trailing>
+                        </arcm:ListItem>
+                    </DataTemplate>
+                </arcm:ListGroup.ItemTemplate>
+            </arcm:ListGroup>
+            <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsChangesClean}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource ProjectHubNoChanges}" TextAlignment="Center" />
+            </Border>
+            <arcm:Button Margin="16,0"
+                         Variant="Tinted"
+                         HorizontalAlignment="Stretch"
+                         HorizontalContentAlignment="Center"
+                         Content="{l:MobileLangResource ProjectHubOpenFullChanges}"
+                         Command="{Binding OpenFullChangesCommand}"
+                         IsVisible="{Binding CanViewChanges}" />
+        </StackPanel>
+
+        <!-- Tab 3: Branch Workspaces & SSH Tunnels -->
+        <StackPanel Name="HubWorkspacesTab" Spacing="10" IsVisible="{Binding IsWorkspacesTab}">
+            <arcm:ListGroup ItemsSource="{Binding Workspaces}" IsVisible="{Binding HasWorkspaces}">
+                <arcm:ListGroup.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ProjectHubWorkspaceRowViewModel">
+                        <arcm:ListItem Icon="{x:Static arc:ArcIcons.GitBranch}"
+                                       Content="{Binding Title}"
+                                       Subtitle="{Binding Subtitle}"
+                                       Command="{Binding OpenFilesCommand}">
+                            <arcm:ListItem.Trailing>
+                                <Button Classes="chipBtn" Command="{Binding OpenChangesCommand}">
+                                    <TextBlock Text="{l:MobileLangResource ProjectActionChanges}" />
+                                </Button>
+                            </arcm:ListItem.Trailing>
+                        </arcm:ListItem>
+                    </DataTemplate>
+                </arcm:ListGroup.ItemTemplate>
+            </arcm:ListGroup>
+            <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsWorkspacesEmpty}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource ProjectHubNoWorkspaces}" TextWrapping="Wrap" TextAlignment="Center" />
+            </Border>
+            <arcm:Button Margin="16,0"
+                         Variant="Tinted"
+                         HorizontalAlignment="Stretch"
+                         HorizontalContentAlignment="Center"
+                         Content="{l:MobileLangResource ProjectHubManageTunnels}"
+                         Command="{Binding OpenTunnelsCommand}"
+                         IsVisible="{Binding CanManageTunnels}" />
+        </StackPanel>
+    </StackPanel>
+</arcm:Page>

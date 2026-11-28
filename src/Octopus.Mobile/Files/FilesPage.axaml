@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:common="using:Octopus.Mobile.Common"
@@ -8,81 +9,114 @@
            x:Class="Octopus.Mobile.Files.FilesPage"
            x:DataType="vm:FilesViewModel"
            IsScrollable="False">
+    <arcm:Page.Styles>
+        <shell:MobileFileStyles />
+    </arcm:Page.Styles>
     <arcm:Page.Header>
         <arcm:Navbar Title="{Binding Title}"
                      ShowBack="True"
                      BackCommand="{Binding BackCommand}" />
     </arcm:Page.Header>
 
-    <Grid RowDefinitions="Auto,Auto,*,Auto">
-        <!-- The folder started in, then each folder walked into; tapping any goes back there. -->
-        <ScrollViewer Grid.Row="0"
-                      HorizontalScrollBarVisibility="Hidden"
-                      VerticalScrollBarVisibility="Disabled"
-                      Margin="16,6,16,6">
-            <ItemsControl Name="Crumbs" ItemsSource="{Binding Crumbs}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:FileCrumbViewModel">
-                        <arcm:Button Variant="Tinted" Content="{Binding Name}" Command="{Binding OpenCommand}" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+    <Panel>
+        <Grid RowDefinitions="Auto,Auto,*,Auto,Auto">
+            <!-- The folder started in, then each folder walked into; tapping any goes back there. -->
+            <ScrollViewer Grid.Row="0"
+                          HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollBarVisibility="Disabled"
+                          Margin="16,6,16,6">
+                <ItemsControl Name="Crumbs" ItemsSource="{Binding Crumbs}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:FileCrumbViewModel">
+                            <arcm:Button Variant="Tinted" Content="{Binding Name}" Command="{Binding OpenCommand}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
 
-        <!-- Client-side instant filter for large directories (zero round trips). -->
-        <arcm:TextField Name="SearchField"
-                        Grid.Row="1"
-                        Classes="hostSearch"
-                        Margin="16,0,16,8"
-                        Text="{Binding SearchQuery, Mode=TwoWay}"
-                        PlaceholderText="{l:MobileLangResource FilesSearchPlaceholder}"
-                        IsVisible="{Binding ShowSearch}" />
+            <!-- Client-side instant filter for large directories (zero round trips). -->
+            <arcm:TextField Name="SearchField"
+                            Grid.Row="1"
+                            Classes="hostSearch"
+                            Margin="16,0,16,8"
+                            Text="{Binding SearchQuery, Mode=TwoWay}"
+                            PlaceholderText="{l:MobileLangResource FilesSearchPlaceholder}"
+                            IsVisible="{Binding ShowSearch}" />
 
-        <Panel Grid.Row="2">
-            <!-- Virtualized file list: only visible rows are instantiated even in directories with thousands of files. -->
-            <ListBox Name="Entries"
-                     Classes="virtualList"
-                     ItemsSource="{Binding Entries}"
-                     IsVisible="{Binding HasEntries}"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto">
-                <ListBox.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <VirtualizingStackPanel />
-                    </ItemsPanelTemplate>
-                </ListBox.ItemsPanel>
-                <ListBox.ItemTemplate>
-                    <DataTemplate x:DataType="vm:FileRowViewModel">
-                        <Border Classes="virtualRow">
-                            <arcm:ListItem Content="{Binding Name}"
-                                           Icon="{Binding Icon}"
-                                           ShowChevron="True"
-                                           Command="{Binding OpenCommand}" />
-                        </Border>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
+            <Panel Grid.Row="2">
+                <!-- Virtualized file list: only visible rows are instantiated even in directories with thousands of files. -->
+                <ListBox Name="Entries"
+                         Classes="virtualList"
+                         ItemsSource="{Binding Entries}"
+                         IsVisible="{Binding HasEntries}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:FileRowViewModel">
+                            <Border Classes="virtualRow">
+                                <arcm:ListItem Content="{Binding Name}"
+                                               Icon="{Binding Icon}"
+                                               ShowChevron="{Binding IsDirectory}"
+                                               Command="{Binding OpenCommand}">
+                                    <arcm:ListItem.Trailing>
+                                        <arcm:IconButton Name="DownloadRowButton"
+                                                         Variant="Plain"
+                                                         Icon="{x:Static arc:ArcIcons.Download}"
+                                                         Command="{Binding DownloadCommand}"
+                                                         IsVisible="{Binding CanDownload}"
+                                                         AutomationProperties.Name="{l:MobileLangResource FileDownload}" />
+                                    </arcm:ListItem.Trailing>
+                                </arcm:ListItem>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
 
-            <common:MobileLoadingView Name="LoadingView"
-                                      Variant="List"
-                                      Label="{l:MobileLangResource LoadingFiles}"
-                                      IsVisible="{Binding IsLoading}" />
+                <common:MobileLoadingView Name="LoadingView"
+                                          Variant="List"
+                                          Label="{l:MobileLangResource LoadingFiles}"
+                                          IsVisible="{Binding IsLoading}" />
 
-            <Border Name="ErrorCard" Classes="alertCard danger" Margin="16,12" VerticalAlignment="Top" IsVisible="{Binding HasError}">
-                <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                <Border Name="ErrorCard" Classes="alertCard danger" Margin="16,12" VerticalAlignment="Top" IsVisible="{Binding HasError}">
+                    <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                </Border>
+
+                <TextBlock Name="EmptyText" Classes="muted" Text="{l:MobileLangResource FilesEmpty}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,24"
+                           IsVisible="{Binding IsEmpty}" />
+            </Panel>
+
+            <Border Name="DownloadBar" Grid.Row="3" Classes="strip" Padding="14,8" IsVisible="{Binding IsDownloading}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <arc:ArcSpinner Grid.Column="0" VerticalAlignment="Center" />
+                    <TextBlock Name="DownloadingText"
+                               Grid.Column="1"
+                               Classes="secondary"
+                               Text="{Binding DownloadingLabel}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <arcm:Button Name="CancelDownloadButton"
+                                 Grid.Column="2"
+                                 Variant="Plain"
+                                 Content="{l:MobileLangResource Cancel}"
+                                 Command="{Binding CancelDownloadCommand}" />
+                </Grid>
             </Border>
 
-            <TextBlock Name="EmptyText" Classes="muted" Text="{l:MobileLangResource FilesEmpty}"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,24"
-                       IsVisible="{Binding IsEmpty}" />
-        </Panel>
+            <Border Grid.Row="4" Classes="strip" Padding="14,6" IsVisible="{Binding IsCapped}">
+                <TextBlock Name="CappedText" Classes="muted" Text="{Binding CappedText}"
+                           HorizontalAlignment="Center" TextWrapping="Wrap" />
+            </Border>
+        </Grid>
 
-        <Border Grid.Row="3" Classes="strip" Padding="14,6" IsVisible="{Binding IsCapped}">
-            <TextBlock Name="CappedText" Classes="muted" Text="{Binding CappedText}"
-                       HorizontalAlignment="Center" TextWrapping="Wrap" />
-        </Border>
-    </Grid>
+        <arcm:Toast Name="FilesToast" />
+    </Panel>
 </arcm:Page>

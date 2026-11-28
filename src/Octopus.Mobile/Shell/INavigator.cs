@@ -60,6 +60,14 @@ public interface INavigator
     void ShowSettings() { }
     /// <summary>Settings › Diagnostics &amp; Logs: inspect sanitized crash/runtime logs and share bundles with developers.</summary>
     void ShowDiagnostics() { }
+    /// <summary>Opens the unified Project Hub (Sessions, Files, Git Changes, Branch Workspaces &amp; SSH Tunnels) for a project.</summary>
+    void ShowProjectHub(RemoteProject project, int initialTab = 0) { }
+    /// <summary>Me › Usage &amp; Quota: multi-agent quota windows and accounts across paired Desktop hosts.</summary>
+    void ShowUsage(RemoteHost? host = null) { }
+    /// <summary>Me › SSH Tunnels: manage SSH port-forwarding tunnels and test SSH hosts on paired Desktop hosts.</summary>
+    void ShowTunnels(RemoteHost? host = null) { }
+    /// <summary>Me › Desktop Settings: configure remote Desktop agents, providers, terminal, workspace cleanup, and plugins.</summary>
+    void ShowDesktopSettings(RemoteHost? host = null) { }
     /// <summary>Back to the first page, whatever is on top of it.</summary>
     void ShowFirst();
     /// <summary>Leaves the page on top.</summary>

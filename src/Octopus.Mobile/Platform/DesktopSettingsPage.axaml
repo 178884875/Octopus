@@ -1,0 +1,206 @@
+<arcm:Page xmlns="https://github.com/avaloniaui"
+           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+           xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:l="using:Octopus.Mobile.Localization"
+           xmlns:vm="using:Octopus.Mobile.Platform"
+           x:Class="Octopus.Mobile.Platform.DesktopSettingsPage"
+           x:DataType="vm:DesktopSettingsViewModel"
+           IsScrollable="True">
+    <arcm:Page.Header>
+        <arcm:Navbar Title="{l:MobileLangResource DesktopSettingsTitle}"
+                     ShowBack="True"
+                     BackText="{l:MobileLangResource TabMe}"
+                     BackCommand="{Binding BackCommand}">
+            <arcm:Navbar.Trailing>
+                <arcm:IconButton Icon="{x:Static arc:ArcIcons.RefreshCw}"
+                                 Command="{Binding RefreshCommand}"
+                                 IsVisible="{Binding HasHosts}" />
+            </arcm:Navbar.Trailing>
+        </arcm:Navbar>
+    </arcm:Page.Header>
+
+    <StackPanel Margin="0,8,0,32" Spacing="16">
+        <StackPanel Margin="16,0" Spacing="6" IsVisible="{Binding ShowHostPicker}">
+            <TextBlock Classes="sectionHeader" Margin="2,0" Text="{l:MobileLangResource HostPickerLabel}" />
+            <arcm:Segmented Name="DesktopSettingsHostPicker"
+                            ItemsSource="{Binding HostNames}"
+                            SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
+        </StackPanel>
+
+        <arcm:TextField Name="DesktopSettingsSearchField"
+                        Classes="hostSearch"
+                        Margin="16,0"
+                        Text="{Binding SearchQuery, Mode=TwoWay}"
+                        PlaceholderText="{l:MobileLangResource DesktopSettingsSearchPlaceholder}"
+                        IsVisible="{Binding IsLoaded}" />
+
+        <Border Classes="emptyCard" Margin="16,12" IsVisible="{Binding HasNoHost}">
+            <TextBlock Classes="muted" Text="{l:MobileLangResource DesktopSettingsNoHost}" TextWrapping="Wrap" TextAlignment="Center" />
+        </Border>
+
+        <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasError}">
+            <TextBlock Text="{Binding ErrorMessage}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+        </Border>
+
+        <!-- 1. Agents & Multi-Agent Collaboration -->
+        <StackPanel Spacing="10" IsVisible="{Binding ShowAgentsSection}">
+            <arcm:ListGroup Header="{l:MobileLangResource DesktopSettingsSectionAgents}">
+                <arcm:ListCell>
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="{l:MobileLangResource DesktopSettingsDefaultSurface}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                   FontWeight="SemiBold" />
+                        <arcm:Segmented ItemsSource="{Binding SurfaceLabels}"
+                                        SelectedIndex="{Binding SelectedSurfaceIndex, Mode=TwoWay}" />
+                    </StackPanel>
+                </arcm:ListCell>
+                <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsSystemProxy}">
+                    <arcm:ListItem.Trailing>
+                        <arcm:Switch IsChecked="{Binding UseSystemProxy, Mode=TwoWay}" />
+                    </arcm:ListItem.Trailing>
+                </arcm:ListItem>
+                <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsCollab}">
+                    <arcm:ListItem.Trailing>
+                        <arcm:Switch IsChecked="{Binding CollabEnabled, Mode=TwoWay}" />
+                    </arcm:ListItem.Trailing>
+                </arcm:ListItem>
+                <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsCollabRemote}">
+                    <arcm:ListItem.Trailing>
+                        <arcm:Switch IsChecked="{Binding AllowRemoteHosts, Mode=TwoWay}" />
+                    </arcm:ListItem.Trailing>
+                </arcm:ListItem>
+            </arcm:ListGroup>
+
+            <arcm:ListGroup Header="{l:MobileLangResource DesktopSettingsInstalledAgents}"
+                            ItemsSource="{Binding Agents}"
+                            IsVisible="{Binding HasAgents}">
+                <arcm:ListGroup.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DesktopAgentRowViewModel">
+                        <arcm:ListItem Content="{Binding Name}" Subtitle="{Binding Subtitle}">
+                            <arcm:ListItem.Trailing>
+                                <arcm:Switch IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                            </arcm:ListItem.Trailing>
+                        </arcm:ListItem>
+                    </DataTemplate>
+                </arcm:ListGroup.ItemTemplate>
+            </arcm:ListGroup>
+        </StackPanel>
+
+        <!-- 2. Model Providers -->
+        <StackPanel Spacing="10" IsVisible="{Binding ShowProvidersSection}">
+            <arcm:ListGroup Header="{l:MobileLangResource DesktopSettingsSectionProviders}"
+                            ItemsSource="{Binding Providers}"
+                            IsVisible="{Binding HasProviders}">
+                <arcm:ListGroup.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DesktopProviderRowViewModel">
+                        <arcm:ListItem Icon="{x:Static arc:ArcIcons.Server}"
+                                       Content="{Binding Name}"
+                                       Subtitle="{Binding Subtitle}">
+                            <arcm:ListItem.Trailing>
+                                <arcm:Switch IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                            </arcm:ListItem.Trailing>
+                        </arcm:ListItem>
+                    </DataTemplate>
+                </arcm:ListGroup.ItemTemplate>
+            </arcm:ListGroup>
+            <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding HasNoProviders}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource DesktopSettingsProvidersEmpty}" TextWrapping="Wrap" TextAlignment="Center" />
+            </Border>
+        </StackPanel>
+
+        <!-- 3. Desktop General & Terminal -->
+        <arcm:ListGroup Header="{l:MobileLangResource DesktopSettingsSectionGeneral}" IsVisible="{Binding ShowGeneralSection}">
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsLaunchAtLogin}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding LaunchAtLogin, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsCloseToTray}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding CloseToTray, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsTerminalFont}"
+                           Subtitle="{Binding DesktopTerminalFontText}">
+                <arcm:ListItem.Trailing>
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Classes="chipBtn" Command="{Binding SmallerDesktopFontCommand}">
+                            <TextBlock Text="A-" />
+                        </Button>
+                        <Button Classes="chipBtn" Command="{Binding LargerDesktopFontCommand}">
+                            <TextBlock Text="A+" />
+                        </Button>
+                    </StackPanel>
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsRestoreItems}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding RestoreItemsOnStartup, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsResumeAgents}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding ResumeAgentsOnRestart, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsConfirmPaste}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding ConfirmMultilinePaste, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+        </arcm:ListGroup>
+
+        <!-- 4. Workspace Auto-Cleanup -->
+        <arcm:ListGroup Header="{l:MobileLangResource DesktopSettingsSectionCleanup}" IsVisible="{Binding ShowCleanupSection}">
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsCleanupMerged}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding CleanupDeleteMerged, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsCleanupUnchanged}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding CleanupDeleteUnchanged, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Content="{l:MobileLangResource DesktopSettingsCleanupInactive}">
+                <arcm:ListItem.Trailing>
+                    <arcm:Switch IsChecked="{Binding CleanupDeleteInactive, Mode=TwoWay}" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListItem Name="RunCleanupRow"
+                           Icon="{x:Static arc:ArcIcons.RefreshCw}"
+                           Content="{l:MobileLangResource DesktopSettingsCleanupRunNow}"
+                           Subtitle="{Binding CleanupSubtitle}"
+                           Command="{Binding RunCleanupNowCommand}">
+                <arcm:ListItem.Trailing>
+                    <arc:ArcSpinner IsVisible="{Binding IsRunningCleanup}" VerticalAlignment="Center" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+        </arcm:ListGroup>
+
+        <!-- 5. Desktop Plugins -->
+        <StackPanel Spacing="10" IsVisible="{Binding ShowPluginsSection}">
+            <arcm:ListGroup Header="{l:MobileLangResource DesktopSettingsSectionPlugins}"
+                            ItemsSource="{Binding Plugins}"
+                            IsVisible="{Binding HasPlugins}">
+                <arcm:ListGroup.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DesktopPluginRowViewModel">
+                        <arcm:ListItem Content="{Binding Name}" Subtitle="{Binding Subtitle}">
+                            <arcm:ListItem.Trailing>
+                                <arcm:Switch IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                            </arcm:ListItem.Trailing>
+                        </arcm:ListItem>
+                    </DataTemplate>
+                </arcm:ListGroup.ItemTemplate>
+            </arcm:ListGroup>
+            <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding HasNoPlugins}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource DesktopSettingsPluginsEmpty}" TextWrapping="Wrap" TextAlignment="Center" />
+            </Border>
+        </StackPanel>
+    </StackPanel>
+
+    <arcm:Page.Overlay>
+        <arcm:Toast Name="DesktopSettingsToast" />
+    </arcm:Page.Overlay>
+</arcm:Page>

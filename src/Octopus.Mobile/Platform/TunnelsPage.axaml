@@ -1,0 +1,224 @@
+<arcm:Page xmlns="https://github.com/avaloniaui"
+           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
+           xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+           xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:l="using:Octopus.Mobile.Localization"
+           xmlns:vm="using:Octopus.Mobile.Platform"
+           x:Class="Octopus.Mobile.Platform.TunnelsPage"
+           x:DataType="vm:TunnelsViewModel"
+           IsScrollable="True">
+    <arcm:Page.Styles>
+        <shell:MobileRarePageStyles />
+    </arcm:Page.Styles>
+    <arcm:Page.Header>
+        <arcm:Navbar Title="{l:MobileLangResource TunnelsTitle}"
+                     ShowBack="True"
+                     BackCommand="{Binding BackCommand}">
+            <arcm:Navbar.Trailing>
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <arcm:IconButton Icon="{x:Static arc:ArcIcons.RefreshCw}"
+                                     Command="{Binding RefreshCommand}"
+                                     IsVisible="{Binding HasHosts}" />
+                    <arcm:IconButton Name="NewTunnelButton"
+                                     Icon="{x:Static arc:ArcIcons.Plus}"
+                                     Command="{Binding OpenNewTunnelCommand}"
+                                     IsVisible="{Binding HasHosts}" />
+                </StackPanel>
+            </arcm:Navbar.Trailing>
+        </arcm:Navbar>
+    </arcm:Page.Header>
+
+    <StackPanel Margin="0,8,0,32" Spacing="16">
+        <StackPanel Margin="16,0" Spacing="6" IsVisible="{Binding ShowHostPicker}">
+            <TextBlock Classes="sectionHeader" Margin="2,0" Text="{l:MobileLangResource HostPickerLabel}" />
+            <arcm:Segmented Name="TunnelsHostPicker"
+                            ItemsSource="{Binding HostNames}"
+                            SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
+        </StackPanel>
+
+        <Border Classes="emptyCard" Margin="16,12" IsVisible="{Binding HasNoHost}">
+            <TextBlock Classes="muted" Text="{l:MobileLangResource UsageNoHost}" TextWrapping="Wrap" TextAlignment="Center" />
+        </Border>
+
+        <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasError}">
+            <TextBlock Text="{Binding ErrorMessage}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+        </Border>
+
+        <!-- Port Forwarding Tunnels -->
+        <StackPanel Spacing="10" Margin="16,0" IsVisible="{Binding HasHosts}">
+            <TextBlock Classes="sectionHeader" Margin="2,0" Text="{l:MobileLangResource TunnelsListHeader}" />
+            <ItemsControl Name="TunnelsList" ItemsSource="{Binding Tunnels}" IsVisible="{Binding HasTunnels}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="10" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TunnelRowViewModel">
+                        <Border Classes="tunnelCard"
+                                Classes.active="{Binding IsRunning}"
+                                Classes.failed="{Binding IsFailed}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="{Binding Name}" FontSize="{arc:ArcDesignTokenResource TypeBase}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Classes="secondary" FontSize="11.5" Text="{Binding HostSubtitle}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Border Grid.Column="1"
+                                            Classes="pill"
+                                            Classes.success="{Binding IsRunning}"
+                                            Classes.error="{Binding IsFailed}"
+                                            VerticalAlignment="Top">
+                                        <TextBlock Text="{Binding StateLabel}" />
+                                    </Border>
+                                </Grid>
+
+                                <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                           FontSize="12"
+                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                           Text="{Binding EndpointSummary}"
+                                           TextTrimming="CharacterEllipsis" />
+
+                                <TextBlock Classes="secondary"
+                                           Foreground="{arc:ArcDesignTokenResource Warning}"
+                                           Text="{Binding DetailText}"
+                                           TextWrapping="Wrap"
+                                           IsVisible="{Binding HasDetail}" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="chipBtn"
+                                            Classes.active="{Binding !IsActive}"
+                                            IsEnabled="{Binding !IsBusy}"
+                                            Command="{Binding ToggleCommand}">
+                                        <TextBlock Text="{Binding ToggleLabel}" />
+                                    </Button>
+                                    <Button Classes="chipBtn"
+                                            Command="{Binding ToggleLogsCommand}"
+                                            IsVisible="{Binding HasLogs}">
+                                        <TextBlock Text="{Binding LogToggleLabel}" />
+                                    </Button>
+                                    <Button Classes="chipBtn"
+                                            IsEnabled="{Binding !IsBusy}"
+                                            Command="{Binding DeleteCommand}">
+                                        <TextBlock Text="{l:MobileLangResource TunnelsDelete}" Foreground="{arc:ArcDesignTokenResource Danger}" />
+                                    </Button>
+                                </StackPanel>
+
+                                <Border Classes="tunnelLogBox" IsVisible="{Binding IsLogsExpanded}">
+                                    <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                               FontSize="11"
+                                               Text="{Binding LogText}"
+                                               TextWrapping="Wrap" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Border Classes="emptyCard" IsVisible="{Binding IsTunnelsEmpty}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource TunnelsEmpty}" TextWrapping="Wrap" TextAlignment="Center" />
+            </Border>
+        </StackPanel>
+
+        <!-- SSH Hosts from ~/.ssh/config with 1-tap Test & New Tunnel -->
+        <arcm:ListGroup Header="{l:MobileLangResource TunnelsSshHostsHeader}"
+                        ItemsSource="{Binding SshHosts}"
+                        IsVisible="{Binding HasSshHosts}">
+            <arcm:ListGroup.ItemTemplate>
+                <DataTemplate x:DataType="vm:SshHostRowViewModel">
+                    <arcm:ListItem Icon="{x:Static arc:ArcIcons.Server}"
+                                   Command="{Binding NewTunnelForHostCommand}">
+                        <arcm:ListItem.Trailing>
+                            <Button Classes="chipBtn"
+                                    IsEnabled="{Binding !IsTesting}"
+                                    Command="{Binding TestCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <arc:ArcSpinner Width="11" Height="11" IsVisible="{Binding IsTesting}" />
+                                    <TextBlock Text="{l:MobileLangResource TunnelsTestHost}" />
+                                </StackPanel>
+                            </Button>
+                        </arcm:ListItem.Trailing>
+                        <StackPanel Spacing="2" Margin="0,2">
+                            <TextBlock Text="{Binding Alias}" FontWeight="SemiBold" />
+                            <TextBlock Classes="secondary" FontSize="12" Text="{Binding Subtitle}" />
+                            <TextBlock FontSize="11.5"
+                                       Text="{Binding TestStatus}"
+                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                       IsVisible="{Binding HasTestStatus}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </arcm:ListItem>
+                </DataTemplate>
+            </arcm:ListGroup.ItemTemplate>
+        </arcm:ListGroup>
+    </StackPanel>
+
+    <arcm:Page.Overlay>
+        <arcm:Sheet Name="NewTunnelSheet"
+                    IsOpen="{Binding IsNewOpen, Mode=TwoWay}"
+                    MaxHeightFraction="0.88"
+                    Title="{l:MobileLangResource TunnelsNew}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16,4,16,24" Spacing="10">
+                    <arcm:Segmented ItemsSource="{Binding KindLabels}"
+                                    SelectedIndex="{Binding SelectedKindIndex, Mode=TwoWay}" />
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsHostAliasLabel}" />
+                    <arcm:TextField Name="NewTunnelHostField" Text="{Binding NewSshHost, Mode=TwoWay}" PlaceholderText="gpu-prod" />
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsNameLabel}" />
+                    <arcm:TextField Name="NewTunnelNameField" Text="{Binding NewName, Mode=TwoWay}" PlaceholderText="{l:MobileLangResource TunnelsNamePlaceholder}" />
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsBindLabel}" />
+                            <arcm:TextField Text="{Binding NewBindAddress, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsListenPortLabel}" />
+                            <arcm:TextField Name="NewTunnelListenPortField" Text="{Binding NewListenPort, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsTargetHostLabel}" />
+                            <arcm:TextField Text="{Binding NewTargetHost, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsTargetPortLabel}" />
+                            <arcm:TextField Name="NewTunnelTargetPortField" Text="{Binding NewTargetPort, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <arcm:ListGroup>
+                        <arcm:ListItem Content="{l:MobileLangResource TunnelsAutoStart}">
+                            <arcm:ListItem.Trailing>
+                                <arcm:Switch IsChecked="{Binding NewAutoStart, Mode=TwoWay}" />
+                            </arcm:ListItem.Trailing>
+                        </arcm:ListItem>
+                        <arcm:ListItem Content="{l:MobileLangResource TunnelsAutoReconnect}">
+                            <arcm:ListItem.Trailing>
+                                <arcm:Switch IsChecked="{Binding NewAutoReconnect, Mode=TwoWay}" />
+                            </arcm:ListItem.Trailing>
+                        </arcm:ListItem>
+                    </arcm:ListGroup>
+
+                    <TextBlock Text="{Binding CreateError}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               IsVisible="{Binding HasCreateError}"
+                               TextWrapping="Wrap" />
+
+                    <arcm:Button Name="CreateTunnelConfirmButton"
+                                 Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource TunnelsCreateConfirm}"
+                                 Command="{Binding CreateTunnelCommand}" />
+                </StackPanel>
+            </ScrollViewer>
+        </arcm:Sheet>
+    </arcm:Page.Overlay>
+</arcm:Page>

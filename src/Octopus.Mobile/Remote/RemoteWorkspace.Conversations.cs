@@ -360,6 +360,9 @@ internal sealed partial class RemoteWorkspace
         public override Task SetOptionAsync(ConversationOptionKind kind, string value, CancellationToken cancellationToken = default) =>
             workspace.WithClientAsync(Host, client => client.SetConversationOptionAsync(Session.Id, ConversationTimeline.KindOf(kind), value, cancellationToken));
 
+        public override Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default) =>
+            workspace.WithClientAsync(Host, client => client.ManageQueueAsync(Session.Id, action, promptId, cancellationToken));
+
         public override Task ReloadAsync(CancellationToken cancellationToken = default)
         {
             workspace.ReattachSoon(this);

@@ -36,6 +36,7 @@ public sealed class PendingCrashNotice
 /// <summary>Dirty-exit sentinel persisted in <c>session-state.json</c> to detect silent OS/native kills on next start.</summary>
 internal sealed class SessionStateMarker
 {
+    public string SessionId { get; set; } = "";
     public int Pid { get; set; }
     public DateTimeOffset StartedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }

@@ -43,6 +43,7 @@ public static class MobileDiagnostics
     private static PendingCrashNotice? s_pendingNotice;
     private static string s_activePage = "Startup";
     private static string s_appState = "foreground";
+    private static string s_sessionId = Guid.NewGuid().ToString("N");
     private static DateTimeOffset s_startedAtUtc = DateTimeOffset.UtcNow;
 
     /// <summary>Raised whenever a new crash/error notice becomes available or is dismissed.</summary>
@@ -96,6 +97,7 @@ public static class MobileDiagnostics
         lock (Gate)
         {
             s_platform = platform;
+            s_sessionId = Guid.NewGuid().ToString("N");
             s_startedAtUtc = timestamp.ToUniversalTime();
             s_appState = "foreground";
             enabled = initialConsentOverride ?? ReadPersistedConsentLocked(platform.LogDirectory);
@@ -145,6 +147,10 @@ public static class MobileDiagnostics
         lock (Gate)
         {
             changed = s_collectionEnabled != enabled;
+            if (!changed)
+            {
+                return;
+            }
             Volatile.Write(ref s_collectionEnabled, enabled);
 
             var platform = s_platform;
@@ -640,6 +646,7 @@ public static class MobileDiagnostics
             s_pendingNotice = null;
             s_activePage = "Startup";
             s_appState = "foreground";
+            s_sessionId = Guid.NewGuid().ToString("N");
             RecoveredAt.Clear();
         }
         PendingNoticeChanged?.Invoke(null);
@@ -788,6 +795,12 @@ public static class MobileDiagnostics
                 return null;
             }
 
+            if ((!string.IsNullOrEmpty(previous.SessionId) && string.Equals(previous.SessionId, s_sessionId, StringComparison.Ordinal))
+                || (previous.Pid == Environment.ProcessId && previous.StartedAtUtc == s_startedAtUtc))
+            {
+                return null;
+            }
+
             var hasNewerCrash = Directory.GetFiles(platform.LogDirectory, CrashPrefix + "*" + LogExtension)
                 .Concat(Directory.GetFiles(platform.LogDirectory, NativeExitPrefix + "*" + LogExtension))
                 .Any(f => File.GetLastWriteTimeUtc(f) >= previous.StartedAtUtc.UtcDateTime.AddSeconds(-2));
@@ -861,6 +874,7 @@ public static class MobileDiagnostics
             Directory.CreateDirectory(directory);
             var marker = new SessionStateMarker
             {
+                SessionId = s_sessionId,
                 Pid = Environment.ProcessId,
                 StartedAtUtc = s_startedAtUtc,
                 UpdatedAtUtc = now.ToUniversalTime(),

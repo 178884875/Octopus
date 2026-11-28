@@ -31,6 +31,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
     private readonly RemoteHostConnections _connections;
     private readonly MobileSettings _settings;
     private readonly MobileProjectIconCache _iconCache;
+    private readonly MobileCoWorkService? _cowork;
     // In-flight icon downloads keyed by "{hostId}\0{projectId}\0{imageKey}" so rapid workspace reloads never double-fetch.
     private readonly HashSet<string> _loadingIcons = new(StringComparer.Ordinal);
     // UI thread only.
@@ -60,10 +61,16 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         public int Loads;
     }
 
-    public RemoteWorkspace(RelaySession session, RemoteHostConnections connections, MobileSettings settings, MobileProjectIconCache? iconCache = null)
+    public RemoteWorkspace(
+        RelaySession session,
+        RemoteHostConnections connections,
+        MobileSettings settings,
+        MobileProjectIconCache? iconCache = null,
+        MobileCoWorkService? cowork = null)
     {
-        (_session, _connections, _settings, _iconCache) = (session, connections, settings, iconCache ?? new MobileProjectIconCache(null));
+        (_session, _connections, _settings, _iconCache, _cowork) = (session, connections, settings, iconCache ?? new MobileProjectIconCache(null), cowork);
         connections.StateChanged += OnStateChanged;
+        connections.CloudHostWaking += OnCloudHostWaking;
         connections.WorkspaceChanged += OnWorkspaceChanged;
         connections.ItemChanged += OnItemChanged;
         session.Changed += OnAccountChanged;
@@ -209,6 +216,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
     private async Task RefreshOnceAsync()
     {
         IReadOnlyList<RelayDevice>? devices = null;
+        CloudMachinesResult? cloudResult = null;
         try
         {
             var relay = await _session.GetAsync().ConfigureAwait(false);
@@ -216,6 +224,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
             {
                 if (!_settings.LocalOnly)
                 {
+                    StopCloudPolling();
                     Ui(ClearUnlessShown);
                     return;
                 }
@@ -226,14 +235,22 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
             {
                 try
                 {
-                    devices = await RelayAccountClient.ListDevicesAsync(relay).ConfigureAwait(false);
+                    var devicesTask = RelayAccountClient.ListDevicesAsync(relay);
+                    var cloudTask = TryFetchCloudAsync(relay);
+                    await Task.WhenAll(devicesTask, cloudTask).ConfigureAwait(false);
+                    devices = await devicesTask.ConfigureAwait(false);
+                    cloudResult = await cloudTask.ConfigureAwait(false);
                 }
                 catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
                 {
                     // The token ran out, or this phone was signed out: the session finds out which (and says so).
                     relay = await _session.GetAsync(fresh: true).ConfigureAwait(false);
                     if (relay is null) return;
-                    devices = await RelayAccountClient.ListDevicesAsync(relay).ConfigureAwait(false);
+                    var devicesTask = RelayAccountClient.ListDevicesAsync(relay);
+                    var cloudTask = TryFetchCloudAsync(relay);
+                    await Task.WhenAll(devicesTask, cloudTask).ConfigureAwait(false);
+                    devices = await devicesTask.ConfigureAwait(false);
+                    cloudResult = await cloudTask.ConfigureAwait(false);
                 }
             }
         }
@@ -241,15 +258,52 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         {
             // The service cannot be reached: what is shown stays, and the paired hosts are still tried.
         }
+        var cloudMachine = cloudResult?.Enabled == true && cloudResult.Machines.Count > 0
+            ? MapCloudMachine(cloudResult.Machines[0])
+            : null;
         var paired = _connections.Hosts.Peers;
-        await UiAsync(() => Merge(paired, devices)).ConfigureAwait(false);
+        await UiAsync(() =>
+        {
+            if (cloudResult is not null)
+            {
+                _cloudEnabled = cloudResult.Enabled;
+                _cloudMachine = cloudMachine;
+            }
+            else if (devices is not null && devices.Count == 0 && _session.Account is null)
+            {
+                _cloudEnabled = false;
+                _cloudMachine = null;
+            }
+            Merge(paired, devices, _cloudMachine);
+            CloudChanged?.Invoke();
+        }).ConfigureAwait(false);
+
+        EnsureCloudPolling(_cloudMachine);
+
         foreach (var peer in paired)
         {
             // A computer that was reached directly before is tried there whatever the service says (it may not be in
             // the account at all); one only known through the relay is tried when the service says it is there.
             if (devices is null || peer.Addresses.Count > 0 || devices.Any(device => device.Id == peer.Id && device.Online)) _ = ConnectQuietlyAsync(peer.Id);
         }
+
+        // Zero-config account trust for online Octopus Cloud hosts that are not yet paired locally (design/cloud/01 §7.2).
+        if (devices is not null)
+        {
+            foreach (var device in devices)
+            {
+                if (device.Kind == "cloud" && device.Online && !paired.Any(p => string.Equals(p.Id, device.Id, StringComparison.Ordinal)))
+                {
+                    _ = ConnectCloudQuietlyAsync(device.Id);
+                }
+            }
+        }
     }
+
+    public Task<MobileCloudProviderOption?> GetCloudCoWorkProviderAsync(RemoteHost host, string agentId, CancellationToken cancellationToken = default) =>
+        host.IsCloud && _cowork is not null
+            ? _cowork.GetProviderForAgentAsync(agentId, cancellationToken)
+            : Task.FromResult<MobileCloudProviderOption?>(null);
 
     public async Task<RemoteSession> CreateSessionAsync(RemoteProject project, NewSessionRequest request, CancellationToken cancellationToken = default)
     {
@@ -259,17 +313,63 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         try
         {
             var client = _connections.ClientOf(hostId) ?? await _connections.ConnectAsync(hostId).ConfigureAwait(false);
+            LlmTunnelProviderMessage? tunnelProvider = null;
+            var resolvedModelId = agent?.Models.FirstOrDefault(model => model.Label == request.Model)?.Id;
+
+            if (project.Host.IsCloud && agent is not null)
+            {
+                if (_cowork is null || _connections.LlmProxy is null || !client.SupportsLlmTunnel)
+                {
+                    throw new IOException("Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号。");
+                }
+
+                var coworkProvider = await _cowork.GetProviderForAgentAsync(agent.Id, cancellationToken).ConfigureAwait(false)
+                    ?? throw new IOException("Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号。");
+
+                var grantToken = _connections.LlmProxy.IssueGrant(hostId, coworkProvider.ProviderId);
+                tunnelProvider = new LlmTunnelProviderMessage
+                {
+                    GrantToken = grantToken,
+                    DisplayName = coworkProvider.DisplayName,
+                    Protocol = coworkProvider.Protocol,
+                    AuthEnvPreference = coworkProvider.AuthEnvPreference,
+                    IsolateConfigDir = true,
+                    Models =
+                    [
+                        .. coworkProvider.Models.Select(m => new LlmTunnelModelMessage
+                        {
+                            Id = m.Id,
+                            DisplayName = m.Label,
+                            Tier = m.Tier,
+                        }),
+                    ],
+                };
+
+                if (!string.IsNullOrWhiteSpace(request.Model))
+                {
+                    var match = coworkProvider.Models.FirstOrDefault(m =>
+                        string.Equals(m.Label, request.Model, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(m.Id, request.Model, StringComparison.OrdinalIgnoreCase));
+                    resolvedModelId = match?.Id ?? request.Model;
+                }
+                else if (coworkProvider.Models.Count > 0)
+                {
+                    resolvedModelId = coworkProvider.Models[0].Id;
+                }
+            }
+
             var item = await client.CreateItemAsync(new CreateItemMessage
             {
                 ProjectId = project.Id,
                 Kind = agent is null ? ItemKinds.Terminal : ItemKinds.Agent,
                 AgentId = agent?.Id,
                 // The pages show labels; the host is told ids.
-                Model = agent?.Models.FirstOrDefault(model => model.Label == request.Model)?.Id,
+                Model = resolvedModelId,
                 Effort = agent?.Efforts.FirstOrDefault(effort => effort.Label == request.Effort)?.Id,
                 Prompt = agent is null ? null : request.Prompt,
                 WorkspaceId = request.WorkspaceId,
                 InjectTaskPrompt = request.InjectTaskPrompt,
+                TunnelProvider = tunnelProvider,
                 Surface = agent is null
                     ? null
                     : request.LaunchAsGui is true
@@ -628,7 +728,9 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        StopCloudPolling();
         _connections.StateChanged -= OnStateChanged;
+        _connections.CloudHostWaking -= OnCloudHostWaking;
         _connections.WorkspaceChanged -= OnWorkspaceChanged;
         _connections.ItemChanged -= OnItemChanged;
         _session.Changed -= OnAccountChanged;
@@ -729,33 +831,58 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
 
     // ---- what the service and the paired-hosts file say, into the list (UI thread) ----
 
-    private void Merge(IReadOnlyList<PairedPeer> paired, IReadOnlyList<RelayDevice>? devices)
+    private void Merge(IReadOnlyList<PairedPeer> paired, IReadOnlyList<RelayDevice>? devices, MobileCloudMachine? cloudMachine = null)
     {
-        var wanted = new Dictionary<string, (string Name, bool Paired, bool Online, DateTimeOffset? Seen, bool Password, string? Platform)>(StringComparer.Ordinal);
+        var wanted = new Dictionary<string, (string Name, bool Paired, bool Online, DateTimeOffset? Seen, bool Password, string? Platform, bool IsCloud, string? CloudMachineId, string? CloudState, string? CloudStage)>(StringComparer.Ordinal);
         var order = new List<string>();
         var others = new List<AccountDevice>();
         foreach (var peer in paired)
         {
-            wanted[peer.Id] = (peer.Name, true, false, peer.LastSeenAt, false, null);
+            var isCloudPeer = cloudMachine is not null && string.Equals(cloudMachine.DeviceId, peer.Id, StringComparison.Ordinal);
+            wanted[peer.Id] = (peer.Name, true, false, peer.LastSeenAt, false, null, isCloudPeer, isCloudPeer ? cloudMachine!.Id : null, isCloudPeer ? cloudMachine!.State : null, isCloudPeer ? cloudMachine!.Stage : null);
             order.Add(peer.Id);
         }
-        // The account's other computers. Phones are never hosts, and this phone is not its own: they are only named.
+        // The account's computers (desktop + cloud). Phones are never hosts, and this phone is not its own: they are only named.
         foreach (var device in devices ?? [])
         {
-            if (device.Current || device.Kind != "desktop")
+            if (device.Current || device.Kind is not ("desktop" or "cloud"))
             {
                 others.Add(new AccountDevice(device.Id, device.Name, device.Current, device.Online, device.LastSeenAt, device.Platform));
                 continue;
             }
+            var isCloud = device.Kind == "cloud";
+            var matchingMachine = cloudMachine is not null && (string.Equals(cloudMachine.DeviceId, device.Id, StringComparison.Ordinal) || string.Equals(cloudMachine.Id, device.Cloud?.MachineId, StringComparison.Ordinal))
+                ? cloudMachine
+                : null;
+            var cloudMachineId = device.Cloud?.MachineId ?? matchingMachine?.Id;
+            var cloudState = matchingMachine?.State ?? device.Cloud?.State;
+            var cloudStage = matchingMachine?.Stage ?? device.Cloud?.Stage;
             if (wanted.TryGetValue(device.Id, out var known))
             {
-                wanted[device.Id] = known with { Online = device.Online, Seen = Later(known.Seen, device.LastSeenAt), Platform = device.Platform };
+                wanted[device.Id] = known with
+                {
+                    Online = device.Online,
+                    Seen = Later(known.Seen, device.LastSeenAt),
+                    Platform = device.Platform,
+                    IsCloud = known.IsCloud || isCloud,
+                    CloudMachineId = cloudMachineId ?? known.CloudMachineId,
+                    CloudState = cloudState ?? known.CloudState,
+                    CloudStage = cloudStage ?? known.CloudStage,
+                };
             }
             else
             {
-                wanted[device.Id] = (device.Name, false, device.Online, device.LastSeenAt, device.PasswordAccess, device.Platform);
+                wanted[device.Id] = (device.Name, false, device.Online, device.LastSeenAt, device.PasswordAccess, device.Platform, isCloud, cloudMachineId, cloudState, cloudStage);
                 order.Add(device.Id);
             }
+        }
+        // A newly provisioned Cloud machine that has not registered its deviceId yet still appears with live progress.
+        if (cloudMachine is { Id.Length: > 0 } cm
+            && (string.IsNullOrWhiteSpace(cm.DeviceId) || !wanted.ContainsKey(cm.DeviceId)))
+        {
+            var id = !string.IsNullOrWhiteSpace(cm.DeviceId) ? cm.DeviceId! : "cloud:" + cm.Id;
+            wanted[id] = (cm.Name, false, cm.Online, null, false, "Linux", true, cm.Id, cm.State, cm.Stage);
+            order.Insert(0, id);
         }
         if (devices is not null)
         {
@@ -769,7 +896,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         }
         foreach (var id in order)
         {
-            var (name, isPaired, online, seen, password, platform) = wanted[id];
+            var (name, isPaired, online, seen, password, platform, isCloud, cloudMachineId, cloudState, cloudStage) = wanted[id];
             if (!_states.TryGetValue(id, out var state))
             {
                 _states[id] = state = new HostState(new RemoteHost(id, name, HostLink.Offline, isPaired));
@@ -779,6 +906,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
             state.Host.IsPaired = isPaired;
             state.Host.LastSeen = seen;
             state.Host.Platform = platform ?? state.Host.Platform;
+            state.Host.IsCloud = isCloud;
+            state.Host.CloudMachineId = cloudMachineId;
+            state.Host.CloudState = cloudState;
+            state.Host.CloudStage = cloudStage;
             // What the service says, while it says anything: password access only means something before pairing.
             if (devices is not null) state.Host.AcceptsPassword = !isPaired && online && password;
             if (devices is not null) state.AccountOnline = online;
@@ -795,6 +926,9 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         Hosts.Clear();
         _states.Clear();
         OtherDevices.Clear();
+        _cloudEnabled = false;
+        _cloudMachine = null;
+        CloudChanged?.Invoke();
     }
 
     // How the row says the computer is reached: a live connection counts; before pairing, what the service says.
@@ -817,6 +951,11 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
     private void Sync(HostState state)
     {
         var hostId = state.Host.Id;
+        if (!state.Host.IsPaired && _connections.Hosts.Find(hostId) is not null)
+        {
+            state.Host.IsPaired = true;
+            state.Host.AcceptsPassword = false;
+        }
         UpdateLink(state);
         var client = _connections.ClientOf(hostId);
         if (client is null)

@@ -37,6 +37,9 @@ public sealed class ConversationTimeline
     /// <summary>The number of the last update applied (or of the snapshot).</summary>
     public long Sequence { get; private set; }
 
+    /// <summary>Wire protocol version reported by the last applied snapshot (1 for older hosts, 2 for ACP 2.0).</summary>
+    public int ProtocolVersion { get; private set; } = AcpProtocolVersions.V1;
+
     /// <summary>A snapshot was applied and no gap was seen since: updates apply.</summary>
     public bool HasSnapshot { get; private set; }
 
@@ -48,13 +51,16 @@ public sealed class ConversationTimeline
     {
         var target = _target;
         Sequence = snapshot.Sequence;
+        ProtocolVersion = snapshot.ProtocolVersion >= AcpProtocolVersions.V2 ? AcpProtocolVersions.V2 : AcpProtocolVersions.V1;
         HasSnapshot = true;
         target.State = StateOf(snapshot.State);
         target.StatusDetail = NullIfEmpty(snapshot.StatusDetail);
         target.ErrorText = NullIfEmpty(snapshot.ErrorText);
         target.AgentName = snapshot.AgentName;
         target.HasEarlier = snapshot.HasEarlier;
-        target.QueuedCount = snapshot.QueuedCount;
+        target.QueuedCount = snapshot.QueuedPrompts is { } snapQueued ? snapQueued.Count : snapshot.QueuedCount;
+        if (snapshot.QueuedPrompts is { } initialQueued) ApplyQueuedPrompts(target.QueuedPrompts, initialQueued);
+        else if (target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
         ApplyComposer(target.Composer, snapshot.Composer);
         var known = target.Entries.GroupBy(entry => entry.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
         Sync(target.Entries, [.. snapshot.Entries.Select(message => Upsert(known.GetValueOrDefault(message.Id), message))]);
@@ -117,6 +123,22 @@ public sealed class ConversationTimeline
             if (after >= 0) entries.Insert(after + 1, created);
             else entries.Add(created);
         }
+        if (update.BlockDeltas is { Count: > 0 } deltas)
+        {
+            for (var i = 0; i < deltas.Count; i++)
+            {
+                var delta = deltas[i];
+                if (string.IsNullOrEmpty(delta.EntryId)) continue;
+                var idx = IndexOf(entries, delta.EntryId);
+                if (idx < 0 || entries[idx] is not ConversationAssistantEntry assistant)
+                {
+                    // Delta arrived for an entry this device does not have -> request a fresh snapshot.
+                    Reset();
+                    return ConversationUpdateResult.Gap;
+                }
+                assistant.ApplyBlockDelta(delta);
+            }
+        }
         if (update.State is { } state)
         {
             var next = StateOf(state);
@@ -127,7 +149,16 @@ public sealed class ConversationTimeline
         }
         if (update.StatusDetail is not null) target.StatusDetail = NullIfEmpty(update.StatusDetail);
         if (update.ErrorText is not null) target.ErrorText = NullIfEmpty(update.ErrorText);
-        if (update.QueuedCount is { } queued) target.QueuedCount = queued;
+        if (update.QueuedPrompts is { } queuedPrompts)
+        {
+            ApplyQueuedPrompts(target.QueuedPrompts, queuedPrompts);
+            target.QueuedCount = queuedPrompts.Count;
+        }
+        else if (update.QueuedCount is { } queued)
+        {
+            target.QueuedCount = queued;
+            if (queued == 0 && target.QueuedPrompts.Count > 0) target.QueuedPrompts.Clear();
+        }
         if (update.Composer is { } composer) ApplyComposer(target.Composer, composer);
         if (update.Tasks is { } tasks)
         {
@@ -224,7 +255,14 @@ public sealed class ConversationTimeline
                 if (!entry.Notes.SequenceEqual(notes)) entry.Notes = notes;
                 var tools = entry.Tools.ToDictionary(tool => tool.Id, StringComparer.Ordinal);
                 Sync(entry.Tools, [.. (message.Tools ?? []).DistinctBy(tool => tool.Id).Select(tool => Fill(tools.GetValueOrDefault(tool.Id) ?? new ConversationTool(tool.Id), tool))]);
-                entry.SyncWorkArea();
+                if (message.Blocks is { Count: > 0 } v2Blocks)
+                {
+                    entry.SyncFromV2Blocks(v2Blocks);
+                }
+                else
+                {
+                    entry.SyncWorkArea();
+                }
                 return entry;
             }
         }
@@ -285,6 +323,36 @@ public sealed class ConversationTimeline
             var blockedBy = msg.BlockedBy ?? [];
             if (!task.BlockedBy.SequenceEqual(blockedBy)) task.BlockedBy = [.. blockedBy];
             next.Add(task);
+        }
+        Sync(target, next);
+    }
+
+    private static void ApplyQueuedPrompts(ObservableCollection<ConversationQueuedPrompt> target, IReadOnlyList<AcpQueuedPromptMessage> incoming)
+    {
+        if (incoming.Count == 0)
+        {
+            if (target.Count > 0) target.Clear();
+            return;
+        }
+        var known = target.GroupBy(q => q.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var next = new List<ConversationQueuedPrompt>(incoming.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            var msg = incoming[i];
+            var id = string.IsNullOrWhiteSpace(msg.Id) ? $"q{i + 1}" : msg.Id;
+            if (!seen.Add(id)) continue;
+            var item = known.GetValueOrDefault(id) ?? new ConversationQueuedPrompt(id);
+            item.Text = msg.Text ?? "";
+            var attachments = msg.Attachments ?? [];
+            if (!item.Attachments.SequenceEqual(attachments)) item.Attachments = [.. attachments];
+            next.Add(item);
+        }
+        for (var i = 0; i < next.Count; i++)
+        {
+            next[i].Position = i + 1;
+            next[i].CanMoveUp = i > 0;
+            next[i].CanMoveDown = i < next.Count - 1;
         }
         Sync(target, next);
     }

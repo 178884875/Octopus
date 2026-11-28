@@ -49,7 +49,11 @@ public partial class HostsPage : Page, IClosablePage
         MobileHost.Foregrounded += OnForegrounded;
         if (!MobileHost.IsBackgrounded)
         {
-            _ = _viewModel.RefreshAsync();
+            // Defer workspace refresh past back-navigation frame 1 so popping back to HostsPage stays smooth.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_attached && !MobileHost.IsBackgrounded) _ = _viewModel.RefreshAsync();
+            }, DispatcherPriority.Background);
             _refresh.Start();
         }
     }
@@ -61,6 +65,22 @@ public partial class HostsPage : Page, IClosablePage
         MobileHost.Backgrounded -= OnBackgrounded;
         MobileHost.Foregrounded -= OnForegrounded;
         _refresh.Stop();
+    }
+
+    /// <summary>Called when a Pop transition finishes revealing this root page: refreshes hosts without stalling the slide.</summary>
+    internal void OnRevealed()
+    {
+        if (!_attached || !IsVisible || MobileHost.IsBackgrounded) return;
+        _ = _viewModel.RefreshAsync();
+        _refresh.Start();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property != IsVisibleProperty || !_attached) return;
+        if (IsVisible && !MobileHost.IsBackgrounded) _refresh.Start();
+        else _refresh.Stop();
     }
 
     public void OnClosed()

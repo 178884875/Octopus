@@ -13,6 +13,7 @@ using TKCode.Arc.DesignTokens;
 using TKCode.Arc.Fonts;
 using TKCode.Arc.Localization;
 using TKCode.Arc.Mobile;
+using TKCode.Arc.Themes.Corners;
 
 namespace Octopus.Mobile;
 
@@ -41,6 +42,14 @@ public static class MobileHost
     /// conversation attachments; tests put their own file here. Null when nothing was chosen.
     /// </summary>
     public static Func<Avalonia.Controls.TopLevel?, Task<Terminals.PickedImage?>> PickFile { get; set; } = Terminals.ImagePicking.PickFileWithStorageAsync;
+
+    /// <summary>
+    /// Saves or exports a downloaded remote file (given its local temporary path, original file name, and MIME type)
+    /// to a user-visible destination. Platform heads override this (Android MediaStore Downloads, iOS Share Sheet,
+    /// Desktop Save picker); tests substitute their own sink.
+    /// </summary>
+    public static Func<Avalonia.Controls.TopLevel?, string, string, string, CancellationToken, Task<Files.SavedFileResult>> SaveDownloadedFile { get; set; }
+        = Files.FileDownloading.SaveWithStorageAsync;
 
     /// <summary>
     /// Opens the platform's native QR code scanner and returns the decoded text, or null when cancelled.
@@ -204,13 +213,18 @@ public static class MobileSetup
     private static extern ArcThemeAsset CreateCopyButtonThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
 
-    /// <summary>Fonts, Arc's touch controls, selectively registered Arc components, and the app's own text.</summary>
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "SkeletonTheme")]
+    private static extern ArcThemeAsset CreateSkeletonThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
+
+    /// <summary>Fonts, Arc's touch controls, selectively registered Arc components, saved theme, and the app's own text.</summary>
     public static AppBuilder UseOctopusMobile(this AppBuilder builder) =>
         builder.WithInterFont()
                .WithArcFonts()
                .UseArc(arc => arc
                    .UseLanguages(InitialLanguage, [LanguageTags.ZhCN, LanguageTags.EnUS])
                    .UseArcMobile()
+                   .UseArcCorners()
                    .UsePackage("TKCode.Arc.Mobile.SharedControls", static p => p
                        .AddTokens([
                            AlertTokens.Descriptor,
@@ -218,15 +232,18 @@ public static class MobileSetup
                            EmptyStateTokens.Descriptor,
                            CopyButtonTokens.Descriptor,
                            ButtonTokens.Descriptor,
+                           SkeletonTokens.Descriptor,
                        ])
                        .AddThemes([
                            CreateAlertThemeAsset(null),
                            CreateBadgeThemeAsset(null),
                            CreateEmptyStateThemeAsset(null),
                            CreateCopyButtonThemeAsset(null),
+                           CreateSkeletonThemeAsset(null),
                        ]))
                    // The app's own package: its text (Localization/).
-                   .UsePackage("Octopus.Mobile", static p => TKCode.Arc.Generated.OctopusMobile.ArcGeneratedAssets.AddTo(p)));
+                   .UsePackage("Octopus.Mobile", static p => TKCode.Arc.Generated.OctopusMobile.ArcGeneratedAssets.AddTo(p))
+                   .WithTheme(MobilePreferences.Current.ApplyStartupTheme));
 
     /// <summary>Simplified Chinese on a Chinese system, English anywhere else.</summary>
     private static LanguageTag InitialLanguage =>

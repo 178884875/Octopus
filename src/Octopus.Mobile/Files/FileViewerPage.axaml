@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:common="using:Octopus.Mobile.Common"
@@ -8,6 +9,10 @@
            x:Class="Octopus.Mobile.Files.FileViewerPage"
            x:DataType="vm:FileViewerViewModel"
            IsScrollable="False">
+    <arcm:Page.Styles>
+        <shell:MobileMarkdownStyles />
+        <shell:MobileFileStyles />
+    </arcm:Page.Styles>
     <arcm:Page.Resources>
         <StreamGeometry x:Key="WrapGlyph">M3 6h18 M3 12h15a3 3 0 1 1 0 6h-4 M16 16l-2 2 2 2 M3 18h7</StreamGeometry>
         <StreamGeometry x:Key="EyeGlyph">M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z</StreamGeometry>
@@ -33,115 +38,136 @@
                                      Command="{Binding ToggleWrapCommand}"
                                      IsVisible="{Binding ShowWrapButton}"
                                      AutomationProperties.Name="{l:MobileLangResource WrapLines}" />
+                    <arcm:IconButton Name="DownloadButton"
+                                     Variant="Plain"
+                                     Icon="{x:Static arc:ArcIcons.Download}"
+                                     Command="{Binding DownloadCommand}"
+                                     IsEnabled="{Binding CanDownload}"
+                                     AutomationProperties.Name="{l:MobileLangResource FileDownload}" />
                 </StackPanel>
             </arcm:Navbar.Trailing>
         </arcm:Navbar>
     </arcm:Page.Header>
 
-    <Grid RowDefinitions="Auto,*,Auto">
-        <!-- Where the file lives, read-only, and its line count or image dimensions once read. -->
-        <Border Classes="strip" Grid.Row="0" Padding="14,5">
-            <TextBlock Name="SubtitleText" Classes="secondary" Text="{Binding Subtitle}" />
-        </Border>
+    <Panel>
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
+            <!-- Where the file lives, read-only, and its line count or image dimensions once read. -->
+            <Border Classes="strip" Grid.Row="0" Padding="14,5">
+                <TextBlock Name="SubtitleText" Classes="secondary" Text="{Binding Subtitle}" />
+            </Border>
 
-        <Panel Grid.Row="1">
-            <!-- Image preview: fit-to-screen or zoomed with two-axis pan + floating zoom bar. -->
-            <Grid Name="ImagePreviewHost" IsVisible="{Binding ShowImage}" RowDefinitions="*,Auto">
-                <Panel Grid.Row="0" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
-                    <Image Name="ImagePreviewFit"
-                           Source="{Binding ImageBitmap}"
-                           Stretch="Uniform"
-                           Margin="12"
-                           IsVisible="{Binding ShowImageFit}" />
-                    <ScrollViewer Name="ImagePreviewScroll"
-                                  HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Auto"
-                                  IsVisible="{Binding ShowImageZoomed}">
-                        <Image Name="ImagePreviewZoomed"
-                               Source="{Binding ImageBitmap}"
-                               Width="{Binding DisplayImageWidth}"
-                               Height="{Binding DisplayImageHeight}"
-                               Stretch="Uniform"
-                               Margin="12"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center" />
-                    </ScrollViewer>
-                </Panel>
-                <Border Grid.Row="1" Classes="bar" Padding="12,8">
-                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <arcm:Button Name="ZoomOutButton"
+            <Panel Grid.Row="1">
+                <!-- Image preview: pinch-to-zoom, double-tap zoom, pan when zoomed, and quick zoom bar. -->
+                <Grid Name="ImagePreviewHost" IsVisible="{Binding ShowImage}" RowDefinitions="*,Auto">
+                    <vm:MobileImageCanvas Name="ImageCanvas"
+                                          Grid.Row="0"
+                                          Source="{Binding ImageBitmap}"
+                                          Viewport="{Binding ImageViewport}"
+                                          Ground="{arc:ArcDesignTokenResource SurfaceMuted}" />
+                    <Border Grid.Row="1" Classes="bar" Padding="12,8">
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <arcm:Button Name="ZoomOutButton"
+                                         Variant="Tinted"
+                                         Content="−"
+                                         Command="{Binding ZoomOutCommand}"
+                                         IsEnabled="{Binding CanZoomOut}"
+                                         AutomationProperties.Name="{l:MobileLangResource FileImageZoomOut}" />
+                            <arcm:Button Name="ZoomFitButton"
+                                         Variant="Tinted"
+                                         Content="{Binding ZoomLabel}"
+                                         Command="{Binding ResetZoomCommand}"
+                                         AutomationProperties.Name="{l:MobileLangResource FileImageZoomFit}" />
+                            <arcm:Button Name="ZoomInButton"
+                                         Variant="Tinted"
+                                         Content="+"
+                                         Command="{Binding ZoomInCommand}"
+                                         IsEnabled="{Binding CanZoomIn}"
+                                         AutomationProperties.Name="{l:MobileLangResource FileImageZoomIn}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Rendered Markdown preview for .md files with clickable links and tables. -->
+                <ScrollViewer Name="MarkdownPreviewScroll"
+                              IsVisible="{Binding ShowMarkdownPreview}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <common:MobileMarkdownView Name="MarkdownPreview"
+                                               Margin="16,12,16,24"
+                                               Markdown="{Binding MarkdownText}"
+                                               LinkTargetCommand="{Binding OpenLinkCommand}" />
+                </ScrollViewer>
+
+                <!-- Virtualized line list so multi-thousand-line files stay responsive on the phone. -->
+                <ListBox Name="CodeLines"
+                         Classes="codeList"
+                         ItemsSource="{Binding Lines}"
+                         IsVisible="{Binding ShowCodeLines}"
+                         ScrollViewer.HorizontalScrollBarVisibility="{Binding HorizontalScroll}"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:FileLine">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="10,1">
+                                <TextBlock Classes="codeNum"
+                                           Width="{Binding $parent[ListBox].((vm:FileViewerViewModel)DataContext).NumberWidth}"
+                                           Text="{Binding Number}" />
+                                <TextBlock Grid.Column="1"
+                                           Classes="codeText"
+                                           Text="{Binding Text}"
+                                           TextWrapping="{Binding $parent[ListBox].((vm:FileViewerViewModel)DataContext).Wrapping}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <common:MobileLoadingView Name="LoadingView"
+                                          Variant="Code"
+                                          Label="{l:MobileLangResource LoadingFile}"
+                                          IsVisible="{Binding IsLoading}" />
+
+                <Border Name="MessageCard" Classes="emptyCard" Margin="20" VerticalAlignment="Center" IsVisible="{Binding HasMessage}">
+                    <StackPanel Spacing="12" HorizontalAlignment="Center">
+                        <TextBlock Name="MessageText" Classes="secondary" Text="{Binding Message}"
+                                   TextWrapping="Wrap" TextAlignment="Center" />
+                        <arcm:Button Name="MessageDownloadButton"
                                      Variant="Tinted"
-                                     Content="−"
-                                     Command="{Binding ZoomOutCommand}"
-                                     IsEnabled="{Binding CanZoomOut}"
-                                     AutomationProperties.Name="{l:MobileLangResource FileImageZoomOut}" />
-                        <arcm:Button Name="ZoomFitButton"
-                                     Variant="Tinted"
-                                     Content="{Binding ZoomLabel}"
-                                     Command="{Binding ResetZoomCommand}"
-                                     AutomationProperties.Name="{l:MobileLangResource FileImageZoomFit}" />
-                        <arcm:Button Name="ZoomInButton"
-                                     Variant="Tinted"
-                                     Content="+"
-                                     Command="{Binding ZoomInCommand}"
-                                     IsEnabled="{Binding CanZoomIn}"
-                                     AutomationProperties.Name="{l:MobileLangResource FileImageZoomIn}" />
+                                     HorizontalAlignment="Center"
+                                     Content="{l:MobileLangResource FileDownloadButton}"
+                                     Command="{Binding DownloadCommand}"
+                                     IsEnabled="{Binding CanDownload}"
+                                     IsVisible="{Binding ShowMessageDownloadButton}" />
                     </StackPanel>
                 </Border>
-            </Grid>
+            </Panel>
 
-            <!-- Rendered Markdown preview for .md files with clickable links and tables. -->
-            <ScrollViewer Name="MarkdownPreviewScroll"
-                          IsVisible="{Binding ShowMarkdownPreview}"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled">
-                <common:MobileMarkdownView Name="MarkdownPreview"
-                                           Margin="16,12,16,24"
-                                           Markdown="{Binding MarkdownText}"
-                                           LinkTargetCommand="{Binding OpenLinkCommand}" />
-            </ScrollViewer>
-
-            <!-- Virtualized line list so multi-thousand-line files stay responsive on the phone. -->
-            <ListBox Name="CodeLines"
-                     Classes="codeList"
-                     ItemsSource="{Binding Lines}"
-                     IsVisible="{Binding ShowCodeLines}"
-                     ScrollViewer.HorizontalScrollBarVisibility="{Binding HorizontalScroll}"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto">
-                <ListBox.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <VirtualizingStackPanel />
-                    </ItemsPanelTemplate>
-                </ListBox.ItemsPanel>
-                <ListBox.ItemTemplate>
-                    <DataTemplate x:DataType="vm:FileLine">
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="10,1">
-                            <TextBlock Classes="codeNum"
-                                       Width="{Binding $parent[ListBox].((vm:FileViewerViewModel)DataContext).NumberWidth}"
-                                       Text="{Binding Number}" />
-                            <TextBlock Grid.Column="1"
-                                       Classes="codeText"
-                                       Text="{Binding Text}"
-                                       TextWrapping="{Binding $parent[ListBox].((vm:FileViewerViewModel)DataContext).Wrapping}" />
-                        </Grid>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-
-            <common:MobileLoadingView Name="LoadingView"
-                                      Variant="Code"
-                                      Label="{l:MobileLangResource LoadingFile}"
-                                      IsVisible="{Binding IsLoading}" />
-
-            <Border Name="MessageCard" Classes="emptyCard" Margin="20" VerticalAlignment="Center" IsVisible="{Binding HasMessage}">
-                <TextBlock Name="MessageText" Classes="secondary" Text="{Binding Message}"
-                           TextWrapping="Wrap" TextAlignment="Center" />
+            <Border Name="DownloadBar" Grid.Row="2" Classes="strip" Padding="14,8" IsVisible="{Binding IsDownloading}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <arc:ArcSpinner Grid.Column="0" VerticalAlignment="Center" />
+                    <TextBlock Name="DownloadingText"
+                               Grid.Column="1"
+                               Classes="secondary"
+                               Text="{Binding DownloadingLabel}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <arcm:Button Name="CancelDownloadButton"
+                                 Grid.Column="2"
+                                 Variant="Plain"
+                                 Content="{l:MobileLangResource Cancel}"
+                                 Command="{Binding CancelDownloadCommand}" />
+                </Grid>
             </Border>
-        </Panel>
 
-        <Border Name="CappedBanner" Grid.Row="2" Classes="strip" Padding="14,6" IsVisible="{Binding IsCapped}">
-            <TextBlock Name="CappedText" Classes="muted" Text="{Binding CappedText}"
-                       TextWrapping="Wrap" HorizontalAlignment="Center" />
-        </Border>
-    </Grid>
+            <Border Name="CappedBanner" Grid.Row="3" Classes="strip" Padding="14,6" IsVisible="{Binding IsCapped}">
+                <TextBlock Name="CappedText" Classes="muted" Text="{Binding CappedText}"
+                           TextWrapping="Wrap" HorizontalAlignment="Center" />
+            </Border>
+        </Grid>
+
+        <arcm:Toast Name="ViewerToast" />
+    </Panel>
 </arcm:Page>

@@ -143,6 +143,48 @@ public partial interface IRemoteWorkspace
     /// <summary>Moves a project into a group, or out of any group when <paramref name="groupId"/> is null.</summary>
     Task SetProjectGroupAsync(RemoteProject project, string? groupId, CancellationToken cancellationToken = default) =>
         throw new IOException("Project groups are not supported by this host.");
+
+    // ---- Octopus Cloud (design/cloud/01 §8.3, §15) ----
+
+    /// <summary>True when the signed-in server has Octopus Cloud enabled.</summary>
+    bool IsCloudEnabled => false;
+
+    /// <summary>Latest known snapshot of the account's primary Octopus Cloud machine, if provisioned.</summary>
+    MobileCloudMachine? CloudMachine => null;
+
+    /// <summary>Raised on the UI thread whenever <see cref="IsCloudEnabled"/> or <see cref="CloudMachine"/> changes.</summary>
+    event Action? CloudChanged
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>Provisions a free Octopus Cloud computer for the signed-in account and tracks it until online.</summary>
+    Task<MobileCloudMachine?> ProvisionCloudAsync(string? name = null, CancellationToken cancellationToken = default) =>
+        throw new IOException("Octopus Cloud is not available on this server.");
+
+    /// <summary>Wakes a hibernated Octopus Cloud host, connects via account trust, and returns the ready host.</summary>
+    Task<RemoteHost?> WakeCloudAsync(RemoteHost? host = null, CancellationToken cancellationToken = default) =>
+        throw new IOException("Octopus Cloud is not available on this server.");
+
+    /// <summary>Hibernates a running Octopus Cloud machine.</summary>
+    Task StopCloudAsync(string machineId, CancellationToken cancellationToken = default) =>
+        throw new IOException("Octopus Cloud is not available on this server.");
+
+    /// <summary>Connects to an online Octopus Cloud host of the same account without requiring manual pairing.</summary>
+    Task<RemoteHost?> ConnectCloudHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        throw new IOException("Octopus Cloud is not available on this server.");
+
+    /// <summary>Creates a short-lived private preview URL for a listening port inside a running Octopus Cloud machine.</summary>
+    Task<MobileCloudPreview?> CreateCloudPreviewAsync(string machineId, int port, CancellationToken cancellationToken = default) =>
+        throw new IOException("Octopus Cloud is not available on this server.");
+
+    /// <summary>
+    /// Resolves the default CoWork provider and its model list when launching <paramref name="agentId"/> on an
+    /// Octopus Cloud host. Returns null for non-Cloud hosts or when CoWork is not bound.
+    /// </summary>
+    Task<MobileCloudProviderOption?> GetCloudCoWorkProviderAsync(RemoteHost host, string agentId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<MobileCloudProviderOption?>(null);
 }
 
 public enum PairingOutcome

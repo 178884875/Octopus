@@ -13,8 +13,17 @@ public partial class FileViewerPage : Page, IClosablePage
         _viewModel = viewModel;
         InitializeComponent();
         DataContext = viewModel;
+        viewModel.TopLevelProvider = () => Avalonia.Controls.TopLevel.GetTopLevel(this);
+        viewModel.ToastRequested += OnToastRequested;
         _ = viewModel.LoadAsync();
     }
 
-    public void OnClosed() => _viewModel.Dispose();
+    private void OnToastRequested(string message) => ViewerToast.Show(message);
+
+    public void OnClosed()
+    {
+        _viewModel.ToastRequested -= OnToastRequested;
+        _viewModel.TopLevelProvider = null;
+        _viewModel.Dispose();
+    }
 }

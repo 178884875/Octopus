@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:l="using:Octopus.Mobile.Localization"
@@ -27,10 +28,15 @@
         <StreamGeometry x:Key="KeyboardGlyph">M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z M6 10h.01 M10 10h.01 M14 10h.01 M18 10h.01 M7 14h10</StreamGeometry>
         <StreamGeometry x:Key="CloseGlyph">M18 6L6 18 M6 6l12 12</StreamGeometry>
         <StreamGeometry x:Key="SendUpGlyph">M12 19V5 M5 12l7-7 7 7</StreamGeometry>
+        <StreamGeometry x:Key="ArrowDownGlyph">M12 5v14 M19 12l-7 7-7-7</StreamGeometry>
         <StreamGeometry x:Key="ZapGlyph">M13 2L3 14h9l-1 8 10-12h-9l1-8z</StreamGeometry>
+        <StreamGeometry x:Key="ClockGlyph">M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2</StreamGeometry>
+        <StreamGeometry x:Key="TrashGlyph">M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6</StreamGeometry>
+        <StreamGeometry x:Key="EditGlyph">M12 20h9 M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z</StreamGeometry>
     </arcm:Page.Resources>
 
     <arcm:Page.Styles>
+        <shell:MobileMarkdownStyles />
         <!-- Right-aligned user message bubble and its attachment chips. -->
         <Style Selector="Border.userBubble">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Accent}" />
@@ -344,7 +350,7 @@
             <Setter Property="Padding" Value="10,4" />
         </Style>
 
-        <!-- Staged composer attachment chips (images & files) and Send Now pill. -->
+        <!-- Staged composer attachment chips (images & files) and docked queued prompts management tray. -->
         <Style Selector="Border.pendingAttachChip">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
@@ -352,14 +358,48 @@
             <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Padding" Value="8,4" />
         </Style>
-        <Style Selector="Button.sendNowBtn">
+        <Style Selector="Border.queueTray">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+        </Style>
+        <Style Selector="Border.queueRow">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="10,8" />
+        </Style>
+        <Style Selector="Border.queueIndex">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Border.queueIndex.next">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="Border.queueIndex TextBlock">
+            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.queueIndex.next TextBlock">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="Button.queueChipBtn">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="MinHeight" Value="36" />
-            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinHeight" Value="28" />
             <Setter Property="Template">
                 <ControlTemplate>
                     <Border Background="{TemplateBinding Background}"
@@ -374,8 +414,56 @@
                 </ControlTemplate>
             </Setter>
         </Style>
-        <Style Selector="Button.sendNowBtn:pressed">
-            <Setter Property="Opacity" Value="0.72" />
+        <Style Selector="Button.queueChipBtn:pressed">
+            <Setter Property="Opacity" Value="0.7" />
+        </Style>
+        <Style Selector="Button.queueSendNowBtn">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.queueSendNowBtn:pressed">
+            <Setter Property="Opacity" Value="0.7" />
+        </Style>
+        <Style Selector="Button.queueDangerBtn">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.queueDangerBtn:pressed">
+            <Setter Property="Opacity" Value="0.7" />
         </Style>
 
         <!-- Docked collapsible workflow task list tray above the composer (Scheme A). -->
@@ -668,7 +756,7 @@
         The composer sits inside the page content (not Page.Footer) so AvoidKeyboard shrinks the timeline and keeps the
         composer directly above the keyboard, matching TerminalPage.axaml (K-A).
     -->
-    <Grid RowDefinitions="*,Auto,Auto">
+    <Grid RowDefinitions="*,Auto,Auto,Auto">
         <!-- Timeline: pinned to the bottom until the person scrolls up. -->
         <ScrollViewer Name="TimelineScroll"
                       Grid.Row="0"
@@ -696,7 +784,14 @@
                            Text="{l:MobileLangResource ConversationEarlier}"
                            HorizontalAlignment="Center"
                            TextAlignment="Center"
-                           IsVisible="{Binding HasEarlier}" />
+                           IsVisible="{Binding ShowEarlierServerNotice}" />
+
+                <arcm:Button Name="LoadEarlierVisibleButton"
+                             Variant="Tinted"
+                             HorizontalAlignment="Center"
+                             Content="{Binding LoadEarlierVisibleText}"
+                             Command="{Binding LoadEarlierVisibleCommand}"
+                             IsVisible="{Binding HasHiddenEarlier}" />
 
                 <Border Name="ErrorBanner" Classes="alertCard danger" IsVisible="{Binding HasError}">
                     <StackPanel Spacing="8">
@@ -712,10 +807,12 @@
                     </StackPanel>
                 </Border>
 
-                <common:MobileLoadingView Name="LoadingView"
-                                          Variant="Conversation"
-                                          Label="{Binding StatusText}"
-                                          IsVisible="{Binding ShowInitialLoading}" />
+                <common:SessionLoadingView Name="LoadingView"
+                                           Mode="Conversation"
+                                           StatusText="{Binding LoadingHeadline}"
+                                           LocationText="{Binding Location}"
+                                           RetryCommand="{Binding ReloadCommand}"
+                                           IsVisible="{Binding ShowInitialLoading}" />
 
                 <TextBlock Name="EmptyNotice"
                            Classes="muted"
@@ -725,7 +822,7 @@
                            Margin="0,32"
                            IsVisible="{Binding IsEmpty}" />
 
-                <ItemsControl Name="Timeline" ItemsSource="{Binding Entries}">
+                <ItemsControl Name="Timeline" ItemsSource="{Binding DisplayedEntries}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <StackPanel Spacing="14" />
@@ -797,11 +894,121 @@
                             </StackPanel>
                         </DataTemplate>
 
-                        <!-- Assistant turn (Scheme C): One unified zero-card pure-text Work Area + clean Markdown body. -->
+                        <!-- Assistant turn: ACP 2.0 chronological interleaved segments (or seamless 1.x fallback). -->
                         <DataTemplate DataType="ws:ConversationAssistantEntry">
                             <StackPanel Spacing="8">
-                                <!-- Single Unified Pure-Text Work Area (collapsed to 1 line on finish; fixed 5-line ticker while running) -->
-                                <StackPanel IsVisible="{Binding HasWorkArea}" Spacing="2">
+                                <!-- ACP 2.0 chronological interleaved block stream (Scheme A) -->
+                                <ItemsControl ItemsSource="{Binding Segments}" IsVisible="{Binding UsesInterleavedSegments}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="8" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.DataTemplates>
+                                        <DataTemplate DataType="ws:ConversationWorkClusterSegment">
+                                            <StackPanel Spacing="2">
+                                                <Button Classes="plainHit"
+                                                        Padding="0,4"
+                                                        IsHitTestVisible="{Binding CanExpand}"
+                                                        Command="{Binding ToggleExpandedCommand}">
+                                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6">
+                                                        <Panel Grid.Column="0" VerticalAlignment="Center" IsVisible="{Binding CanExpand}">
+                                                            <arc:ArcGlyph Data="{StaticResource ChevronRightGlyph}" Size="11"
+                                                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                          IsVisible="{Binding !IsExpanded}" />
+                                                            <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}" Size="11"
+                                                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                          IsVisible="{Binding IsExpanded}" />
+                                                        </Panel>
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding HeaderTitle}"
+                                                                   FontSize="12.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                   VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="2"
+                                                                   IsVisible="{Binding HasHeaderCounts}"
+                                                                   Text="{Binding HeaderCounts}"
+                                                                   Classes="muted"
+                                                                   FontSize="12"
+                                                                   MaxLines="1"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="3"
+                                                                   IsVisible="{Binding HasFailures}"
+                                                                   Text="{Binding HeaderFailedText}"
+                                                                   FontSize="12"
+                                                                   FontWeight="Medium"
+                                                                   Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                                   VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="4"
+                                                                   IsVisible="{Binding HasDuration}"
+                                                                   Text="{Binding Duration}"
+                                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                   FontSize="11.5"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Button>
+                                                <ContentControl Content="{Binding LiveTicker}" />
+                                                <Border IsVisible="{Binding IsExpanded}"
+                                                        BorderBrush="{arc:ArcDesignTokenResource Border}"
+                                                        BorderThickness="1.5,0,0,0"
+                                                        Margin="5,2,0,2"
+                                                        Padding="10,1,0,1">
+                                                    <ItemsControl ItemsSource="{Binding ExpandedSteps}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <StackPanel Spacing="1" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                    </ItemsControl>
+                                                </Border>
+                                            </StackPanel>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ws:ConversationMarkdownSegment">
+                                            <common:MobileMarkdownView Markdown="{Binding Text}"
+                                                                       IsStreaming="{Binding IsStreaming}"
+                                                                       LinkTargetCommand="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}"
+                                                                       IsVisible="{Binding HasText}" />
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ws:ConversationImageSegment">
+                                            <Button Classes="plainHit"
+                                                    HorizontalAlignment="Left"
+                                                    IsEnabled="{Binding HasFilePath}"
+                                                    Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenFileCommand}"
+                                                    CommandParameter="{Binding FilePath}">
+                                                <Border Classes="attachChip">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <arc:ArcSpinner Width="11" Height="11" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding DisplayLabel}"
+                                                                   FontSize="12"
+                                                                   Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                   MaxLines="1"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </Button>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ws:ConversationNoticeSegment">
+                                            <Border BorderThickness="2,0,0,0"
+                                                    BorderBrush="{arc:ArcDesignTokenResource Border}"
+                                                    Padding="10,2,0,2">
+                                                <TextBlock Text="{Binding Text}"
+                                                           Classes="muted"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.DataTemplates>
+                                </ItemsControl>
+
+                                <!-- Legacy 1.x Single Unified Pure-Text Work Area (for older 1.x hosts without Blocks) -->
+                                <StackPanel IsVisible="{Binding ShowLegacyWorkArea}" Spacing="2">
                                     <Button Classes="plainHit"
                                             Padding="0,4"
                                             IsHitTestVisible="{Binding CanExpandWork}"
@@ -866,12 +1073,12 @@
                                     </Border>
                                 </StackPanel>
 
-                                <!-- Rich NativeAOT-safe Markdown body (tables, inline code/links, images, code blocks) below the unified work area. -->
+                                <!-- Legacy 1.x Markdown body (for older 1.x hosts without Blocks). -->
                                 <common:MobileMarkdownView Name="AssistantMarkdown"
                                                            Markdown="{Binding Text}"
                                                            IsStreaming="{Binding IsStreaming}"
                                                            LinkTargetCommand="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}"
-                                                           IsVisible="{Binding HasText}" />
+                                                           IsVisible="{Binding ShowLegacyText}" />
 
                                 <!-- Reassuring live loading status & rotating i18n whimsical phrases at the bottom while working. -->
                                 <Border IsVisible="{Binding ShowLiveStatus}"
@@ -1205,8 +1412,195 @@
             </StackPanel>
         </Border>
 
-        <!-- Bottom composer: option chips + queued badge, prompt field, stop & send buttons. -->
-        <Border Name="ComposerBar" Grid.Row="2" Classes="bar" Padding="10,8">
+        <!-- Docked queued prompts tray above the composer: shows count + preview when collapsed, expands for full management. -->
+        <Border Name="QueuedPromptsTray" Grid.Row="2" Classes="queueTray" IsVisible="{Binding HasQueued}">
+            <StackPanel Spacing="0">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="12,6,10,6">
+                    <Button Name="QueueToggle"
+                            Grid.Column="0"
+                            Classes="plainHit"
+                            Padding="0,2"
+                            Command="{Binding ToggleQueueExpandedCommand}"
+                            AutomationProperties.Name="{l:MobileLangResource ConversationQueueToggle}">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="7">
+                            <arc:ArcGlyph Grid.Column="0"
+                                          Data="{StaticResource ClockGlyph}"
+                                          Size="13"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                          VerticalAlignment="Center" />
+                            <TextBlock Name="QueuedText"
+                                       Grid.Column="1"
+                                       Text="{Binding QueuedText}"
+                                       FontSize="12.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding FirstQueuedPreview}"
+                                       IsVisible="{Binding ShowCollapsedQueuePreview}"
+                                       Classes="muted"
+                                       FontSize="12"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <Panel Grid.Column="3" Width="14" Height="14" VerticalAlignment="Center">
+                                <arc:ArcGlyph Data="{StaticResource ChevronUpGlyph}" Size="12"
+                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                              IsVisible="{Binding !IsQueueExpanded}" />
+                                <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}" Size="12"
+                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                              IsVisible="{Binding IsQueueExpanded}" />
+                            </Panel>
+                        </Grid>
+                    </Button>
+                    <Button Name="ClearQueueButton"
+                            Grid.Column="1"
+                            Classes="queueChipBtn"
+                            IsVisible="{Binding HasQueuedDetails}"
+                            Command="{Binding ClearQueuedCommand}"
+                            AutomationProperties.Name="{l:MobileLangResource ConversationQueueClear}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <arc:ArcGlyph Data="{StaticResource TrashGlyph}" Size="11"
+                                          Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                          VerticalAlignment="Center" />
+                            <TextBlock Text="{l:MobileLangResource ConversationQueueClear}"
+                                       FontSize="11.5"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <Border Name="QueuedPromptsBody"
+                        IsVisible="{Binding IsQueueExpanded}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="0,1,0,0">
+                    <StackPanel Spacing="0">
+                        <TextBlock Name="QueueLegacyHint"
+                                   IsVisible="{Binding ShowQueueLegacyHint}"
+                                   Text="{l:MobileLangResource ConversationQueueLegacyHint}"
+                                   Classes="muted"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="12,8" />
+                        <ScrollViewer MaxHeight="220"
+                                      IsVisible="{Binding HasQueuedDetails}"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl Name="QueuedPromptsList" ItemsSource="{Binding QueuedPrompts}" Margin="10,8">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="6" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="ws:ConversationQueuedPrompt">
+                                        <Border Classes="queueRow">
+                                            <StackPanel Spacing="7">
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                    <Border Grid.Column="0"
+                                                            Classes="queueIndex"
+                                                            Classes.next="{Binding IsNext}"
+                                                            VerticalAlignment="Top"
+                                                            Margin="0,1,0,0">
+                                                        <TextBlock Text="{Binding PositionText}" />
+                                                    </Border>
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding PreviewText}"
+                                                               FontSize="13"
+                                                               MaxLines="2"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               TextWrapping="Wrap"
+                                                               VerticalAlignment="Center" />
+                                                    <Border Grid.Column="2"
+                                                            IsVisible="{Binding HasAttachments}"
+                                                            Padding="6,2"
+                                                            CornerRadius="6"
+                                                            Background="{arc:ArcDesignTokenResource Surface}"
+                                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                            BorderThickness="1"
+                                                            VerticalAlignment="Top">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                                            <arc:ArcGlyph Data="{StaticResource ClipGlyph}" Size="11"
+                                                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                          VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding AttachmentCount}"
+                                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                       FontSize="11"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Button Classes="queueSendNowBtn"
+                                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).SendQueuedNowCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{l:MobileLangResource ConversationSendNow}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                            <arc:ArcGlyph Data="{StaticResource ZapGlyph}" Size="11"
+                                                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                          VerticalAlignment="Center" />
+                                                            <TextBlock Text="{l:MobileLangResource ConversationSendNow}"
+                                                                       FontSize="11.5"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Button Classes="queueChipBtn"
+                                                            IsVisible="{Binding CanMoveUp}"
+                                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).MoveQueuedUpCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{l:MobileLangResource ConversationQueueMoveUp}">
+                                                        <arc:ArcGlyph Data="{StaticResource SendUpGlyph}" Size="12"
+                                                                      Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                      VerticalAlignment="Center" />
+                                                    </Button>
+                                                    <Button Classes="queueChipBtn"
+                                                            IsVisible="{Binding CanMoveDown}"
+                                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).MoveQueuedDownCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{l:MobileLangResource ConversationQueueMoveDown}">
+                                                        <arc:ArcGlyph Data="{StaticResource ArrowDownGlyph}" Size="12"
+                                                                      Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                      VerticalAlignment="Center" />
+                                                    </Button>
+                                                    <Button Classes="queueChipBtn"
+                                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).EditQueuedCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{l:MobileLangResource ConversationQueueEdit}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                                            <arc:ArcGlyph Data="{StaticResource EditGlyph}" Size="11"
+                                                                          Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                          VerticalAlignment="Center" />
+                                                            <TextBlock Text="{l:MobileLangResource ConversationQueueEdit}"
+                                                                       FontSize="11.5"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Button Classes="queueDangerBtn"
+                                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).RemoveQueuedCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{l:MobileLangResource ConversationQueueRemove}">
+                                                        <arc:ArcGlyph Data="{StaticResource CloseGlyph}" Size="12"
+                                                                      Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                                      VerticalAlignment="Center" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- Bottom composer: option chips, prompt field, and merged stop/send action button. -->
+        <Border Name="ComposerBar" Grid.Row="3" Classes="bar" Padding="10,8">
             <StackPanel Spacing="8">
                 <ScrollViewer HorizontalScrollBarVisibility="Hidden"
                               VerticalScrollBarVisibility="Disabled"
@@ -1254,9 +1648,6 @@
                                               VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Border Name="QueuedBadge" Classes="pill working" IsVisible="{Binding HasQueued}">
-                            <TextBlock Name="QueuedText" Text="{Binding QueuedText}" />
-                        </Border>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -1360,7 +1751,7 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
                     <!-- Microphone / keyboard: switches the field for the "hold to talk" bar and back. -->
                     <Panel Grid.Column="0" VerticalAlignment="Bottom" IsVisible="{Binding Voice.IsSupported}">
                         <arcm:IconButton Name="VoiceModeButton"
@@ -1410,27 +1801,8 @@
                             AutomationProperties.Name="{l:MobileLangResource VoiceHoldToTalk}">
                         <TextBlock Text="{Binding Voice.HoldText}" />
                     </Border>
-                    <!-- Shown while active + input has content: interrupts the active turn and sends immediately instead of queueing. -->
-                    <Panel Grid.Column="3" VerticalAlignment="Bottom" IsVisible="{Binding !Voice.IsVoiceMode}">
-                        <Button Name="SendNowButton"
-                                Classes="sendNowBtn"
-                                Command="{Binding SendNowCommand}"
-                                IsVisible="{Binding CanSendNow}"
-                                AutomationProperties.Name="{l:MobileLangResource ConversationSendNow}">
-                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <arc:ArcGlyph Data="{StaticResource ZapGlyph}" Size="12"
-                                              Foreground="{arc:ArcDesignTokenResource Accent}"
-                                              VerticalAlignment="Center" />
-                                <TextBlock Text="{l:MobileLangResource ConversationSendNow}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Foreground="{arc:ArcDesignTokenResource Accent}"
-                                           VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </Panel>
                     <!-- Merged right-side primary action: Stop when active & empty; Send (queue when active) when input has text/attachments or idle. -->
-                    <Panel Grid.Column="4" VerticalAlignment="Bottom">
+                    <Panel Grid.Column="3" VerticalAlignment="Bottom">
                         <arcm:IconButton Name="StopButton"
                                          Variant="Tinted"
                                          Icon="{StaticResource StopGlyph}"

@@ -9,6 +9,8 @@ using Octopus.Mobile.Conversations;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Platform;
+using Octopus.Mobile.Projects;
 using Octopus.Mobile.Sessions;
 using Octopus.Mobile.Settings;
 using Octopus.Mobile.Terminals;
@@ -31,7 +33,7 @@ public sealed class MobileShell : ContentControl, INavigator
     private readonly MobileUpdater _updater;
     // The pages above the first one, bottom to top: the stack control only tells that a page left, not which.
     private readonly List<Control> _pages = [];
-    private NavigationStack? _stack;
+    private MobileNavigationStack? _stack;
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
@@ -183,7 +185,7 @@ public sealed class MobileShell : ContentControl, INavigator
     }
 
     /// <summary>The stack of pages.</summary>
-    public NavigationStack? Stack => _stack;
+    public MobileNavigationStack? Stack => _stack;
 
     /// <summary>The page on top of the stack.</summary>
     public Control? Top => _stack?.Top;
@@ -199,22 +201,45 @@ public sealed class MobileShell : ContentControl, INavigator
     public void ShowBotGroup(RemoteBotGroup group, string? threadId = null) =>
         Push(new BotGroupDetailPage(new BotGroupDetailViewModel(group, _workspace, this, threadId)));
 
-    public void ShowSession(RemoteSession session)
+    public void ShowSession(RemoteSession session) => Push(CreateSessionPage(session));
+
+    public void ReplaceSession(RemoteSession session)
+    {
+        if (_stack is null) return;
+        var next = CreateSessionPage(session);
+        if (_stack.Depth <= 1)
+        {
+            Push(next);
+            return;
+        }
+        try
+        {
+            var replaced = _stack.ReplaceTop(next);
+            if (replaced is not null)
+            {
+                _pages.Remove(replaced);
+                (replaced as IClosablePage)?.OnClosed();
+            }
+            _pages.Add(next);
+            MobileDiagnostics.NotePage(next.GetType().Name);
+        }
+        catch (Exception ex)
+        {
+            _pages.Remove(next);
+            MobileDiagnostics.RecordCrash($"MobileShell.ReplaceSession({next.GetType().Name})", ex, isTerminating: false, isRecovered: true);
+        }
+    }
+
+    private Control CreateSessionPage(RemoteSession session)
     {
         // A GUI session opens its conversation when the host speaks acp.gui (G-A), or its details with an update note (G-0).
         if (session.IsGui)
         {
-            if (_workspace.SupportsConversations(session.Project.Host)) ShowConversation(session);
-            else ShowSessionDetails(session);
-            return;
+            return _workspace.SupportsConversations(session.Project.Host)
+                ? new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser))
+                : new SessionDetailPage(new SessionDetailViewModel(session, _workspace, this));
         }
-        Push(new TerminalPage(new TerminalViewModel(session, _workspace, this)));
-    }
-
-    public void ReplaceSession(RemoteSession session)
-    {
-        if (_stack is not null && _stack.Depth > 1) Back();
-        ShowSession(session);
+        return new TerminalPage(new TerminalViewModel(session, _workspace, this));
     }
 
     public void ShowConversation(RemoteSession session) => Push(new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser)));
@@ -266,6 +291,18 @@ public sealed class MobileShell : ContentControl, INavigator
 
     public void ShowDiagnostics() => Push(new DiagnosticsPage(_workspace, _account, this, _openBrowser));
 
+    public void ShowProjectHub(RemoteProject project, int initialTab = 0) =>
+        Push(new ProjectHubPage(new ProjectHubViewModel(project, _workspace, this, initialTab)));
+
+    public void ShowUsage(RemoteHost? host = null) =>
+        Push(new UsagePage(new UsageViewModel(_workspace, this, host)));
+
+    public void ShowTunnels(RemoteHost? host = null) =>
+        Push(new TunnelsPage(new TunnelsViewModel(_workspace, this, host)));
+
+    public void ShowDesktopSettings(RemoteHost? host = null) =>
+        Push(new DesktopSettingsPage(new DesktopSettingsViewModel(_workspace, this, host)));
+
     public void ShowFirst() => _stack?.PopToRoot();
 
     public void Back() => _stack?.Pop();
@@ -294,8 +331,9 @@ public sealed class MobileShell : ContentControl, INavigator
         Control first = ShowsHosts
             ? new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater))
             : new WelcomePage(new WelcomeViewModel(_account, _workspace, this, _openBrowser));
-        _stack = new NavigationStack { Root = first };
+        _stack = new MobileNavigationStack { Root = first };
         _stack.Navigated += OnNavigated;
+        _stack.PageRevealed += OnPageRevealed;
         Content = _stack;
         MobileDiagnostics.NotePage(first.GetType().Name);
     }
@@ -306,11 +344,17 @@ public sealed class MobileShell : ContentControl, INavigator
         _pages.Clear();
         (_stack?.Root as IClosablePage)?.OnClosed();
         _stack?.Navigated -= OnNavigated;
+        _stack?.PageRevealed -= OnPageRevealed;
         _stack = null;
     }
 
+    private static void OnPageRevealed(Control page)
+    {
+        if (page is HostsPage hosts) hosts.OnRevealed();
+    }
+
     // A pop (the back button, the back swipe or Back()) lets go of what the page held.
-    private void OnNavigated(object? sender, TKCode.Arc.Mobile.NavigationEventArgs e)
+    private void OnNavigated(object? sender, MobileNavigationEventArgs e)
     {
         if (e.Kind == NavigationKind.Pop && _stack is not null)
         {

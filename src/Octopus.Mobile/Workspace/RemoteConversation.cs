@@ -29,6 +29,9 @@ public abstract partial class RemoteConversation : ObservableObject, IDisposable
     /// <summary>The session-level workflow task list, mirrored from the host (or derived from the latest turn plan on older hosts).</summary>
     public ObservableCollection<ConversationWorkflowTask> Tasks { get; } = [];
 
+    /// <summary>Queued follow-up prompts waiting on the host while a turn runs, in dispatch order.</summary>
+    public ObservableCollection<ConversationQueuedPrompt> QueuedPrompts { get; } = [];
+
     [ObservableProperty] public partial ConversationState State { get; internal set; }
     /// <summary>A line about what it is doing (starting the agent, installing an adapter…); null when there is nothing to say.</summary>
     [ObservableProperty] public partial string? StatusDetail { get; internal set; }
@@ -75,6 +78,9 @@ public abstract partial class RemoteConversation : ObservableObject, IDisposable
 
     /// <summary>Chooses another model, mode or effort.</summary>
     public abstract Task SetOptionAsync(ConversationOptionKind kind, string value, CancellationToken cancellationToken = default);
+
+    /// <summary>Manages queued follow-up prompts (send now, move up/down, remove, or clear).</summary>
+    public virtual Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
     /// <summary>Reads the conversation from the host again (a fresh snapshot).</summary>
     public virtual Task ReloadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;

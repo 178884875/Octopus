@@ -59,6 +59,8 @@ internal sealed partial class RemoteWorkspace
             : TextOf(raw.Data);
     }
 
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
+
     public async Task<RemoteFileBytes> ReadFileBytesAsync(RemoteProject project, string path, long maxBytes, CancellationToken cancellationToken = default)
     {
         byte[] bytes = [];
@@ -73,6 +75,23 @@ internal sealed partial class RemoteWorkspace
             return new RemoteFileBytes(RemoteFileBytesKind.TooLarge, [], e.Data["size"] is long size ? size : maxBytes + 1);
         }
         return new RemoteFileBytes(RemoteFileBytesKind.Ok, bytes, bytes.Length);
+    }
+
+    public async Task<RemoteFileDownloadResult> DownloadFileAsync(RemoteProject project, string path, Stream destination, long maxBytes, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    {
+        long written = 0;
+        try
+        {
+            await FilesCallAsync(project.Host, RemoteMethods.CapabilityFiles, MobileLangResourceKind.FilesUnsupportedHost, async client =>
+                written = await client.DownloadFileAsync(path, destination, maxBytes, progress, cancellationToken).ConfigureAwait(false),
+                timeout: DownloadTimeout,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidDataException e)
+        {
+            return new RemoteFileDownloadResult(RemoteFileBytesKind.TooLarge, e.Data["size"] is long size ? size : maxBytes + 1);
+        }
+        return new RemoteFileDownloadResult(RemoteFileBytesKind.Ok, written);
     }
 
     /// <summary>Text when the bytes are text (UTF-8, a byte order mark dropped); binary when they have a NUL byte early on.</summary>
@@ -150,13 +169,13 @@ internal sealed partial class RemoteWorkspace
     /// on the way (the host's refusal, a dropped connection, an answer that is not what the two apps agreed on) comes
     /// back as an <see cref="IOException"/> with words for the person.
     /// </summary>
-    private async Task FilesCallAsync(RemoteHost host, string capability, MobileLangResourceKind unsupported, Func<RemoteHostClient, Task> call)
+    private async Task FilesCallAsync(RemoteHost host, string capability, MobileLangResourceKind unsupported, Func<RemoteHostClient, Task> call, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
         try
         {
-            var client = _connections.ClientOf(host.Id) ?? await _connections.ConnectAsync(host.Id).WaitAsync(CallTimeout).ConfigureAwait(false);
+            var client = _connections.ClientOf(host.Id) ?? await _connections.ConnectAsync(host.Id).WaitAsync(CallTimeout, cancellationToken).ConfigureAwait(false);
             if (!RemoteHello.Shared(client.OwnHello, client.HostHello).Contains(capability)) throw new IOException(MobileLangResources.Get(unsupported));
-            await call(client).WaitAsync(CallTimeout).ConfigureAwait(false);
+            await call(client).WaitAsync(timeout ?? CallTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException e)
         {

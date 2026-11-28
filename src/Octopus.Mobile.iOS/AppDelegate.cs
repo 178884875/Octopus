@@ -47,6 +47,7 @@ public static class Program
         MobileHost.Voice = new Voice.VoiceService(store, new IosSpeechDictation(), () => new IosAudioCapture(),
             account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
         MobileHost.Haptic = IosHaptics.Perform;
+        MobileHost.SaveDownloadedFile = IosFileDownload.SaveAsync;
     }
 
     /// <summary>What a computer shows for this phone. Since iOS 16 the name the person gave it needs an entitlement; without, it is "iPhone".</summary>

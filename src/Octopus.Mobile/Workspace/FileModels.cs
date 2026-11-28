@@ -28,6 +28,9 @@ public enum RemoteFileBytesKind
 /// <summary>Raw bytes of a remote file (used for image previews and binary detection).</summary>
 public sealed record RemoteFileBytes(RemoteFileBytesKind Kind, byte[] Data, long Size);
 
+/// <summary>Outcome of streaming a remote file directly to a local destination stream.</summary>
+public sealed record RemoteFileDownloadResult(RemoteFileBytesKind Kind, long Size);
+
 /// <summary>What a change did to a file; the same order as the host's git service (<c>Octopus.Git.GitChangeKind</c>).</summary>
 public enum RemoteChangeKind
 {
