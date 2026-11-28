@@ -37,6 +37,8 @@
         <PackageVersion Include="Svg.Skia" Version="5.1.1" />
         <!-- Bundled on-device Google ML Kit barcode scanner (native C++ libbarhopper_v3, offline, zero GMS dependency). -->
         <PackageVersion Include="Xamarin.Google.MLKit.BarcodeScanning" Version="117.3.0.9" />
+        <!-- Pure managed QR code decoding used by Octopus.Remote.Tests to verify generated pairing QR codes. -->
+        <PackageVersion Include="ZXing.Net" Version="0.16.11" />
         <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
         <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0" />
         <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
