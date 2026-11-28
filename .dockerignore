@@ -1,0 +1,16 @@
+.git
+.github
+.agents
+.claude
+.vs
+.idea
+.DS_Store
+**/bin/
+**/obj/
+**/TestResults/
+tests/
+tools/
+packaging/
+images/
+*.md
+icon.png

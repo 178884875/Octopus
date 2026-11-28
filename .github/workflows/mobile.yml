@@ -42,12 +42,15 @@ jobs:
   android:
     name: android
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/Octopus.Mobile.Android
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
+          global-json-file: src/Octopus.Mobile.Android/global.json
           cache: true
           cache-dependency-path: Directory.Packages.props
 
@@ -62,19 +65,19 @@ jobs:
       # The runner has an Android SDK, not necessarily the platform the workload targets: let the build fetch what it needs.
       - name: Android SDK packages
         run: >
-          dotnet build src/Octopus.Mobile.Android -t:InstallAndroidDependencies
+          dotnet build -t:InstallAndroidDependencies
           -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:AcceptAndroidSDKLicenses=True
 
       - name: Build (Release APK)
         run: >
-          dotnet publish src/Octopus.Mobile.Android -c Release
+          dotnet publish -c Release
           -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
-          -o artifacts/android
+          -o "$GITHUB_WORKSPACE/artifacts/android"
 
       - name: Archive Android R8 mapping (if generated)
         run: |
-          mkdir -p artifacts/android-symbols
-          find src/Octopus.Mobile.Android/obj/Release -name 'mapping.txt' -exec cp {} artifacts/android-symbols/ \; || true
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/android-symbols"
+          find obj/Release -name 'mapping.txt' -exec cp {} "$GITHUB_WORKSPACE/artifacts/android-symbols/" \; || true
 
       - uses: actions/upload-artifact@v4
         with:
@@ -90,9 +93,12 @@ jobs:
 
   ios:
     name: ios
-    # .NET 10's ios workload (27.2) requires Xcode 27.2; macos-latest (macOS 26) stops at Xcode 26.6. The xcode-27 image
+    # .NET 11's ios workload (27.2) requires Xcode 27.2; macos-latest (macOS 26) stops at Xcode 26.6. The xcode-27 image
     # (a preview, actions/runner-images#14404) has it. Move to macos-latest once that image carries Xcode 27.
     runs-on: xcode-27
+    defaults:
+      run:
+        working-directory: src/Octopus.Mobile.iOS
     env:
       XCODE: /Applications/Xcode_27.2.app
     steps:
@@ -106,7 +112,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
+          global-json-file: src/Octopus.Mobile.iOS/global.json
           cache: true
           cache-dependency-path: Directory.Packages.props
 
@@ -116,19 +122,19 @@ jobs:
       # The simulator build needs no signing. A device build is NativeAOT and needs a signing identity and profile,
       # which this repository does not have yet: it is compiled, not signed (EnableCodeSigning=false).
       - name: Build (simulator)
-        run: dotnet build src/Octopus.Mobile.iOS -c Debug -p:RuntimeIdentifier=iossimulator-arm64
+        run: dotnet build -c Debug -p:RuntimeIdentifier=iossimulator-arm64
 
       - name: Build (device, NativeAOT, unsigned)
-        run: dotnet build src/Octopus.Mobile.iOS -c Release -p:RuntimeIdentifier=ios-arm64 -p:EnableCodeSigning=false
+        run: dotnet build -c Release -p:RuntimeIdentifier=ios-arm64 -p:EnableCodeSigning=false
 
       - name: Pack the simulator app and device dSYM symbols
         run: |
-          app=$(find src/Octopus.Mobile.iOS/bin/Debug -name '*.app' -type d -path '*iossimulator-arm64*' | head -1)
-          mkdir -p artifacts/ios artifacts/ios-symbols
-          ditto -c -k --keepParent "$app" artifacts/ios/Octopus-simulator.zip
-          dsym=$(find src/Octopus.Mobile.iOS/bin/Release -name '*.dSYM' -type d -path '*ios-arm64*' | head -1 || true)
+          app=$(find bin/Debug -name '*.app' -type d -path '*iossimulator-arm64*' | head -1)
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/ios" "$GITHUB_WORKSPACE/artifacts/ios-symbols"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/artifacts/ios/Octopus-simulator.zip"
+          dsym=$(find bin/Release -name '*.dSYM' -type d -path '*ios-arm64*' | head -1 || true)
           if [ -n "$dsym" ]; then
-            ditto -c -k --keepParent "$dsym" artifacts/ios-symbols/Octopus-device.dSYM.zip
+            ditto -c -k --keepParent "$dsym" "$GITHUB_WORKSPACE/artifacts/ios-symbols/Octopus-device.dSYM.zip"
           fi
 
       - uses: actions/upload-artifact@v4

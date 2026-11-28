@@ -233,12 +233,15 @@ jobs:
     name: Android (apk)
     needs: version
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/Octopus.Mobile.Android
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: global.json
+          global-json-file: src/Octopus.Mobile.Android/global.json
 
       - uses: actions/setup-java@v4
         with:
@@ -252,7 +255,7 @@ jobs:
       # $(Version) and fail the restore. Every dotnet call here passes Version explicitly.
       - name: Android SDK packages
         run: >
-          dotnet build src/Octopus.Mobile.Android -t:InstallAndroidDependencies -p:Version="${VERSION#v}"
+          dotnet build -t:InstallAndroidDependencies -p:Version="${VERSION#v}"
           -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:AcceptAndroidSDKLicenses=True
 
       - name: Publish
@@ -277,12 +280,12 @@ jobs:
           else
             echo "::warning::ANDROID_KEYSTORE is not set: the APK is debug-signed ($NAME), not in update.json, and cannot install over an earlier one."
           fi
-          dotnet publish src/Octopus.Mobile.Android -c Release -p:Version="$V" \
+          dotnet publish -c Release -p:Version="$V" \
             -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" \
-            -p:ApplicationDisplayVersion="$V" -p:ApplicationVersion="$CODE" "${SIGNING[@]}" -o build/android
+            -p:ApplicationDisplayVersion="$V" -p:ApplicationVersion="$CODE" "${SIGNING[@]}" -o "$GITHUB_WORKSPACE/build/android"
           rm -f "$RUNNER_TEMP/octopus-release.keystore"
-          mkdir -p dist
-          cp build/android/*-Signed.apk "dist/$NAME"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$GITHUB_WORKSPACE/build/android"/*-Signed.apk "$GITHUB_WORKSPACE/dist/$NAME"
 
       - uses: actions/upload-artifact@v4
         with:

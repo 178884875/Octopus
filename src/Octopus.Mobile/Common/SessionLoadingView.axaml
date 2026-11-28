@@ -1,0 +1,123 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+             xmlns:l="using:Octopus.Mobile.Localization"
+             x:Class="Octopus.Mobile.Common.SessionLoadingView">
+    <StackPanel Margin="16,20,16,24" Spacing="18">
+        <!-- Live status pill + host/project metadata -->
+        <StackPanel Spacing="6" HorizontalAlignment="Center">
+            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                    Padding="12,6"
+                    HorizontalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <arc:ArcSpinner Name="StatusSpinner" Width="12" Height="12" VerticalAlignment="Center" />
+                    <TextBlock Name="StatusLabel"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                               FontWeight="Medium"
+                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+            <TextBlock Name="LocationLabel"
+                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                       HorizontalAlignment="Center"
+                       TextAlignment="Center"
+                       MaxLines="1"
+                       TextTrimming="CharacterEllipsis"
+                       IsVisible="False" />
+        </StackPanel>
+
+        <!-- Conversation mode: realistic chat-bubble + assistant Skeleton placeholders -->
+        <StackPanel Name="ConversationSkeleton" Spacing="18">
+            <Border HorizontalAlignment="Right"
+                    Width="176"
+                    Height="36"
+                    CornerRadius="16,16,4,16"
+                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                    Padding="12,10">
+                <Border CornerRadius="4"
+                        Height="10"
+                        Width="124"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Background="{arc:ArcDesignTokenResource Accent}"
+                        Opacity="0.28" />
+            </Border>
+
+            <arc:Skeleton Name="ConversationSkeletonPrimary"
+                          Lines="3"
+                          IsAvatarVisible="False"
+                          IsLoading="False" />
+
+            <Border HorizontalAlignment="Right"
+                    Width="132"
+                    Height="32"
+                    CornerRadius="16,16,4,16"
+                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                    Padding="12,9">
+                <Border CornerRadius="4"
+                        Height="9"
+                        Width="84"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Background="{arc:ArcDesignTokenResource Accent}"
+                        Opacity="0.24" />
+            </Border>
+
+            <arc:Skeleton Name="ConversationSkeletonSecondary"
+                          Lines="2"
+                          IsAvatarVisible="False"
+                          IsLoading="False" />
+        </StackPanel>
+
+        <!-- Terminal mode: framed remote shell preview using native Arc Skeleton -->
+        <Border Name="TerminalSkeleton"
+                IsVisible="False"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="14,12">
+            <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Terminal}"
+                                  Size="13"
+                                  Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                  VerticalAlignment="Center" />
+                    <TextBlock Text="$ …"
+                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                               FontSize="12"
+                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <arc:Skeleton Name="TerminalSkeletonLines"
+                              Lines="5"
+                              IsAvatarVisible="False"
+                              IsLoading="False" />
+            </StackPanel>
+        </Border>
+
+        <!-- Slow connection helper: quietly revealed only if loading stalls > 4s -->
+        <StackPanel Name="SlowRetryPanel"
+                    IsVisible="False"
+                    Spacing="8"
+                    HorizontalAlignment="Center"
+                    Margin="0,6,0,0">
+            <TextBlock Text="{l:MobileLangResource SessionLoadingSlowHint}"
+                       Classes="muted"
+                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                       HorizontalAlignment="Center"
+                       TextAlignment="Center" />
+            <arcm:Button Name="SlowRetryButton"
+                         Variant="Tinted"
+                         HorizontalAlignment="Center"
+                         Content="{l:MobileLangResource SessionLoadingRetry}" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

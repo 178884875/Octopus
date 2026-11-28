@@ -6,6 +6,7 @@
     <Project Path="src/Octopus.Core/Octopus.Core.csproj" />
     <Project Path="src/Octopus.FileSystem/Octopus.FileSystem.csproj" />
     <Project Path="src/Octopus.Git/Octopus.Git.csproj" />
+    <Project Path="src/Octopus.Host/Octopus.Host.csproj" />
     <Project Path="src/Octopus.Mobile.Desktop/Octopus.Mobile.Desktop.csproj" />
     <Project Path="src/Octopus.Mobile/Octopus.Mobile.csproj" />
     <Project Path="src/Octopus.Platform.Linux/Octopus.Platform.Linux.csproj" />
