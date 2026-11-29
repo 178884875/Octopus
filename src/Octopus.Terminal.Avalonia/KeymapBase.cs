@@ -2,12 +2,12 @@ using TKCode.Terminal.Core;
 
 namespace Octopus.Terminal.Avalonia;
 
-/// <summary>Shared matching: one modifier combination plus the C/V/K/A/F keys.</summary>
+/// <summary>Shared matching: one modifier combination plus the C/V/K/A/F/R keys.</summary>
 public abstract class KeymapBase : ITerminalKeymap
 {
     private const KeyMods Relevant = KeyMods.Shift | KeyMods.Ctrl | KeyMods.Alt | KeyMods.Super;
 
-    /// <summary>The exact modifiers that turn C, V, K and A into shortcuts.</summary>
+    /// <summary>The exact modifiers that turn C, V, K, A, F and R into shortcuts.</summary>
     protected abstract KeyMods Modifier { get; }
 
     /// <inheritdoc />
@@ -15,6 +15,21 @@ public abstract class KeymapBase : ITerminalKeymap
 
     /// <inheritdoc />
     public virtual bool CopyWithoutShift => false;
+
+    /// <summary>Formats a key paired with <see cref="Modifier"/> for UI hints.</summary>
+    protected abstract string FormatModifierKey(string key);
+
+    /// <inheritdoc />
+    public virtual string? FormatShortcut(TerminalShortcut shortcut) => shortcut switch
+    {
+        TerminalShortcut.Copy => FormatModifierKey("C"),
+        TerminalShortcut.Paste => FormatModifierKey("V"),
+        TerminalShortcut.Clear => FormatModifierKey("K"),
+        TerminalShortcut.SelectAll => FormatModifierKey("A"),
+        TerminalShortcut.Find => FormatModifierKey("F"),
+        TerminalShortcut.FocusRecovery => FormatModifierKey("R"),
+        _ => null,
+    };
 
     /// <inheritdoc />
     public virtual TerminalShortcut Match(in KeyInput key)
@@ -27,6 +42,7 @@ public abstract class KeymapBase : ITerminalKeymap
             TerminalKey.K => TerminalShortcut.Clear,
             TerminalKey.A => TerminalShortcut.SelectAll,
             TerminalKey.F => TerminalShortcut.Find,
+            TerminalKey.R => TerminalShortcut.FocusRecovery,
             _ => TerminalShortcut.None,
         };
     }

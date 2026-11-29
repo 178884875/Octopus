@@ -17,6 +17,7 @@ internal sealed class TerminalCollabSession(
     IItemActivityService? activity) : ICollabSessionBridge
 {
     private const int MaxReadChars = 4000;
+    private readonly SemaphoreSlim _pasteGate = new(1, 1);
     private int _baseline = -1;
 
     public string ItemId => itemId;
@@ -29,22 +30,67 @@ internal sealed class TerminalCollabSession(
 
     public async Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
     {
-        if (terminals.Find(itemId) is not { IsRunning: true } term) return false;
-        Volatile.Write(ref _baseline, term.ReadText().Length);
+        await _pasteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (terminals.Find(itemId) is not { IsRunning: true } term) return false;
+            var generation = term.Generation;
+            if (!term.TryBeginCollabSubmission(generation, out var scope))
+            {
+                return false;
+            }
+            using (scope)
+            {
+                var baseline = term.ReadText().Length;
 
-        // One clean submission: bracketed paste when the TUI supports it, otherwise newlines folded into spaces.
-        var block = promptText.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
-        if (term.CachedInputModes.BracketedPaste)
-        {
-            term.Send($"\x1b[200~{block}\x1b[201~");
-            await Task.Delay(60, cancellationToken).ConfigureAwait(false);
-            term.Send("\r");
+                // One clean submission: bracketed paste when the TUI supports it, otherwise newlines folded into spaces.
+                var block = promptText.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+                string commitPayload;
+                if (term.CachedInputModes.BracketedPaste)
+                {
+                    if (!term.TryEnqueueCollabWrite($"\x1b[200~{block}\x1b[201~", generation, cancellationToken, out var pasteCompletion))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return false;
+                    }
+                    var pasteAccepted = await pasteCompletion.ConfigureAwait(false);
+                    if (!pasteAccepted)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return false;
+                    }
+                    scope!.MarkPasteLanded();
+                    await Task.Delay(60, cancellationToken).ConfigureAwait(false);
+                    commitPayload = "\r";
+                }
+                else
+                {
+                    commitPayload = block.Replace("\n", " ", StringComparison.Ordinal) + "\r";
+                }
+
+                var previousBaseline = Volatile.Read(ref _baseline);
+                Volatile.Write(ref _baseline, baseline);
+                if (!term.TryEnqueueCollabWrite(commitPayload, generation, cancellationToken, out var commitCompletion))
+                {
+                    Volatile.Write(ref _baseline, previousBaseline);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return false;
+                }
+                var committed = await commitCompletion.ConfigureAwait(false);
+                if (!committed)
+                {
+                    Volatile.Write(ref _baseline, previousBaseline);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return false;
+                }
+                scope!.MarkCommitted();
+                return true;
+            }
         }
-        else
+        finally
         {
-            term.Send(block.Replace("\n", " ", StringComparison.Ordinal) + "\r");
+            _pasteGate.Release();
         }
-        return true;
     }
 
     // The CLI keeps its own input queue; nothing sent can be taken back.

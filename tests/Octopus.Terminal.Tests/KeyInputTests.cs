@@ -204,6 +204,30 @@ public class KeyInputTests
     }
 
     [Fact]
+    public void Focus_recovery_shortcut_follows_platform_keymap_and_preserves_plain_tab_and_ctrl_r()
+    {
+        ITerminalKeymap mac = new MacTerminalKeymap();
+        ITerminalKeymap other = new DefaultTerminalKeymap();
+
+        var cmdR = new KeyInput(TerminalKey.R, KeyAction.Press, KeyMods.Super);
+        var ctrlShiftR = new KeyInput(TerminalKey.R, KeyAction.Press, KeyMods.Ctrl | KeyMods.Shift);
+        var ctrlR = new KeyInput(TerminalKey.R, KeyAction.Press, KeyMods.Ctrl);
+        var plainTab = new KeyInput(TerminalKey.Tab, KeyAction.Press, KeyMods.None);
+
+        Assert.Equal(TerminalShortcut.FocusRecovery, mac.Match(cmdR));
+        Assert.Equal(TerminalShortcut.None, mac.Match(ctrlShiftR));
+        Assert.Equal(TerminalShortcut.None, mac.Match(ctrlR));
+        Assert.Equal(TerminalShortcut.None, mac.Match(plainTab));
+        Assert.Equal("⌘R", mac.FormatShortcut(TerminalShortcut.FocusRecovery));
+
+        Assert.Equal(TerminalShortcut.FocusRecovery, other.Match(ctrlShiftR));
+        Assert.Equal(TerminalShortcut.None, other.Match(cmdR));
+        Assert.Equal(TerminalShortcut.None, other.Match(ctrlR));
+        Assert.Equal(TerminalShortcut.None, other.Match(plainTab));
+        Assert.Equal("Ctrl+Shift+R", other.FormatShortcut(TerminalShortcut.FocusRecovery));
+    }
+
+    [Fact]
     public async Task Right_click_copies_selection_and_pastes_when_nothing_is_selected_on_default_keymap()
     {
         var rec = new Recorder();

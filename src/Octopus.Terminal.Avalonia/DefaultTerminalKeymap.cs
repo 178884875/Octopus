@@ -21,6 +21,9 @@ public sealed class DefaultTerminalKeymap(bool pasteWithoutShift = false) : Keym
     public override bool CopyWithoutShift => true;
 
     /// <inheritdoc />
+    protected override string FormatModifierKey(string key) => "Ctrl+Shift+" + key;
+
+    /// <inheritdoc />
     public override TerminalShortcut Match(in KeyInput key)
     {
         var mods = key.Mods & Relevant;

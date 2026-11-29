@@ -10,7 +10,8 @@ public enum TerminalShortcut
     Paste,
     Clear,
     SelectAll,
-    Find
+    Find,
+    FocusRecovery
 }
 
 /// <summary>Maps key presses to application shortcuts. Everything not matched goes to the running program.</summary>
@@ -27,4 +28,7 @@ public interface ITerminalKeymap
     /// copies the selection or, with nothing selected, pastes: the habits of Windows Terminal and PuTTY.
     /// </summary>
     bool CopyWithoutShift => false;
+
+    /// <summary>Human-readable label for <paramref name="shortcut"/> (such as "⌘R" or "Ctrl+Shift+R"), or null.</summary>
+    string? FormatShortcut(TerminalShortcut shortcut) => null;
 }

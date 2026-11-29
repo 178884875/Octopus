@@ -1905,5 +1905,8 @@
     <unit id="SettingsCacheClear"><segment><source>Clear cache</source><target state="translated">清空缓存</target></segment></unit>
     <unit id="SettingsCacheClearing"><segment><source>Clearing…</source><target state="translated">清空中…</target></segment></unit>
     <unit id="SettingsCacheCleared"><segment><source>Cache cleared</source><target state="translated">已清空缓存</target></segment></unit>
+    <unit id="TerminalCollabPasteCancelled"><segment><source>Collaboration paste was cancelled before submit. Clear the terminal prompt or restart, then confirm when input is clean.</source><target state="translated">协作粘贴在提交前被取消。请先清空终端输入或重启终端，再确认输入已清空。</target></segment></unit>
+    <unit id="TerminalCollabMarkInputClean"><segment><source>Input is clean</source><target state="translated">输入已清空</target></segment></unit>
+    <unit id="TerminalCollabRecoveryFocusHint"><segment><source>Press {0} to focus actions.</source><target state="translated">按 {0} 聚焦操作。</target></segment></unit>
   </file>
 </xliff>

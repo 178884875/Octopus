@@ -1904,5 +1904,8 @@
     <unit id="SettingsCacheClear"><segment><source>Clear cache</source></segment></unit>
     <unit id="SettingsCacheClearing"><segment><source>Clearing…</source></segment></unit>
     <unit id="SettingsCacheCleared"><segment><source>Cache cleared</source></segment></unit>
+    <unit id="TerminalCollabPasteCancelled"><segment><source>Collaboration paste was cancelled before submit. Clear the terminal prompt or restart, then confirm when input is clean.</source></segment></unit>
+    <unit id="TerminalCollabMarkInputClean"><segment><source>Input is clean</source></segment></unit>
+    <unit id="TerminalCollabRecoveryFocusHint"><segment><source>Press {0} to focus actions.</source></segment></unit>
   </file>
 </xliff>
