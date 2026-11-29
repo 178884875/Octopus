@@ -727,7 +727,7 @@ public sealed class CollabTests
             tools: [.. Octopus.App.Collab.Tools.CollabToolRegistry.BuiltIn, new EchoTool(), new EchoTool("read_session")]);
 
         var names = coordinator.ListTools().Select(t => t!["name"]!.GetValue<string>()).ToList();
-        Assert.Equal(8, names.Count);
+        Assert.Equal(9, names.Count);
         Assert.Contains("echo", names);
         Assert.Single(names, n => n == "read_session");
 
@@ -837,7 +837,7 @@ public sealed class CollabTests
             Assert.Equal(HttpStatusCode.Unauthorized, unauthRes.StatusCode);
         }
 
-        // tools/list returns all 6 collaboration primitives.
+        // tools/list returns the collaboration primitives.
         var listResp = await PostMcpAsync(http, server.EndpointUrl!, token, """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", ct);
         var toolNames = listResp["result"]!["tools"]!.AsArray().Select(n => n!["name"]!.GetValue<string>()).ToList();
         Assert.Contains("list_peers", toolNames);
@@ -854,6 +854,38 @@ public sealed class CollabTests
         var activeIds = peersJson["active_sessions"]!.AsArray().Select(n => n!["session_id"]!.GetValue<string>()).ToList();
         Assert.Contains(claude.Id, activeIds);
         Assert.Contains(codexPeer.Id, activeIds);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Orchestrator_capabilities_is_listed_and_reports_no_strict_isolation_without_side_effects()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-collab-capabilities-").FullName;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Coordinator", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        Assert.True(coordinator.Server.Start());
+        var token = coordinator.Server.IssueToken(caller.Id);
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+
+        var list = await PostMcpAsync(http, coordinator.Server.EndpointUrl!, token, """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", ct);
+        var names = list["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToList();
+        Assert.Contains("orchestrator_capabilities", names);
+
+        var call = await PostMcpAsync(http, coordinator.Server.EndpointUrl!, token,
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"orchestrator_capabilities","arguments":{}}}""", ct);
+        Assert.Null(call["result"]!["isError"]);
+        var text = call["result"]!["content"]![0]!["text"]!.GetValue<string>();
+
+        // The whole result is one boolean: the public delegate contract has no strict-isolation mode today.
+        Assert.Equal("""{"strict_isolation":false}""", text);
+
+        // The query is observational: it creates no task or thread and wakes nobody.
+        Assert.Empty(coordinator.GetTasksForItem(caller.Id));
+        Assert.Empty(coordinator.GetThreadsForItem(caller.Id));
     }
 
     [AvaloniaFact, FreshApp]

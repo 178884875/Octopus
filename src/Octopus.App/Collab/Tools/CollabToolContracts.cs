@@ -39,6 +39,8 @@ public interface ICollabOperations
     Task<JsonObject> ReplyThreadAsync(string callerItemId, string threadId, string message, string status, CancellationToken ct);
     Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct);
     Task<JsonObject> CancelDelegatedTaskAsync(string callerItemId, string taskId, string? reason, CancellationToken ct);
+    /// <summary>Read-only report of the orchestration guarantees this bus provides (one boolean, pinned by tests).</summary>
+    JsonObject DescribeCapabilities();
 }
 
 /// <summary>What <c>delegate_task</c> asks for. Empty <see cref="Target"/> / <see cref="Goal"/> are rejected by the operation.</summary>
@@ -150,6 +152,7 @@ public sealed class CollabToolRegistry
         new ReplyThreadTool(),
         new AwaitEventsTool(),
         new CancelTaskTool(),
+        new OrchestratorCapabilitiesTool(),
     ];
 
     public IReadOnlyList<ICollabTool> Tools => _ordered;

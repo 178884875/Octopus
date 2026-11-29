@@ -1257,6 +1257,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     public JsonArray ListTools() => _tools.Schemas();
 
+    /// <summary>
+    /// Strict isolation is absent from the public delegate_task contract: the host offers shared, worktree and read_only
+    /// isolation and cannot prove a delegate stays inside any of them, so it reports the guarantee as unavailable.
+    /// </summary>
+    public JsonObject DescribeCapabilities() => new()
+    {
+        ["strict_isolation"] = false,
+    };
+
     public CollabIsolationMode DefaultIsolation => _settings.Current.Agents.Collab.DefaultIsolation;
 
     public IReadOnlyList<CollabRemoteProjectInfo> ListRemoteProjects()
