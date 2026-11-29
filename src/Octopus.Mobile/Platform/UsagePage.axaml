@@ -29,9 +29,10 @@
         <!-- Multi-host selector -->
         <StackPanel Margin="16,0" Spacing="6" IsVisible="{Binding ShowHostPicker}">
             <TextBlock Classes="sectionHeader" Margin="2,0" Text="{l:MobileLangResource HostPickerLabel}" />
-            <arcm:Segmented Name="UsageHostPicker"
-                            ItemsSource="{Binding HostNames}"
-                            SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
+            <ListBox Name="UsageHostPicker"
+                     Classes="chipPicker"
+                     ItemsSource="{Binding HostNames}"
+                     SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
         </StackPanel>
 
         <Border Classes="emptyCard" Margin="16,12" IsVisible="{Binding HasNoHost}">

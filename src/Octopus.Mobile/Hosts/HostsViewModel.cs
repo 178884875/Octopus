@@ -135,13 +135,22 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         ? (AttentionSessions.Count > 99 ? "99+" : AttentionSessions.Count.ToString())
         : null;
 
+    /// <summary>Numeric badge count for <c>arc:LiquidTabBarItem</c> on the Activity tab (0 hides).</summary>
+    public int ActivityTabBadgeCount => AttentionSessions.Count;
+
     /// <summary>Native badge text for <c>arc:GlassTab</c> on the Bots tab.</summary>
     public string? BotsTabBadge => Bots.TotalNeedsCount > 0
         ? (Bots.TotalNeedsCount > 99 ? "99+" : Bots.TotalNeedsCount.ToString())
         : null;
 
+    /// <summary>Numeric badge count for <c>arc:LiquidTabBarItem</c> on the Bots tab (0 hides).</summary>
+    public int BotsTabBadgeCount => Bots.TotalNeedsCount;
+
     /// <summary>Dot badge (<c>""</c>) for <c>arc:GlassTab</c> on the Me tab when an update is available.</summary>
     public string? MeTabBadge => Updater.HasNews ? "" : null;
+
+    /// <summary>Numeric badge count for <c>arc:LiquidTabBarItem</c> on the Me tab (1 while an update waits).</summary>
+    public int MeTabBadgeCount => Updater.HasNews ? 1 : 0;
 
     private static readonly Geometry UsageBarsIcon = StreamGeometry.Parse("M18 20V10 M12 20V4 M6 20v-6");
 
@@ -808,6 +817,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(BotsTabLabel));
         OnPropertyChanged(nameof(BotsTabBadge));
+        OnPropertyChanged(nameof(BotsTabBadgeCount));
     }
 
     private void OnHostsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildAll();
@@ -828,6 +838,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(MeTabLabel));
             OnPropertyChanged(nameof(MeTabBadge));
+            OnPropertyChanged(nameof(MeTabBadgeCount));
         }
         if (e.PropertyName is nameof(MobileUpdater.IsBannerVisible) or nameof(MobileUpdater.State)) OnPropertyChanged(nameof(ShowUpdateBanner));
     }
@@ -1006,6 +1017,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AttentionCount));
         OnPropertyChanged(nameof(ActivityTabLabel));
         OnPropertyChanged(nameof(ActivityTabBadge));
+        OnPropertyChanged(nameof(ActivityTabBadgeCount));
         OnPropertyChanged(nameof(IsActivityAllClear));
         RebuildActiveWorkspace();
     }

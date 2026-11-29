@@ -823,7 +823,11 @@
                         </StackPanel>
 
                         <TextBlock Classes="fieldLabel" Margin="32,0,16,0" Text="{l:MobileLangResource NewSessionKind}" />
-                        <arcm:Segmented Name="KindChoice" Margin="16,0" ItemsSource="{Binding Kinds}" SelectedIndex="{Binding SelectedKind, Mode=TwoWay}" />
+                        <ListBox Name="KindChoice"
+                                 Classes="chipPicker"
+                                 Margin="16,0"
+                                 ItemsSource="{Binding Kinds}"
+                                 SelectedIndex="{Binding SelectedKind, Mode=TwoWay}" />
 
                         <StackPanel Spacing="10" IsVisible="{Binding IsAgent}">
                             <arcm:ListGroup>
@@ -859,11 +863,12 @@
                             </arcm:ListGroup>
 
                             <TextBlock Classes="fieldLabel" Margin="32,0,16,0" Text="{l:MobileLangResource NewSessionEffort}" IsVisible="{Binding HasEfforts}" />
-                            <arcm:Segmented Name="EffortChoice"
-                                            Margin="16,0"
-                                            ItemsSource="{Binding Efforts}"
-                                            SelectedIndex="{Binding SelectedEffort, Mode=TwoWay}"
-                                            IsVisible="{Binding HasEfforts}" />
+                            <ListBox Name="EffortChoice"
+                                     Classes="chipPicker"
+                                     Margin="16,0"
+                                     ItemsSource="{Binding Efforts}"
+                                     SelectedIndex="{Binding SelectedEffort, Mode=TwoWay}"
+                                     IsVisible="{Binding HasEfforts}" />
 
                             <arcm:ListGroup IsVisible="{Binding ShowInjectTaskPrompt}">
                                 <arcm:ListItem Name="InjectTaskRow" Content="{l:MobileLangResource WorkspaceTaskInjectPrompt}">

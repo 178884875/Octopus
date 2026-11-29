@@ -317,16 +317,24 @@ public class VoiceTests
             var page = phone.Top<ConversationPage>();
             var vm = (ConversationViewModel)page.DataContext!;
 
-            var voiceButton = page.FindControl<Control>("VoiceModeButton")!;
+            var attachButton = page.FindControl<Control>("AttachButton")!;
             var prompt = page.FindControl<Control>("PromptField")!;
             var bar = page.FindControl<Control>("HoldToTalkBar")!;
-            Assert.True(voiceButton.IsEffectivelyVisible);
+            Assert.Null(page.FindControl<Control>("VoiceModeButton"));
+            Assert.True(attachButton.IsEffectivelyVisible);
             Assert.True(prompt.IsVisible);
             Assert.False(bar.IsVisible);
+
+            // Voice input is now chosen from the '+' menu instead of occupying its own bar slot.
+            vm.OpenAttachPickerCommand.Execute(null);
+            Phone.Pump();
+            Assert.True(page.IsOptionSheetOpen);
+            Assert.Contains(Localization.MobileLangResources.Get(Localization.MobileLangResourceKind.VoiceSwitchToVoice), page.OptionSheetLabels);
 
             vm.Voice.ToggleVoiceModeCommand.Execute(null);
             Phone.Pump();
             Assert.False(prompt.IsVisible);
+            Assert.False(attachButton.IsEffectivelyVisible);
             Assert.True(bar.IsVisible);
             Assert.True(page.FindControl<Control>("KeyboardModeButton")!.IsVisible);
             Assert.False(page.FindControl<Control>("SendButton")!.IsEffectivelyVisible);
@@ -356,7 +364,12 @@ public class VoiceTests
         phone.Shell.ShowHost(station);
         phone.Shell.ShowSession(station.Projects[0].Sessions.First(session => session.IsGui));
         Assert.True(Phone.Until(() => phone.Top<ConversationPage>().DataContext is ConversationViewModel { IsLoaded: true }));
-        Assert.False(phone.Top<ConversationPage>().FindControl<Control>("VoiceModeButton")!.IsEffectivelyVisible);
+        var page = phone.Top<ConversationPage>();
+        var vm = (ConversationViewModel)page.DataContext!;
+        Assert.Null(page.FindControl<Control>("VoiceModeButton"));
+        vm.OpenAttachPickerCommand.Execute(null);
+        Phone.Pump();
+        Assert.DoesNotContain(Localization.MobileLangResources.Get(Localization.MobileLangResourceKind.VoiceSwitchToVoice), page.OptionSheetLabels);
     }
 
     // ---- settings ----

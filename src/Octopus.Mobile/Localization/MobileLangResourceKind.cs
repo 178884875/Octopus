@@ -922,4 +922,8 @@ public enum MobileLangResourceKind
     ConversationCopyMessage,
     ConversationSelectText,
     ConversationCopyAll,
+    // Conversation composer '+' menu & WeChat-style expanded multiline editor.
+    ConversationPlusMenu,
+    ConversationExpandComposer,
+    ConversationCollapseComposer,
 }

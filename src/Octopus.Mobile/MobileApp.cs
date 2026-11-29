@@ -225,8 +225,16 @@ public static class MobileSetup
     private static extern ArcThemeAsset CreateUsageMeterThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
 
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassPaneTheme")]
+    private static extern ArcThemeAsset CreateGlassPaneThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
+
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassTabBarTheme")]
     private static extern ArcThemeAsset CreateGlassTabBarThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "LiquidTabBarTheme")]
+    private static extern ArcThemeAsset CreateLiquidTabBarThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassCardTheme")]
@@ -259,8 +267,10 @@ public static class MobileSetup
                            SkeletonTokens.Descriptor,
                            ElasticSliderTokens.Descriptor,
                            UsageMeterTokens.Descriptor,
+                           GlassPaneTokens.Descriptor,
                            GlassTabBarTokens.Descriptor,
                            GlassTabTokens.Descriptor,
+                           LiquidTabBarTokens.Descriptor,
                            GlassCardTokens.Descriptor,
                            GlassSegmentedTokens.Descriptor,
                            GlassSegmentTokens.Descriptor,
@@ -274,7 +284,9 @@ public static class MobileSetup
                            CreateSkeletonThemeAsset(null),
                            CreateElasticSliderThemeAsset(null),
                            CreateUsageMeterThemeAsset(null),
+                           CreateGlassPaneThemeAsset(null),
                            CreateGlassTabBarThemeAsset(null),
+                           CreateLiquidTabBarThemeAsset(null),
                            CreateGlassCardThemeAsset(null),
                            CreateGlassSegmentedThemeAsset(null),
                            CreateMarkdownThemeAsset(null),

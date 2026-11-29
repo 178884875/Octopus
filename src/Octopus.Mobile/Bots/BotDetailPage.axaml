@@ -343,8 +343,9 @@
                         Title="{l:MobileLangResource BotsNewChatTitle}">
                 <StackPanel Margin="16,4,16,20" Spacing="12">
                     <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewChatAgentLabel}" />
-                    <arcm:Segmented ItemsSource="{Binding AgentNames}"
-                                    SelectedIndex="{Binding SelectedAgentIndex, Mode=TwoWay}" />
+                    <ListBox Classes="chipPicker"
+                             ItemsSource="{Binding AgentNames}"
+                             SelectedIndex="{Binding SelectedAgentIndex, Mode=TwoWay}" />
 
                     <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewChatTitleLabel}" />
                     <arcm:TextField Text="{Binding NewChatTitle, Mode=TwoWay}"

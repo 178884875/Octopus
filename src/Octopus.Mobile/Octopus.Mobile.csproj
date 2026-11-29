@@ -36,7 +36,7 @@
     <ItemGroup>
         <PackageReference Include="Avalonia" />
         <PackageReference Include="Avalonia.Fonts.Inter" />
-        <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton, ElasticSlider, UsageMeter), Special glass controls (GlassTabBar, GlassCard, GlassSegmented) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
+        <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton, ElasticSlider, UsageMeter), Special controls (GlassPane, GlassTabBar, LiquidTabBar, GlassCard, GlassSegmented) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
         <PackageReference Include="TKCode.Arc" />
         <PackageReference Include="TKCode.Arc.Markdown" />
         <PackageReference Include="TKCode.Arc.Special" />

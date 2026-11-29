@@ -1344,24 +1344,43 @@ public class ConversationTests
         var composerBar = page.FindControl<TKCode.Arc.GlassCard>("ComposerBar");
         var inlineTrigger = page.FindControl<Control>("ModelEffortTrigger");
         var expandedRow = page.FindControl<Control>("ComposerExpandedRow");
+        var expandButton = page.FindControl<Control>("ExpandComposerButton");
         var effortSlider = page.FindControl<TKCode.Arc.ElasticSlider>("EffortSlider");
+        var bottomDock = page.FindControl<Control>("BottomDockContent");
 
         Assert.NotNull(composerBar);
         Assert.NotNull(inlineTrigger);
         Assert.NotNull(expandedRow);
+        Assert.NotNull(expandButton);
         Assert.NotNull(effortSlider);
+        Assert.NotNull(bottomDock);
 
-        // Default empty state: compact single-row capsule with inline Model + Effort trigger.
+        // Default empty state: compact single-row capsule with inline Model + Effort trigger and no expand button.
         Assert.False(vm.IsComposerExpanded);
+        Assert.False(vm.IsPromptMultiline);
+        Assert.False(expandButton!.IsVisible);
         Assert.True(inlineTrigger!.IsVisible);
         Assert.False(expandedRow!.IsVisible);
+        Assert.True(page.TimelineBottomClearance >= bottomDock!.Bounds.Height + 36);
 
-        // Multi-line input smoothly expands the glass capsule and moves Model + Effort to the bottom row.
-        vm.PromptText = "第一行\n第二行";
+        // Multi-line input expands the glass capsule, reveals the WeChat-style top-left expand button,
+        // moves Model + Effort to the bottom row, and grows timeline bottom clearance dynamically.
+        vm.PromptText = "第一行\n第二行\n第三行";
         Phone.Pump();
+        Assert.True(vm.IsPromptMultiline);
         Assert.True(vm.IsComposerExpanded);
+        Assert.True(expandButton.IsVisible);
         Assert.False(inlineTrigger.IsVisible);
         Assert.True(expandedRow.IsVisible);
+        Assert.True(page.TimelineBottomClearance >= bottomDock.Bounds.Height + 36);
+
+        // Tapping the expand button opens the WeChat-style full-height multiline editor sheet.
+        vm.OpenExpandedComposerCommand.Execute(null);
+        Phone.Pump();
+        Assert.True(page.IsExpandedComposerOpen);
+        vm.CloseExpandedComposerCommand.Execute(null);
+        Phone.Pump();
+        Assert.False(page.IsExpandedComposerOpen);
 
         // Opening the unified sheet populates Codex-style ElasticSlider marks and updates Effort when slid.
         vm.OpenComposerSettingsCommand.Execute(null);
@@ -1376,25 +1395,37 @@ public class ConversationTests
     }
 
     [AvaloniaFact]
-    public void Home_scheme_a_uses_floating_GlassTabBar_with_badges_and_contextual_FAB()
+    public void Home_uses_floating_LiquidTabBar_with_gliding_lens_badges_directional_slide_and_contextual_FAB()
     {
         using var phone = new Phone();
         var hostsPage = phone.Top<Hosts.HostsPage>();
         var hostsVm = (Hosts.HostsViewModel)hostsPage.DataContext!;
 
-        var tabBar = hostsPage.FindControl<TKCode.Arc.GlassTabBar>("MainTabbar");
+        var tabBar = hostsPage.FindControl<TKCode.Arc.LiquidTabBar>("MainTabbar");
+        var activityTab = hostsPage.FindControl<TKCode.Arc.LiquidTabBarItem>("ActivityTab");
+        var botsTab = hostsPage.FindControl<TKCode.Arc.LiquidTabBarItem>("BotsTab");
         var fab = hostsPage.FindControl<Avalonia.Controls.Button>("HomeContextFab");
         Assert.NotNull(tabBar);
+        Assert.NotNull(activityTab);
+        Assert.NotNull(botsTab);
         Assert.NotNull(fab);
-        Assert.Equal(4, tabBar!.Items.Count);
+        Assert.Equal(TKCode.Arc.LiquidTabBarLabels.Active, tabBar!.Labels);
+        Assert.Equal(4, tabBar.Items.Count);
+        Assert.Equal(2, hostsVm.ActivityTabBadgeCount);
         Assert.Equal("2", hostsVm.ActivityTabBadge);
+        Assert.True(activityTab!.Bounds.Width > botsTab!.Bounds.Width,
+            $"Expected active LiquidTabBarItem ('Activity') to widen for its label ({activityTab.Bounds.Width:0.0}px vs {botsTab.Bounds.Width:0.0}px).");
 
-        // Contextual FAB switches icon across Activity -> Bots -> Computers -> Me.
+        // Switching forward (Activity -> Bots) expands BotsTab, shrinks ActivityTab, updates contextual FAB icon, and runs directional slide.
         var activityIcon = hostsVm.HomeFabIcon;
         hostsVm.SelectedTab = Hosts.HostsViewModel.TabBots;
         Phone.Pump();
         var botsIcon = hostsVm.HomeFabIcon;
         Assert.NotSame(activityIcon, botsIcon);
+        Assert.True(Phone.Until(() => botsTab.Bounds.Width > activityTab.Bounds.Width),
+            "Expected BotsTab to expand and ActivityTab to collapse when switching tabs.");
+        Assert.True(Phone.Until(() => Math.Abs(hostsPage.ActiveTabSlideOffsetX) < 0.5),
+            "Expected tab content slide offset to settle back to 0.");
 
         hostsVm.SelectedTab = Hosts.HostsViewModel.TabAccount;
         Phone.Pump();
@@ -1405,6 +1436,70 @@ public class ConversationTests
         hostsVm.RunHomeFabCommand.Execute(null);
         Phone.Pump();
         Assert.IsType<Platform.UsagePage>(phone.Shell.Top);
+    }
+
+    [AvaloniaFact]
+    public void Conversation_mode_and_new_session_agent_effort_pickers_wrap_without_truncating_labels()
+    {
+        using var phone = new Phone();
+
+        // 1. Conversation model/permission sheet: ModeSegmented wraps all permission labels without clipping.
+        var (convPage, convVm, _) = OpenDemoConversation(phone);
+        convVm.OpenComposerSettingsCommand.Execute(null);
+        Phone.Settle(300);
+
+        var modePicker = convPage.FindControl<ListBox>("ModeSegmented");
+        Assert.NotNull(modePicker);
+        Assert.Contains("chipPicker", modePicker!.Classes);
+        Assert.True(modePicker.Items.Count > 0);
+        Assert.Equal(convVm.ModeOptionLabels.Count, modePicker.Items.Count);
+        var modeItems = modePicker.GetVisualDescendants().OfType<ListBoxItem>().ToList();
+        Assert.Equal(modePicker.Items.Count, modeItems.Count);
+        foreach (var item in modeItems)
+        {
+            var tb = item.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
+            Assert.NotNull(tb);
+            Assert.True(item.Bounds.Width >= tb!.DesiredSize.Width,
+                $"Mode chip '{tb.Text}' clipped: chip width {item.Bounds.Width:0.0} < text width {tb.DesiredSize.Width:0.0}.");
+        }
+
+        // 2. HostPage New Session sheet: KindChoice (agents) and EffortChoice wrap full labels without clipping.
+        phone.Shell.Back();
+        Phone.Settle(300);
+
+        var hostPage = phone.Top<Hosts.HostPage>();
+        var hostVm = (Hosts.HostViewModel)hostPage.DataContext!;
+        hostVm.OpenNewSessionCommand.Execute(null);
+        Phone.Settle(300);
+
+        var kindPicker = hostPage.FindControl<ListBox>("KindChoice");
+        var effortPicker = hostPage.FindControl<ListBox>("EffortChoice");
+        Assert.NotNull(kindPicker);
+        Assert.Contains("chipPicker", kindPicker!.Classes);
+        Assert.True(kindPicker.Items.Count > 0);
+        Assert.NotNull(effortPicker);
+        Assert.Contains("chipPicker", effortPicker!.Classes);
+        Assert.True(effortPicker.Items.Count > 0);
+
+        var kindItems = kindPicker.GetVisualDescendants().OfType<ListBoxItem>().ToList();
+        Assert.Equal(kindPicker.Items.Count, kindItems.Count);
+        foreach (var item in kindItems)
+        {
+            var tb = item.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
+            Assert.NotNull(tb);
+            Assert.True(item.Bounds.Width >= tb!.DesiredSize.Width,
+                $"Agent chip '{tb.Text}' clipped: chip width {item.Bounds.Width:0.0} < text width {tb.DesiredSize.Width:0.0}.");
+        }
+
+        var effortItems = effortPicker.GetVisualDescendants().OfType<ListBoxItem>().ToList();
+        Assert.Equal(effortPicker.Items.Count, effortItems.Count);
+        foreach (var item in effortItems)
+        {
+            var tb = item.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
+            Assert.NotNull(tb);
+            Assert.True(item.Bounds.Width >= tb!.DesiredSize.Width,
+                $"Effort chip '{tb.Text}' clipped: chip width {item.Bounds.Width:0.0} < text width {tb.DesiredSize.Width:0.0}.");
+        }
     }
 
     [AvaloniaFact]

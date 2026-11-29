@@ -1,5 +1,6 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:media="using:Avalonia.Media"
            xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
@@ -118,13 +119,22 @@
              it) and the tab's actions on the right. The account lives in the "Me" tab, so no avatar button here. -->
         <arcm:Navbar Name="TabNavbar">
             <arcm:Navbar.Leading>
-                <TextBlock Name="TabTitle"
-                           Text="{Binding CurrentTabTitle}"
-                           Margin="8,0,0,0"
-                           VerticalAlignment="Center"
-                           FontSize="{arc:ArcDesignTokenResource TypeXL}"
-                           FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis" />
+                <arc:ArcContentSwap Name="TabTitleSwap"
+                                    Mode="Slide"
+                                    Content="{Binding CurrentTabTitle}"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center"
+                                    HorizontalContentAlignment="Left">
+                    <arc:ArcContentSwap.ContentTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <TextBlock Text="{Binding}"
+                                       VerticalAlignment="Center"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXL}"
+                                       FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DataTemplate>
+                    </arc:ArcContentSwap.ContentTemplate>
+                </arc:ArcContentSwap>
             </arcm:Navbar.Leading>
             <arcm:Navbar.Trailing>
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -1316,32 +1326,40 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Scheme A floating Liquid Glass bottom navigation: arc:GlassTabBar (4 tabs with native badges) + detached contextual glass FAB. -->
+        <!-- Floating LiquidTabBar bottom navigation: high-contrast gliding pill lens with expanding active label, drag/flick scrub, rolling badges + matching contextual glass FAB. -->
         <Grid Name="HomeBottomDock"
               VerticalAlignment="Bottom"
               HorizontalAlignment="Center"
-              ColumnDefinitions="*,Auto"
+              ColumnDefinitions="Auto,Auto"
               ColumnSpacing="10"
               Margin="14,0,14,12">
-            <arc:GlassTabBar Name="MainTabbar"
-                             Grid.Column="0"
-                             SelectedIndex="{Binding SelectedTab, Mode=TwoWay}">
-                <arc:GlassTab Name="ActivityTab"
-                              Icon="{x:Static arc:ArcIcons.Sparkles}"
-                              Content="{l:MobileLangResource TabActivity}"
-                              Badge="{Binding ActivityTabBadge}" />
-                <arc:GlassTab Name="BotsTab"
-                              Icon="{x:Static arc:ArcIcons.MessageSquare}"
-                              Content="{l:MobileLangResource TabBots}"
-                              Badge="{Binding BotsTabBadge}" />
-                <arc:GlassTab Name="HostsTab"
-                              Icon="{x:Static arc:ArcIcons.Monitor}"
-                              Content="{l:MobileLangResource TabHosts}" />
-                <arc:GlassTab Name="AccountTab"
-                              Icon="{x:Static arc:ArcIcons.User}"
-                              Content="{l:MobileLangResource TabMe}"
-                              Badge="{Binding MeTabBadge}" />
-            </arc:GlassTabBar>
+            <Border Grid.Column="0"
+                    Classes="homeTabDockPill"
+                    VerticalAlignment="Center">
+                <arc:LiquidTabBar Name="MainTabbar"
+                                  Labels="Active"
+                                  SelectedIndex="{Binding SelectedTab, Mode=TwoWay}">
+                    <arc:LiquidTabBarItem Name="ActivityTab"
+                                          Value="0"
+                                          Glyph="{x:Static arc:ArcIcons.Sparkles}"
+                                          Label="{l:MobileLangResource TabActivity}"
+                                          Badge="{Binding ActivityTabBadgeCount}" />
+                    <arc:LiquidTabBarItem Name="BotsTab"
+                                          Value="1"
+                                          Glyph="{x:Static arc:ArcIcons.MessageSquare}"
+                                          Label="{l:MobileLangResource TabBots}"
+                                          Badge="{Binding BotsTabBadgeCount}" />
+                    <arc:LiquidTabBarItem Name="HostsTab"
+                                          Value="2"
+                                          Glyph="{x:Static arc:ArcIcons.Monitor}"
+                                          Label="{l:MobileLangResource TabHosts}" />
+                    <arc:LiquidTabBarItem Name="AccountTab"
+                                          Value="3"
+                                          Glyph="{x:Static arc:ArcIcons.User}"
+                                          Label="{l:MobileLangResource TabMe}"
+                                          Badge="{Binding MeTabBadgeCount}" />
+                </arc:LiquidTabBar>
+            </Border>
 
             <arc:GlassCard Grid.Column="1"
                            Classes="homeFabGlass"
@@ -1352,11 +1370,20 @@
                         Classes="homeFabBtn"
                         Command="{Binding RunHomeFabCommand}"
                         AutomationProperties.Name="{Binding HomeFabAutomationName}">
-                    <arc:ArcGlyph Data="{Binding HomeFabIcon}"
-                                  Size="20"
-                                  Foreground="{arc:ArcDesignTokenResource Foreground}"
-                                  HorizontalAlignment="Center"
-                                  VerticalAlignment="Center" />
+                    <arc:ArcContentSwap Mode="Pop"
+                                        Content="{Binding HomeFabIcon}"
+                                        HorizontalContentAlignment="Center"
+                                        VerticalContentAlignment="Center">
+                        <arc:ArcContentSwap.ContentTemplate>
+                            <DataTemplate x:DataType="media:Geometry">
+                                <arc:ArcGlyph Data="{Binding}"
+                                              Size="19"
+                                              Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                            </DataTemplate>
+                        </arc:ArcContentSwap.ContentTemplate>
+                    </arc:ArcContentSwap>
                 </Button>
             </arc:GlassCard>
         </Grid>
@@ -1481,8 +1508,9 @@
 
                         <StackPanel Spacing="6" IsVisible="{Binding HasOnlineHosts}">
                             <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotHostLabel}" />
-                            <arcm:Segmented ItemsSource="{Binding OnlineHostNames}"
-                                            SelectedIndex="{Binding SelectedGroupHostIndex, Mode=TwoWay}" />
+                            <ListBox Classes="chipPicker"
+                                     ItemsSource="{Binding OnlineHostNames}"
+                                     SelectedIndex="{Binding SelectedGroupHostIndex, Mode=TwoWay}" />
                         </StackPanel>
 
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewNameLabel}" />
@@ -1552,17 +1580,20 @@
 
                         <StackPanel Spacing="6" IsVisible="{Binding HasOnlineHosts}">
                             <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotHostLabel}" />
-                            <arcm:Segmented ItemsSource="{Binding OnlineHostNames}"
-                                            SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
+                            <ListBox Classes="chipPicker"
+                                     ItemsSource="{Binding OnlineHostNames}"
+                                     SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
                         </StackPanel>
 
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotAgentLabel}" />
-                        <arcm:Segmented ItemsSource="{Binding AvailableAgentNames}"
-                                        SelectedIndex="{Binding SelectedAgentIndex, Mode=TwoWay}" />
+                        <ListBox Classes="chipPicker"
+                                 ItemsSource="{Binding AvailableAgentNames}"
+                                 SelectedIndex="{Binding SelectedAgentIndex, Mode=TwoWay}" />
 
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotTemplateLabel}" />
-                        <arcm:Segmented ItemsSource="{Binding TemplateLabels}"
-                                        SelectedIndex="{Binding SelectedTemplateIndex, Mode=TwoWay}" />
+                        <ListBox Classes="chipPicker"
+                                 ItemsSource="{Binding TemplateLabels}"
+                                 SelectedIndex="{Binding SelectedTemplateIndex, Mode=TwoWay}" />
 
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotSoulLabel}" />
                         <arcm:TextField Text="{Binding NewBotSoul, Mode=TwoWay}"
@@ -1586,8 +1617,9 @@
                 <StackPanel Margin="16,4,16,24" Spacing="12">
                     <StackPanel Spacing="6" IsVisible="{Binding HasOnlineHosts}">
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotHostLabel}" />
-                        <arcm:Segmented ItemsSource="{Binding OnlineHostNames}"
-                                        SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
+                        <ListBox Classes="chipPicker"
+                                 ItemsSource="{Binding OnlineHostNames}"
+                                 SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
                     </StackPanel>
 
                     <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsImportLinkLabel}" />
@@ -1616,8 +1648,9 @@
                         Title="{Binding QuickChatSheetTitle}">
                 <StackPanel Margin="16,4,16,24" Spacing="12">
                     <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewChatAgentLabel}" />
-                    <arcm:Segmented ItemsSource="{Binding QuickChatAgentNames}"
-                                    SelectedIndex="{Binding SelectedQuickChatAgentIndex, Mode=TwoWay}" />
+                    <ListBox Classes="chipPicker"
+                             ItemsSource="{Binding QuickChatAgentNames}"
+                             SelectedIndex="{Binding SelectedQuickChatAgentIndex, Mode=TwoWay}" />
 
                     <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewChatTitleLabel}" />
                     <arcm:TextField Text="{Binding QuickChatTitle, Mode=TwoWay}"

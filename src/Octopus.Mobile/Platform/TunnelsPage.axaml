@@ -32,9 +32,10 @@
     <StackPanel Margin="0,8,0,32" Spacing="16">
         <StackPanel Margin="16,0" Spacing="6" IsVisible="{Binding ShowHostPicker}">
             <TextBlock Classes="sectionHeader" Margin="2,0" Text="{l:MobileLangResource HostPickerLabel}" />
-            <arcm:Segmented Name="TunnelsHostPicker"
-                            ItemsSource="{Binding HostNames}"
-                            SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
+            <ListBox Name="TunnelsHostPicker"
+                     Classes="chipPicker"
+                     ItemsSource="{Binding HostNames}"
+                     SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
         </StackPanel>
 
         <Border Classes="emptyCard" Margin="16,12" IsVisible="{Binding HasNoHost}">

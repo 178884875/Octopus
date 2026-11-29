@@ -159,10 +159,22 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(ShowComposerStop))]
     [NotifyPropertyChangedFor(nameof(ShowComposerSend))]
     [NotifyPropertyChangedFor(nameof(CanSendNow))]
+    [NotifyPropertyChangedFor(nameof(IsPromptMultiline))]
     [NotifyPropertyChangedFor(nameof(IsComposerExpanded))]
     [NotifyPropertyChangedFor(nameof(ShowSingleRowModelTrigger))]
     [NotifyPropertyChangedFor(nameof(ShowExpandedToolbarRow))]
     public partial string PromptText { get; set; } = "";
+
+    /// <summary>True when the inline prompt field has soft-wrapped onto more than one visual line.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPromptMultiline))]
+    [NotifyPropertyChangedFor(nameof(IsComposerExpanded))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleRowModelTrigger))]
+    [NotifyPropertyChangedFor(nameof(ShowExpandedToolbarRow))]
+    public partial bool IsPromptWrappedMultiline { get; set; }
+
+    /// <summary>True while the WeChat-style expanded multiline editor sheet is open.</summary>
+    [ObservableProperty] public partial bool IsExpandedComposerOpen { get; set; }
 
     private bool _syncingComposerSheet;
 
@@ -218,6 +230,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSend))]
     [NotifyPropertyChangedFor(nameof(CanSendNow))]
+    [NotifyPropertyChangedFor(nameof(IsPlusButtonEnabled))]
     public partial bool IsUploading { get; private set; }
 
     [ObservableProperty] public partial string UploadText { get; private set; } = "";
@@ -296,7 +309,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         && !string.IsNullOrEmpty(Composer.Mode)
         && !string.Equals(Composer.Mode, Composer.Modes[0].Id, StringComparison.Ordinal);
     public bool ShowInlineModelTrigger => Composer.HasChoices && !Voice.IsVoiceMode;
-    public bool IsComposerExpanded => !Voice.IsVoiceMode && (HasPendingAttachments || HasActiveModeBadge || PromptText.Contains('\n') || PromptText.Length > 20);
+    /// <summary>True when the prompt spans more than one line (explicit newline or soft wrap), showing the WeChat-style expand button.</summary>
+    public bool IsPromptMultiline => !Voice.IsVoiceMode && (PromptText.Contains('\n') || IsPromptWrappedMultiline);
+    public bool IsComposerExpanded => !Voice.IsVoiceMode && (HasPendingAttachments || HasActiveModeBadge || IsPromptMultiline || PromptText.Length > 20);
     public bool ShowSingleRowModelTrigger => ShowInlineModelTrigger && !IsComposerExpanded;
     public bool ShowExpandedToolbarRow => ShowInlineModelTrigger && IsComposerExpanded;
     public bool ShowModelSearch => Composer.Models.Count > 5;
@@ -309,12 +324,18 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             if (Composer.Efforts.Count == 0) return "";
             var current = Composer.Efforts.FirstOrDefault(e => string.Equals(e.Id, Composer.Effort, StringComparison.Ordinal))
                           ?? Composer.Efforts[0];
-            return !string.IsNullOrWhiteSpace(current.Detail) ? current.Detail! : current.Label;
+            return !string.IsNullOrWhiteSpace(current.Detail)
+                   && !string.Equals(current.Detail, current.Label, StringComparison.OrdinalIgnoreCase)
+                ? current.Detail!
+                : "";
         }
     }
     public bool HasPendingAttachments => PendingAttachments.Count > 0;
     public bool HasComposerInput => !string.IsNullOrWhiteSpace(PromptText) || HasPendingAttachments;
     public bool CanAttach => IsLoaded && _workspace.SupportsUpload(Session.Project.Host);
+    /// <summary>True when the '+' composer menu has at least one action (attachments and/or voice input).</summary>
+    public bool CanOpenPlusMenu => CanAttach || Voice.IsSupported;
+    public bool IsPlusButtonEnabled => (CanAttach && !IsUploading) || Voice.IsSupported;
     public bool CanStop => IsLoaded && (IsWorking || IsWaiting);
     public bool CanSend => IsLoaded && !IsSending && !IsUploading && HasComposerInput;
     /// <summary>Merged right-side primary action: shows Stop only when active and the composer has no draft text or attachments.</summary>
@@ -445,6 +466,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         var attachments = staged.Count > 0 ? staged.Select(a => a.RemotePath).ToList() : null;
         var mentions = MentionText.DistinctInOrder(MentionText.Scan(text, _draftMentions));
         IsSending = true;
+        IsExpandedComposerOpen = false;
+        IsPromptWrappedMultiline = false;
         PromptText = "";
         PendingAttachments.Clear();
         try
@@ -477,9 +500,20 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     private void OpenAttachPicker()
     {
-        if (!CanAttach || IsUploading) return;
+        if (!IsPlusButtonEnabled) return;
         AttachPickerRequested?.Invoke();
     }
+
+    [RelayCommand]
+    private void OpenExpandedComposer()
+    {
+        if (Voice.IsVoiceMode) return;
+        CollapseTaskList();
+        IsExpandedComposerOpen = true;
+    }
+
+    [RelayCommand]
+    private void CloseExpandedComposer() => IsExpandedComposerOpen = false;
 
     [RelayCommand]
     private Task AttachImageAsync() => PickAndUploadAttachmentAsync(_pickImage, forceImagePrepare: true);
@@ -620,6 +654,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     partial void OnPromptTextChanged(string value)
     {
+        if (string.IsNullOrEmpty(value)) IsPromptWrappedMultiline = false;
         // The field moves its caret right after changing the text; until then assume the edit happened at the caret.
         var delta = value.Length - _lastPromptLength;
         _lastPromptLength = value.Length;
@@ -1225,10 +1260,17 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     {
         if (e.PropertyName == nameof(VoiceComposerViewModel.IsVoiceMode))
         {
+            if (Voice.IsVoiceMode) IsExpandedComposerOpen = false;
             OnPropertyChanged(nameof(ShowInlineModelTrigger));
+            OnPropertyChanged(nameof(IsPromptMultiline));
             OnPropertyChanged(nameof(IsComposerExpanded));
             OnPropertyChanged(nameof(ShowSingleRowModelTrigger));
             OnPropertyChanged(nameof(ShowExpandedToolbarRow));
+        }
+        else if (e.PropertyName == nameof(VoiceComposerViewModel.IsSupported))
+        {
+            OnPropertyChanged(nameof(CanOpenPlusMenu));
+            OnPropertyChanged(nameof(IsPlusButtonEnabled));
         }
     }
 
@@ -1382,6 +1424,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (!HasQueued && IsQueueExpanded) IsQueueExpanded = false;
         SyncComposerSheetState();
         OnPropertyChanged(nameof(CanAttach));
+        OnPropertyChanged(nameof(CanOpenPlusMenu));
+        OnPropertyChanged(nameof(IsPlusButtonEnabled));
         OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(CanSend));
         OnPropertyChanged(nameof(ShowComposerStop));

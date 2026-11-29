@@ -123,7 +123,10 @@ public sealed class MobileProjectIconCache
                 var imageKey = key[prefix.Length..];
                 if (!activeImageKeys.Contains(imageKey))
                 {
-                    _bitmaps.Remove(key);
+                    if (_bitmaps.Remove(key, out var removed))
+                    {
+                        removed?.Dispose();
+                    }
                 }
             }
         }

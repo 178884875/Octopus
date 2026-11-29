@@ -12,7 +12,7 @@
         <AssemblyName>Octopus.Mobile.iOS</AssemblyName>
         <ApplicationId>com.aidotnet.octopus.mobile</ApplicationId>
         <ApplicationTitle>Octopus</ApplicationTitle>
-        <ApplicationVersion>7</ApplicationVersion>
+        <ApplicationVersion>8</ApplicationVersion>
         <ApplicationDisplayVersion>1.0.3</ApplicationDisplayVersion>
         <AppleAppManifest>Info.plist</AppleAppManifest>
         <!-- The .NET 11 SDK's optimized AOT publish drops Avalonia's compiled XAML (see Octopus.App.csproj). -->
