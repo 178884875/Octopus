@@ -40,10 +40,24 @@ public sealed partial class GitPanelViewModel : ObservableObject
     private Task? _queued;
     private bool _queuedLog;
 
-    public GitPanelViewModel(IGitService git, IDialogService? dialogs = null)
+    public GitPanelViewModel(
+        IGitService git,
+        IDialogService? dialogs = null,
+        Services.Forge.IPullRequestProvider? pullRequests = null,
+        Services.Forge.IPullRequestReviewSessionStore? prReviewStore = null,
+        IProjectService? projects = null,
+        Services.Workspaces.IWorkspaceManager? workspaceManager = null,
+        IItemOpener? itemOpener = null,
+        Platform.IFileOpener? fileOpener = null)
     {
         _git = _local = git;
         _dialogs = dialogs;
+        _pullRequests = pullRequests;
+        _prReviewStore = prReviewStore;
+        _projects = projects;
+        _workspaceManager = workspaceManager;
+        _itemOpener = itemOpener;
+        _fileOpener = fileOpener;
     }
 
     /// <summary>The change groups (staged, changed, untracked), each with its rows.</summary>
@@ -333,6 +347,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
         SelectedCommit = null;
         SelectedCommitFile = null;
         BranchName = "";
+        ResetPrState();
         AheadBehind = "";
         IsClean = false;
         IsAmend = false;
@@ -621,7 +636,15 @@ public sealed partial class GitPanelViewModel : ObservableObject
     private Task Pull() => RunAsync(root => _git.PullAsync(root), includeLog: true, AppLangResourceKind.ExplorerBusyPull);
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
-    private Task Push() => RunAsync(root => _git.PushAsync(root), includeLog: true, AppLangResourceKind.ExplorerBusyPush);
+    private Task Push() => RunAsync(async root =>
+    {
+        var result = await _git.PushAsync(root);
+        if (result.Succeeded)
+        {
+            await HandlePostPushPrReplyAsync(root);
+        }
+        return result;
+    }, includeLog: true, AppLangResourceKind.ExplorerBusyPush);
 
     [RelayCommand(CanExecute = nameof(IsIdle))]
     private Task Fetch() => RunAsync(root => _git.FetchAsync(root), includeLog: true, AppLangResourceKind.ExplorerBusyFetch);

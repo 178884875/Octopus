@@ -37,17 +37,29 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
     private int _version;
     private bool _disposed;
 
-    public DiffTabViewModel(DiffTabRequest request, IGitService git, IFileTreeService files, ISettingsStore settings)
+    public DiffTabViewModel(
+        DiffTabRequest request,
+        IGitService git,
+        IFileTreeService files,
+        ISettingsStore settings,
+        Services.Forge.IPullRequestReviewSessionStore? prReviewStore = null,
+        Services.Forge.IPullRequestProvider? prProvider = null,
+        Services.IDialogService? dialogs = null)
     {
         _request = request;
         _git = git;
         _files = files;
         _settings = settings;
+        _prReviewStore = prReviewStore;
+        _prProvider = prProvider;
+        _dialogs = dialogs;
         _settings.Changed += OnSettingsChanged;
         var name = System.IO.Path.GetFileName(request.Path);
-        Title = request.Commit is { } commit
-            ? AppLangResources.Format(AppLangResourceKind.DiffTitleCommit, name, commit[..Math.Min(7, commit.Length)])
-            : AppLangResources.Format(request.Staged ? AppLangResourceKind.DiffTitleStaged : AppLangResourceKind.DiffTitleChanges, name);
+        Title = request.BaseRef is { } baseRef && request.HeadRef is { } headRef
+            ? $"{name} ({baseRef} → {headRef})"
+            : request.Commit is { } commit
+                ? AppLangResources.Format(AppLangResourceKind.DiffTitleCommit, name, commit[..Math.Min(7, commit.Length)])
+                : AppLangResources.Format(request.Staged ? AppLangResourceKind.DiffTitleStaged : AppLangResourceKind.DiffTitleChanges, name);
         MonoFontFamily = string.IsNullOrWhiteSpace(settings.Current.Terminal.FontFamily) ? null : settings.Current.Terminal.FontFamily;
         FontSize = settings.Current.Terminal.FontSize is > 6 and < 60 ? settings.Current.Terminal.FontSize : 13;
         var shown = request.Path.Replace('\\', '/');
@@ -57,12 +69,13 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         Language = FileLanguages.For(name);
         EditorLanguageId = FileLanguages.ForCodeEditor(name);
 
-        // What a commit changed never changes: nothing to watch.
-        if (request.Commit is null)
+        // What a commit or ref-to-ref diff changed never changes: nothing to watch.
+        if (request.Commit is null && request.BaseRef is null)
         {
             _watches.Add(files.WatchFile(request.FullPath, Reload, Debounce));
             _ = WatchRepositoryAsync();
         }
+        InitPrReview();
         _ = RefreshAsync();
     }
 
@@ -386,6 +399,15 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
                 diff = BuildFallbackDiff(leftSide, working);
                 pair = new GitFileDiffPair(leftSide, working, CanEditModified: worktreeDoc is not null);
             }
+            else if (Request.BaseRef is { } baseRef && Request.HeadRef is { } headRef)
+            {
+                diff = await _git.GetRefFileDiffAsync(Request.RepositoryRoot, baseRef, headRef, Request.Path, Request.OriginalPath, Request.UseThreeDot);
+                var experiments = _settings.Current.Experiments;
+                if (experiments.DiffEditor && diff is { Kind: GitFileDiffKind.Text, IsTruncated: false })
+                {
+                    pair = await _git.GetRefFileDiffPairAsync(Request.RepositoryRoot, baseRef, headRef, Request.Path, Request.OriginalPath, Request.UseThreeDot);
+                }
+            }
             else
             {
                 diff = Request.Commit is { } commit
@@ -668,6 +690,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         _settings.Changed -= OnSettingsChanged;
+        DisposePrReview();
         foreach (var watch in _watches) watch.Dispose();
         _watches.Clear();
     }

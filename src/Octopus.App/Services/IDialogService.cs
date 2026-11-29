@@ -114,6 +114,24 @@ public interface IDialogService
     /// <summary>Asks whether closing the main window should minimize to the system tray or quit Octopus.</summary>
     Task<CloseWindowPromptResult> AskCloseWindowActionAsync() =>
         Task.FromResult(new CloseWindowPromptResult(CloseWindowDecision.Quit, false));
+
+    /// <summary>Shows the multi-worktree aggregated review &amp; convergence modal for a project.</summary>
+    Task<Octopus.App.Services.Workspaces.ConvergenceResult?> ShowWorktreeConvergenceAsync(
+        Octopus.Core.Projects.Project project,
+        Octopus.App.Services.Workspaces.IWorkspaceConvergenceService convergence,
+        Octopus.Git.IGitService git,
+        IItemOpener? opener = null,
+        Action<Octopus.App.Files.DiffTabRequest>? openDiff = null,
+        Action<string>? switchToWorkspace = null) =>
+        Task.FromResult<Octopus.App.Services.Workspaces.ConvergenceResult?>(null);
+
+    /// <summary>Prompts for Pull Request metadata (title, Markdown body, base branch, draft, reviewers) before creating a PR.</summary>
+    Task<Octopus.App.Services.Forge.CreatePullRequestRequest?> AskCreatePullRequestAsync(
+        string currentBranch,
+        IReadOnlyList<string> baseBranches,
+        string? defaultTitle = null,
+        string? defaultBody = null) =>
+        Task.FromResult<Octopus.App.Services.Forge.CreatePullRequestRequest?>(null);
 }
 
 /// <summary>Choice returned by the window-close tray prompt.</summary>

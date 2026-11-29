@@ -33,6 +33,7 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<ISignalAttachPlanner, SignalAttachPlanner>();
         services.AddSingleton<IMcpClient, McpJsonRpcClient>();
         services.AddSingleton<McpConfigInjector>();
+        services.AddSingleton<Memory.IProjectMemoryService, Memory.ProjectMemoryService>();
         services.AddSingleton<IProbeRunner, ProbeRunner>();
         services.TryAddSingleton<IAccountStore, InMemoryAccountStore>();
         services.TryAddSingleton<IProviderStore, InMemoryProviderStore>();

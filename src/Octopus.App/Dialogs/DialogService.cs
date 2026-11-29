@@ -928,6 +928,148 @@ public sealed class DialogService(
             return result is true ? model.BuildResult() : null;
         });
 
+    public Task<Octopus.App.Services.Workspaces.ConvergenceResult?> ShowWorktreeConvergenceAsync(
+        Octopus.Core.Projects.Project project,
+        Octopus.App.Services.Workspaces.IWorkspaceConvergenceService convergence,
+        Octopus.Git.IGitService git,
+        IItemOpener? opener = null,
+        Action<Octopus.App.Files.DiffTabRequest>? openDiff = null,
+        Action<string>? switchToWorkspace = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+
+            var model = new WorktreeConvergenceViewModel(project, convergence, git, this, opener, openDiff, switchToWorkspace);
+            var view = new WorktreeConvergenceView(model);
+            Octopus.App.Services.Workspaces.ConvergenceResult? lastResult = null;
+
+            var closeButton = new TKCode.Arc.Button
+            {
+                Content = Octopus.App.Plugins.PluginText.Get("关闭", "Close"),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var executeButton = new TKCode.Arc.Button
+            {
+                Content = model.ExecuteButtonText,
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanExecute,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(closeButton);
+            actions.Children.Add(executeButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Large,
+                Title = Octopus.App.Plugins.PluginText.Get("多工作区聚合评审与收敛", "Worktree Review & Convergence"),
+                Description = Octopus.App.Plugins.PluginText.Get(
+                    "集中对比各并行分支改动、标记保留/丢弃，并在预检确认后一键合并收敛。",
+                    "Compare parallel worktree branches, decide Keep/Discard/Later, and converge safely with pre-flight checks."),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthLG)] = 900.0;
+
+            void SyncButtons()
+            {
+                executeButton.Content = model.ExecuteButtonText;
+                executeButton.IsEnabled = model.CanExecute;
+                executeButton.IsLoading = model.IsExecuting;
+                closeButton.IsEnabled = !model.IsExecuting;
+            }
+
+            model.StateChanged += (_, _) => Dispatcher.UIThread.Post(SyncButtons);
+            closeButton.Click += (_, _) => dialog.Close(false);
+            executeButton.Click += async (_, _) =>
+            {
+                var res = await model.ExecuteConvergenceAsync();
+                if (res is not null)
+                {
+                    lastResult = res;
+                    if (res.Succeeded)
+                    {
+                        dialog.Close(true);
+                    }
+                }
+            };
+
+            await dialog.ShowAsync(windows.Window);
+            return lastResult;
+        });
+
+    public Task<Octopus.App.Services.Forge.CreatePullRequestRequest?> AskCreatePullRequestAsync(
+        string currentBranch,
+        IReadOnlyList<string> baseBranches,
+        string? defaultTitle = null,
+        string? defaultBody = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+
+            var model = new CreatePullRequestViewModel(currentBranch, baseBranches, defaultTitle, defaultBody);
+            var view = new CreatePullRequestView(model);
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var createButton = new TKCode.Arc.Button
+            {
+                Content = Octopus.App.Plugins.PluginText.Get("创建 Pull Request", "Create Pull Request"),
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanConfirm,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(createButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Medium,
+                Title = Octopus.App.Plugins.PluginText.Get("创建 Pull Request", "Create Pull Request"),
+                Description = Octopus.App.Plugins.PluginText.Get(
+                    "通过本地 gh CLI 为当前分支创建 GitHub Pull Request。",
+                    "Create a GitHub Pull Request for the current branch via local gh CLI."),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 560.0;
+
+            model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => createButton.IsEnabled = model.CanConfirm);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            createButton.Click += (_, _) =>
+            {
+                if (model.CanConfirm)
+                {
+                    dialog.Close(true);
+                }
+            };
+
+            var confirmed = await dialog.ShowAsync(windows.Window);
+            return confirmed is true ? model.BuildRequest() : null;
+        });
+
     private static Task<T> OnUiAsync<T>(Func<Task<T>> action) =>
         Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
 

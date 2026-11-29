@@ -294,7 +294,65 @@ public interface IGitService
     /// <summary>Marks a manually edited conflicted file as resolved (<c>git add</c>).</summary>
     Task<GitCommandResult> MarkConflictResolvedAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
         StageAsync(repositoryRoot, [path], cancellationToken);
+
+    /// <summary>
+    /// Summarizes commits ahead/behind and per-file added/deleted line counts comparing <paramref name="headRef"/>
+    /// against <paramref name="baseRef"/> (uses merge-base semantics when <paramref name="useThreeDot"/> is true, or direct A..B diff when false).
+    /// </summary>
+    Task<GitBranchDiffSummary?> GetBranchDiffSummaryAsync(
+        string repositoryRoot,
+        string baseRef,
+        string headRef,
+        bool useThreeDot = true,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<GitBranchDiffSummary?>(null);
+
+    /// <summary>Reads the unified diff of one file between <paramref name="baseRef"/> and <paramref name="headRef"/>.</summary>
+    Task<GitFileDiff?> GetRefFileDiffAsync(
+        string repositoryRoot,
+        string baseRef,
+        string headRef,
+        string path,
+        string? originalPath = null,
+        bool useThreeDot = true,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<GitFileDiff?>(null);
+
+    /// <summary>Reads full original and modified text of one file between <paramref name="baseRef"/> and <paramref name="headRef"/>.</summary>
+    Task<GitFileDiffPair?> GetRefFileDiffPairAsync(
+        string repositoryRoot,
+        string baseRef,
+        string headRef,
+        string path,
+        string? originalPath = null,
+        bool useThreeDot = true,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<GitFileDiffPair?>(null);
+
+    /// <summary>Applies only the selected file paths from <paramref name="sourceRef"/> into the working tree and index of <paramref name="repositoryRoot"/>.</summary>
+    Task<GitCommandResult> CheckoutFilesFromRefAsync(
+        string repositoryRoot,
+        string sourceRef,
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Selective file checkout is not supported on this git backend."));
 }
+
+public sealed record GitBranchDiffFile(
+    string Path,
+    GitChangeKind Kind,
+    int AddedLines,
+    int DeletedLines,
+    string? OriginalPath = null);
+
+public sealed record GitBranchDiffSummary(
+    string BaseRef,
+    string HeadRef,
+    int CommitsAhead,
+    int CommitsBehind,
+    int TotalAdded,
+    int TotalDeleted,
+    IReadOnlyList<GitBranchDiffFile> Files);
 
 public enum GitOperationKind
 {

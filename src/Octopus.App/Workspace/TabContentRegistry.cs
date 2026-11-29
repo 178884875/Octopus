@@ -315,7 +315,9 @@ public sealed class TabContentRegistry(
             services.GetService<Octopus.App.Collab.ICollabCoordinator>(),
             services.GetService<Octopus.App.Bots.BotScheduleMcpServer>(),
             services.GetService<IWorkspaceFileIndex>(),
-            services.GetService<Octopus.Agents.Providers.IAgentBackendResolver>());
+            services.GetService<Octopus.Agents.Providers.IAgentBackendResolver>(),
+            services.GetService<Octopus.Agents.Memory.IProjectMemoryService>(),
+            services.GetService<Octopus.Platform.IAppPaths>());
         createdModel = vm;
         return new AgentGuiTabView { DataContext = vm };
     }
@@ -338,7 +340,14 @@ public sealed class TabContentRegistry(
         var access = services.GetService<Octopus.App.Remote.RemoteProjectAccess>();
         var control = new DiffTabView
         {
-            DataContext = new DiffTabViewModel(request, access?.GitOf(current) ?? git, access?.GitOf(current) is null ? files : access.TreeOf(current) ?? files, settings),
+            DataContext = new DiffTabViewModel(
+                request,
+                access?.GitOf(current) ?? git,
+                access?.GitOf(current) is null ? files : access.TreeOf(current) ?? files,
+                settings,
+                services.GetService<Octopus.App.Services.Forge.IPullRequestReviewSessionStore>(),
+                services.GetService<Octopus.App.Services.Forge.IPullRequestProvider>(),
+                services.GetService<IDialogService>()),
         };
         lock (_gate)
         {

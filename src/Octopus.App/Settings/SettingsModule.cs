@@ -8,6 +8,7 @@ using Octopus.App.Settings.General;
 using Octopus.App.Settings.Mcp;
 using Octopus.App.Settings.Providers;
 using Octopus.App.Settings.Shortcuts;
+using Octopus.App.Settings.Skills;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Terminal;
 using Octopus.App.Settings.Workspaces;
@@ -24,6 +25,7 @@ internal static class SettingsModule
         services.AddTransient<AgentsSettingsViewModel>();
         services.AddTransient<ProvidersSettingsViewModel>();
         services.AddTransient<McpSettingsViewModel>();
+        services.AddTransient<SkillsSettingsViewModel>();
         services.AddTransient<BudgetSettingsViewModel>();
         services.AddTransient<GeneralSettingsViewModel>();
         services.AddTransient<WorkspaceCleanupSettingsViewModel>();

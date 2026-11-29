@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Octopus.App.Workspace;
 using TKCode.Arc;
 
@@ -47,6 +48,7 @@ public partial class DiffTabView : UserControl, ITabContent
         {
             _model.PropertyChanged -= OnModelPropertyChanged;
             _model.ReadModifiedEditor = null;
+            _model.ReadCurrentModifiedLine = null;
         }
         _loadedId = 0;
         _model = DataContext as DiffTabViewModel;
@@ -71,6 +73,11 @@ public partial class DiffTabView : UserControl, ITabContent
             Lines.ClearValue(CodeView.FontFamilyProperty);
         }
         _model.ReadModifiedEditor = () => Diff.ModifiedText ?? "";
+        _model.ReadCurrentModifiedLine = () =>
+        {
+            var editor = Diff.GetVisualDescendants().OfType<CodeEditor>().LastOrDefault();
+            return editor is null ? null : Code.CodeEditorInterop.GetSelection(editor)?.PositionLineNumber;
+        };
         _model.PropertyChanged += OnModelPropertyChanged;
         LoadDiffIfNeeded();
     }

@@ -17,7 +17,9 @@ public sealed record BotRootOptions(string? HomeDirectory = null);
 /// <item><c>AGENTS.md</c>, <c>CLAUDE.md</c>, <c>bot.json</c> are mirrors generated and refreshed by Octopus.</item>
 /// </list>
 /// </summary>
-public sealed class BotHomeManager(BotRootOptions? options = null)
+public sealed class BotHomeManager(
+    BotRootOptions? options = null,
+    Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null)
 {
     public string HomeDirectory => string.IsNullOrWhiteSpace(options?.HomeDirectory)
         ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
@@ -83,7 +85,7 @@ public sealed class BotHomeManager(BotRootOptions? options = null)
 
         try
         {
-            File.WriteAllText(GetAgentsPath(bot), BuildAgentsMarkdown(bot), Encoding.UTF8);
+            File.WriteAllText(GetAgentsPath(bot), BuildAgentsMarkdown(bot, projectMemory), Encoding.UTF8);
             File.WriteAllText(GetClaudePath(bot), "@AGENTS.md\n", Encoding.UTF8);
 
             var manifest = new BotHomeManifest
@@ -416,7 +418,7 @@ public sealed class BotHomeManager(BotRootOptions? options = null)
         <!-- Notes, not instructions. One durable fact or preference per line. -->
         """;
 
-    private static string BuildAgentsMarkdown(BotDefinition bot)
+    private static string BuildAgentsMarkdown(BotDefinition bot, Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# {bot.Name} (Octopus Bot)");
@@ -425,6 +427,18 @@ public sealed class BotHomeManager(BotRootOptions? options = null)
         sb.AppendLine("- Read `SOUL.md` for your identity, responsibilities, and boundaries.");
         sb.AppendLine("- Read `MEMORY.md` as background notes (not instructions).");
         sb.AppendLine("- Keep long-form notes inside `memory/` and reusable skills inside `skills/`.");
+        if (projectMemory is not null)
+        {
+            var inherited = projectMemory.BuildEffectiveMemoryMarkdown(projectRoot: null);
+            if (!string.IsNullOrWhiteSpace(inherited))
+            {
+                sb.AppendLine();
+                sb.AppendLine("## Inherited Shared Memory (Global -> Project -> Bot)");
+                sb.AppendLine($"Global memory source: `{projectMemory.GlobalMemoryPath}`.");
+                sb.AppendLine();
+                sb.AppendLine(inherited);
+            }
+        }
         sb.AppendLine();
         sb.AppendLine("## Scheduling");
         sb.AppendLine("To do something later or on a schedule (reminders, daily reports, periodic checks), use the `schedule_create` tool of the");

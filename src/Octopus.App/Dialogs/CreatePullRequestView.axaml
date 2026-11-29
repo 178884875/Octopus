@@ -1,0 +1,43 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:dialogs="using:Octopus.App.Dialogs"
+             x:Class="Octopus.App.Dialogs.CreatePullRequestView"
+             x:DataType="dialogs:CreatePullRequestViewModel">
+    <StackPanel Spacing="10">
+        <TextBlock Classes="hint" Text="{Binding LabelHeadBranch}" />
+
+        <StackPanel Spacing="4">
+            <TextBlock Classes="caption" Text="{Binding LabelTitle}" />
+            <arc:Input Text="{Binding Title, Mode=TwoWay}" />
+        </StackPanel>
+
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+            <StackPanel Spacing="4">
+                <TextBlock Classes="caption" Text="{Binding LabelBaseBranch}" />
+                <ComboBox ItemsSource="{Binding BaseBranches}"
+                          SelectedItem="{Binding BaseBranch, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock Classes="caption" Text="{Binding LabelReviewers}" />
+                <arc:Input Text="{Binding ReviewersText, Mode=TwoWay}" Placeholder="alice, bob" />
+            </StackPanel>
+        </Grid>
+
+        <StackPanel Spacing="4">
+            <TextBlock Classes="caption" Text="{Binding LabelBody}" />
+            <arc:Textarea Text="{Binding Body, Mode=TwoWay}"
+                          Placeholder="{Binding LabelBodyPlaceholder}"
+                          MinHeight="130" MaxHeight="220" />
+        </StackPanel>
+
+        <CheckBox IsChecked="{Binding IsDraft, Mode=TwoWay}" Content="{Binding LabelDraft}" />
+
+        <Border CornerRadius="6" Padding="8,6"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+            <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding LabelConfirmHint}" />
+        </Border>
+    </StackPanel>
+</UserControl>

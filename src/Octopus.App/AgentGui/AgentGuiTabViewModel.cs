@@ -412,6 +412,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool _immediateFlushPosted;
     private bool _disposed;
     private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
+    private readonly Octopus.Agents.Memory.IProjectMemoryService? _projectMemory;
+    private readonly Octopus.Platform.IAppPaths? _appPaths;
 
     public AgentGuiTabViewModel(
         Project project,
@@ -436,7 +438,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         ICollabCoordinator? collab = null,
         BotScheduleMcpServer? botScheduleMcp = null,
         IWorkspaceFileIndex? workspaceFileIndex = null,
-        Octopus.Agents.Providers.IAgentBackendResolver? backends = null)
+        Octopus.Agents.Providers.IAgentBackendResolver? backends = null,
+        Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null,
+        Octopus.Platform.IAppPaths? appPaths = null)
     {
         _project = project;
         _item = item;
@@ -453,6 +457,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _activity = activity;
         _accounts = accounts;
         _backends = backends;
+        _projectMemory = projectMemory;
+        _appPaths = appPaths;
         _workspaceCommands = workspaceCommands;
         _subagents = subagents;
         _modelDiscovery = modelDiscovery;
@@ -1702,6 +1708,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             var installation = _scanner.Find(_definition.Id);
             var perm = Composer.SelectedPermissionId ?? PermissionModes.Default;
+            IReadOnlyDictionary<string, string>? mergedLaunchEnv = _item.Launch?.Env;
+            var memoryEnv = _projectMemory is not null && _appPaths is not null
+                ? _projectMemory.BuildAcpLaunchEnv(_definition.Id, WorkingDirectory, _appPaths.CacheDirectory)
+                : null;
+            if (memoryEnv is { Count: > 0 })
+            {
+                var combined = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (k, v) in memoryEnv) combined[k] = v;
+                if (mergedLaunchEnv is not null)
+                {
+                    foreach (var (k, v) in mergedLaunchEnv)
+                    {
+                        if (k == "OPENCODE_CONFIG_CONTENT" && combined.TryGetValue(k, out var existing))
+                        {
+                            combined[k] = Octopus.Agents.Providers.ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                        }
+                        else
+                        {
+                            combined[k] = v;
+                        }
+                    }
+                }
+                mergedLaunchEnv = combined;
+            }
             var plan = await _launchResolver.ResolveAsync(
                 _definition,
                 installation,
@@ -1712,7 +1742,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 unsetEnv,
                 ct,
                 progress => SetUi(() => StatusDetail = progress),
-                launchEnv: _item.Launch?.Env,
+                launchEnv: mergedLaunchEnv,
                 initialModelId: effectiveInitialModel,
                 initialEffortId: _desiredEffortId).ConfigureAwait(false);
 

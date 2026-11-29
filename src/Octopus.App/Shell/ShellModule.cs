@@ -34,8 +34,11 @@ internal static class ShellModule
         services.AddSingleton<IItemOpener, ItemOpener>();
         services.AddSingleton<Octopus.App.Files.Lsp.ILanguageServerManager, Octopus.App.Files.Lsp.LanguageServerManager>();
         services.AddSingleton<Octopus.App.Services.Workspaces.IGitHubTaskProvider, Octopus.App.Services.Workspaces.GhCliTaskProvider>();
+        services.AddSingleton<Octopus.App.Services.Forge.IPullRequestProvider, Octopus.App.Services.Forge.GhCliPullRequestProvider>();
+        services.AddSingleton<Octopus.App.Services.Forge.IPullRequestReviewSessionStore, Octopus.App.Services.Forge.PullRequestReviewSessionStore>();
         services.AddSingleton<Octopus.App.Services.Workspaces.IWorkspaceManager, Octopus.App.Services.Workspaces.WorkspaceManager>();
         services.AddSingleton<Octopus.App.Services.Workspaces.IWorkspaceCleanupService, Octopus.App.Services.Workspaces.WorkspaceCleanupService>();
+        services.AddSingleton<Octopus.App.Services.Workspaces.IWorkspaceConvergenceService, Octopus.App.Services.Workspaces.WorkspaceConvergenceService>();
         services.AddSingleton<Octopus.App.Services.Sandboxes.SandboxLifecycleCoordinator>();
         // Terminal sessions by item id: they live apart from the tabs that show them (design/12-远程操作.md §4.1).
         services.AddSingleton<Octopus.Terminal.Avalonia.TerminalSessionRegistry>();

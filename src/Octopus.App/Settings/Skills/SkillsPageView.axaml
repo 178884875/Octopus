@@ -1,0 +1,202 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:skills="using:Octopus.App.Settings.Skills"
+             xmlns:pluginSettings="using:Octopus.App.Plugins.Settings"
+             x:Class="Octopus.App.Settings.Skills.SkillsPageView"
+             x:DataType="skills:SkillsSettingsViewModel">
+    <arc:ScrollArea FadeLength="0" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="16" Margin="0,0,0,24">
+            <!-- Page header -->
+            <StackPanel Spacing="4">
+                <TextBlock Classes="title" Text="{Binding PageTitle}" />
+                <TextBlock Classes="subtitle" Text="{Binding PageSubtitle}" />
+                <TextBlock Classes="hint" Text="{Binding CurrentProjectLabel}" />
+            </StackPanel>
+
+            <!-- Top tabs: Skills Library | Project Memory -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <arc:Button Size="Small" Variant="Secondary" Command="{Binding ShowSkillsTabCommand}" Content="{Binding TabSkillsLabel}" />
+                <arc:Button Size="Small" Variant="Secondary" Command="{Binding ShowMemoryTabCommand}" Content="{Binding TabMemoryLabel}" />
+            </StackPanel>
+
+            <arc:Alert Tone="Success" Title="{Binding FeedbackMessage}" IsVisible="{Binding HasFeedback}" />
+            <arc:Alert Tone="Danger" Title="{Binding ErrorMessage}" IsVisible="{Binding HasError}" />
+
+            <!-- ==================== SKILLS LIBRARY TAB ==================== -->
+            <StackPanel Spacing="14" IsVisible="{Binding IsSkillsTab}">
+                <arc:Alert Tone="Warning" Title="{Binding SecurityNoticeTitle}" Content="{Binding SecurityNoticeBody}" />
+
+                <!-- Import toolbar: folder/zip + remote URL with SHA-256 -->
+                <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                        BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        Background="{arc:ArcDesignTokenResource Surface}" Padding="12">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <arc:Input Size="Small" Text="{Binding ImportPathInput, Mode=TwoWay}"
+                                       Placeholder="{Binding LabelImportPath}" />
+                            <arc:Button Grid.Column="1" Size="Small" Variant="Secondary" IsLoading="{Binding IsBusy}"
+                                        Command="{Binding ImportFromPathCommand}" Content="{Binding LabelImportButton}" />
+                            <arc:Button Grid.Column="2" Size="Small" Variant="Primary"
+                                        Command="{Binding StartNewSkillCommand}" Content="{Binding LabelNewSkill}" />
+                        </Grid>
+                        <Grid ColumnDefinitions="*,220,Auto" ColumnSpacing="8">
+                            <arc:Input Size="Small" Text="{Binding RemoteUrlInput, Mode=TwoWay}"
+                                       Placeholder="{Binding LabelRemoteImport}" />
+                            <arc:Input Grid.Column="1" Size="Small" Text="{Binding RemoteSha256Input, Mode=TwoWay}"
+                                       Placeholder="SHA-256 (optional)" />
+                            <arc:Button Grid.Column="2" Size="Small" Variant="Secondary" IsLoading="{Binding IsBusy}"
+                                        Command="{Binding ImportFromUrlCommand}" Content="{Binding LabelRemoteButton}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Split view: Skill list | Visual SKILL.md Editor + Multi-Target Sync -->
+                <Grid ColumnDefinitions="260,*" ColumnSpacing="14">
+                    <!-- Left: Installed skills list -->
+                    <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            Background="{arc:ArcDesignTokenResource Surface}" MinHeight="340" Padding="6">
+                        <Panel>
+                            <TextBlock Classes="hint" Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" IsVisible="{Binding ShowEmptySkills}" Text="{Binding LabelEmptySkills}" />
+                            <ListBox ItemsSource="{Binding Skills}" SelectedItem="{Binding SelectedSkill, Mode=TwoWay}"
+                                     Background="Transparent" BorderThickness="0">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="skills:SkillListItemViewModel">
+                                        <StackPanel Spacing="3" Margin="2,4">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Version}" />
+                                                <arc:Badge Size="Small" Tone="Info" Content="{Binding ScopeLabel}" />
+                                                <arc:Badge Size="Small" Tone="Warning" IsVisible="{Binding IsThirdParty}" Content="{Binding ThirdPartyBadge}" />
+                                            </StackPanel>
+                                            <TextBlock Classes="hint" Text="{Binding Description}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="mono" FontSize="10" Text="{Binding TargetsLabel}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Panel>
+                    </Border>
+
+                    <!-- Right: Visual SKILL.md editor & BuiltInTargets checkboxes -->
+                    <Border Grid.Column="1" CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            Background="{arc:ArcDesignTokenResource Surface}" Padding="14">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,110,170" ColumnSpacing="8">
+                                <StackPanel Spacing="3">
+                                    <TextBlock Classes="group" Text="{Binding LabelSkillName}" />
+                                    <arc:Input Size="Small" Text="{Binding EditorName, Mode=TwoWay}" Placeholder="commit-conventions" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Classes="group" Text="{Binding LabelSkillVersion}" />
+                                    <arc:Input Size="Small" Text="{Binding EditorVersion, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Spacing="3">
+                                    <TextBlock Classes="group" Text="Scope" />
+                                    <ComboBox SelectedIndex="{Binding EditorScopeIndex, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                                        <ComboBoxItem Content="{Binding LabelGlobalScope}" />
+                                        <ComboBoxItem Content="{Binding LabelProjectScope}" IsEnabled="{Binding HasCurrentProject}" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="group" Text="{Binding LabelSkillDesc}" />
+                                <arc:Input Size="Small" Text="{Binding EditorDescription, Mode=TwoWay}" />
+                            </StackPanel>
+
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="group" Text="{Binding LabelSkillBody}" />
+                                <arc:Textarea Text="{Binding EditorBody, Mode=TwoWay}" MinHeight="140" MaxHeight="240" />
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <arc:Button Size="Small" Variant="Primary" Command="{Binding SaveCurrentSkillCommand}" Content="{Binding LabelSaveSkill}" />
+                                <arc:Button Size="Small" Variant="Danger" Command="{Binding DeleteSelectedSkillCommand}" Content="{Binding LabelDeleteSkill}" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" Margin="0,4" />
+
+                            <TextBlock Classes="group" Text="{Binding LabelTargetAgents}" />
+                            <ItemsControl ItemsSource="{Binding TargetRows}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="2" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="pluginSettings:SkillTargetRowViewModel">
+                                        <Border Margin="0,0,6,6" Padding="8,6" CornerRadius="6"
+                                                BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" Spacing="2">
+                                                    <TextBlock Classes="name" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Classes="mono" FontSize="10" Text="{Binding ResolvedPath}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <arc:Badge Grid.Column="2" Size="Small" Tone="{Binding StatusTone}" Content="{Binding StatusLabel}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <arc:Button Size="Small" Variant="Secondary" IsLoading="{Binding IsBusy}"
+                                        Command="{Binding SyncSelectedSkillToTargetsCommand}"
+                                        Content="{Binding LabelSyncTargets}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </StackPanel>
+
+            <!-- ==================== PROJECT MEMORY TAB ==================== -->
+            <StackPanel Spacing="14" IsVisible="{Binding IsMemoryTab}">
+                <TextBlock Classes="hint" Text="{Binding LabelMemoryHierarchy}" />
+
+                <arc:Alert Tone="Warning" IsVisible="{Binding ShowUserAgentsMdWarning}"
+                           Title="{Binding LabelConflictStrategy}" Content="{Binding LabelUserAgentsWarning}" />
+
+                <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                        BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        Background="{arc:ArcDesignTokenResource Surface}" Padding="14">
+                    <StackPanel Spacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="name" Text="{Binding LabelGlobalMemory}" />
+                            <arc:Textarea Text="{Binding GlobalMemoryContent, Mode=TwoWay}" MinHeight="120" MaxHeight="220" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="4" IsEnabled="{Binding HasCurrentProject}">
+                            <TextBlock Classes="name" Text="{Binding LabelProjectMemory}" />
+                            <arc:Textarea Text="{Binding ProjectMemoryContent, Mode=TwoWay}" MinHeight="140" MaxHeight="260" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="4" IsVisible="{Binding HasCurrentProject}">
+                            <TextBlock Classes="group" Text="{Binding LabelConflictStrategy}" />
+                            <ComboBox SelectedIndex="{Binding MemoryConflictStrategyIndex, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="{Binding LabelConflictRef}" />
+                                <ComboBoxItem Content="{Binding LabelConflictMerge}" />
+                                <ComboBoxItem Content="{Binding LabelConflictSeparate}" />
+                            </ComboBox>
+                            <TextBlock Classes="hint" Text="{Binding MemoryStatusSummary}" />
+                        </StackPanel>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <arc:Button Size="Small" Variant="Primary"
+                                        Command="{Binding SaveAndSyncMemoryCommand}"
+                                        Content="{Binding LabelSaveAndSyncMemory}" />
+                            <arc:Button Size="Small" Variant="Ghost"
+                                        Command="{Binding RefreshMemoryCommand}">
+                                <lucide:LucideIcon Kind="RefreshCw" Size="14" />
+                            </arc:Button>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </arc:ScrollArea>
+</UserControl>

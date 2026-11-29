@@ -14,12 +14,17 @@ public sealed record DiffTabRequest(
     string? Commit = null,
     string? FallbackOriginalText = null,
     string? FallbackModifiedText = null,
-    bool IsConflict = false)
+    bool IsConflict = false,
+    string? BaseRef = null,
+    string? HeadRef = null,
+    bool UseThreeDot = true)
 {
-    /// <summary>One tab per file and side (staged, not staged, conflict, or a commit): asking again activates the tab that is open.</summary>
+    /// <summary>One tab per file and side (staged, not staged, conflict, branch compare, or a commit): asking again activates the tab that is open.</summary>
     public string Key => IsConflict
         ? $"diff:conflict:{FullPath}"
-        : (Commit is { } commit ? $"diff:commit:{commit}:{FullPath}" : $"diff:{(Staged ? "staged" : "worktree")}:{FullPath}");
+        : (BaseRef is { } baseRef && HeadRef is { } headRef
+            ? $"diff:ref:{baseRef}:{(UseThreeDot ? "..." : "..")}:{headRef}:{FullPath}"
+            : (Commit is { } commit ? $"diff:commit:{commit}:{FullPath}" : $"diff:{(Staged ? "staged" : "worktree")}:{FullPath}"));
 
     /// <summary>The change <paramref name="commit"/> made to one of its files.</summary>
     public static DiffTabRequest ForCommit(string repositoryRoot, string commit, GitCommitFile file) =>
@@ -30,4 +35,7 @@ public sealed record DiffTabRequest(
 
     public static DiffTabRequest ForConflict(string repositoryRoot, GitChange change) =>
         new(repositoryRoot, change.Path, change.FullPath, false, change.OriginalPath, IsConflict: true);
+
+    public static DiffTabRequest ForBranchCompare(string repositoryRoot, string baseRef, string headRef, string path, string? originalPath = null, bool useThreeDot = true) =>
+        new(repositoryRoot, path, System.IO.Path.Combine(repositoryRoot, path.Replace('/', System.IO.Path.DirectorySeparatorChar)), false, originalPath, BaseRef: baseRef, HeadRef: headRef, UseThreeDot: useThreeDot);
 }

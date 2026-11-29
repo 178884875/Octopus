@@ -39,6 +39,9 @@
                                 arc:Tooltip.Tip="{l:AppLangResource FileWrapLines}">
                         <lucide:LucideIcon Kind="WrapText" Size="14" />
                     </arc:Button>
+                    <arc:Button Variant="Secondary" Size="Small" IsVisible="{Binding HasActivePrForDiff}"
+                                Command="{Binding TogglePrReviewCommand}"
+                                Content="{Binding PrReviewToggleLabel}" />
                 </StackPanel>
             </vm:FileHeaderBar.Trailing>
         </vm:FileHeaderBar>
@@ -102,37 +105,102 @@
         </StackPanel>
 
         <!-- Monaco DiffEditor when both sides are available; unified CodeView fallback for truncated / remote diffs. -->
-        <Grid Grid.Row="2">
-            <arc:DiffEditor x:Name="Diff"
-                            IsVisible="{Binding ShowDiffEditor}"
-                            LanguageId="{Binding EditorLanguageId}"
-                            RenderSideBySide="{Binding RenderSideBySide}"
-                            HideUnchangedRegions="{Binding HideUnchangedRegions}"
-                            IsReadOnly="{Binding IsDiffReadOnly}"
-                            FontSize="{Binding FontSize}"
-                            BorderThickness="0"
-                            CornerRadius="0"
-                            AutomationProperties.Name="{Binding Title}" />
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+            <Grid Grid.Column="0">
+                <arc:DiffEditor x:Name="Diff"
+                                IsVisible="{Binding ShowDiffEditor}"
+                                LanguageId="{Binding EditorLanguageId}"
+                                RenderSideBySide="{Binding RenderSideBySide}"
+                                HideUnchangedRegions="{Binding HideUnchangedRegions}"
+                                IsReadOnly="{Binding IsDiffReadOnly}"
+                                FontSize="{Binding FontSize}"
+                                BorderThickness="0"
+                                CornerRadius="0"
+                                AutomationProperties.Name="{Binding Title}" />
 
-            <arc:ScrollArea x:Name="Scroller" Orientation="Both" FadeLength="0" IsVisible="{Binding ShowUnifiedFallback}">
-                <vm:CodeView x:Name="Lines" Text="{Binding CodeText}" Marks="{Binding Marks}" Language="{Binding Language}"
-                             WrapLines="{Binding WrapLines}" FontSize="{Binding FontSize}"
-                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                             Background="{arc:ArcDesignTokenResource Background}"
-                             Foreground="{arc:ArcDesignTokenResource Foreground}"
-                             MutedForeground="{arc:ArcDesignTokenResource TextSecondary}"
-                             GutterForeground="{arc:ArcDesignTokenResource TextMuted}"
-                             HoverBrush="{arc:ArcDesignTokenResource SurfaceMuted}"
-                             SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
-                             DividerBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                             AddedBrush="{arc:ArcDesignTokenResource Success}"
-                             RemovedBrush="{arc:ArcDesignTokenResource Danger}"
-                             HunkBrush="{arc:ArcDesignTokenResource Accent}" />
-            </arc:ScrollArea>
+                <arc:ScrollArea x:Name="Scroller" Orientation="Both" FadeLength="0" IsVisible="{Binding ShowUnifiedFallback}">
+                    <vm:CodeView x:Name="Lines" Text="{Binding CodeText}" Marks="{Binding Marks}" Language="{Binding Language}"
+                                 WrapLines="{Binding WrapLines}" FontSize="{Binding FontSize}"
+                                 FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                 Background="{arc:ArcDesignTokenResource Background}"
+                                 Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                 MutedForeground="{arc:ArcDesignTokenResource TextSecondary}"
+                                 GutterForeground="{arc:ArcDesignTokenResource TextMuted}"
+                                 HoverBrush="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                 SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                 DividerBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                 AddedBrush="{arc:ArcDesignTokenResource Success}"
+                                 RemovedBrush="{arc:ArcDesignTokenResource Danger}"
+                                 HunkBrush="{arc:ArcDesignTokenResource Accent}" />
+                </arc:ScrollArea>
 
-            <arc:EmptyState IsVisible="{Binding HasNotice}" Description="{Binding Notice}"
-                            Icon="{x:Static arc:ArcIcons.FileText}"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <arc:EmptyState IsVisible="{Binding HasNotice}" Description="{Binding Notice}"
+                                Icon="{x:Static arc:ArcIcons.FileText}"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Collapsible PR inline / file-level review drawer (Issue #75) -->
+            <Border Grid.Column="1" Width="320" IsVisible="{Binding IsPrReviewOpen}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1,0,0,0"
+                    Padding="10">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                    <TextBlock FontWeight="SemiBold" Text="{Binding PrReviewHeaderTitle}" TextTrimming="CharacterEllipsis" />
+
+                    <arc:ScrollArea Grid.Row="1" FadeLength="0" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding FileReviewComments}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:PrCommentDisplayRow">
+                                    <Border Margin="0,0,0,6" Padding="8" CornerRadius="6"
+                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                                <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding Author}" />
+                                                <arc:Badge Grid.Column="1" Size="Small" Tone="Info" Content="{Binding Location}" />
+                                                <arc:Button Grid.Column="2" Size="Small" Variant="Ghost" IsVisible="{Binding IsPending}"
+                                                            Command="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).RemovePendingReviewCommentCommand}"
+                                                            CommandParameter="{Binding}" Content="✕" />
+                                            </Grid>
+                                            <TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding Body}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </arc:ScrollArea>
+
+                    <StackPanel Grid.Row="2" Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <arc:Input Size="Small" Text="{Binding NewCommentLineText, Mode=TwoWay}"
+                                       Placeholder="{Binding LabelLineOptional}" />
+                            <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                                        Command="{Binding CaptureCursorLineCommand}"
+                                        Content="{Binding LabelUseCursorLine}" />
+                        </Grid>
+                        <arc:Textarea Text="{Binding NewCommentBody, Mode=TwoWay}" MinHeight="56" MaxHeight="110" />
+                        <arc:Button Size="Small" Variant="Secondary" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    Command="{Binding AddPendingReviewCommentCommand}"
+                                    Content="{Binding LabelAddPendingComment}" />
+
+                        <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" Margin="0,2" />
+
+                        <arc:Input Size="Small" Text="{Binding ReviewSummaryBody, Mode=TwoWay}"
+                                   Placeholder="{Binding LabelReviewSummary}" />
+                        <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
+                            <arc:Button Size="Small" Variant="Primary" IsLoading="{Binding IsSubmittingPrReview}"
+                                        Command="{Binding SubmitPrApproveCommand}" Content="{Binding LabelSubmitApprove}" />
+                            <arc:Button Size="Small" Variant="Secondary" IsLoading="{Binding IsSubmittingPrReview}"
+                                        Command="{Binding SubmitPrRequestChangesCommand}" Content="{Binding LabelSubmitRequestChanges}" />
+                            <arc:Button Size="Small" Variant="Ghost" IsLoading="{Binding IsSubmittingPrReview}"
+                                        Command="{Binding SubmitPrCommentCommand}" Content="{Binding LabelSubmitComment}" />
+                        </WrapPanel>
+                        <TextBlock Classes="hint" TextWrapping="Wrap"
+                                   IsVisible="{Binding HasPrReviewFeedback}" Text="{Binding PrReviewFeedback}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </UserControl>

@@ -147,7 +147,7 @@
             <arc:ScrollArea Grid.Row="4">
                 <StackPanel Margin="{DynamicResource OctopusPanelListMargin}" Spacing="1">
                     <!-- Header: single list when no worktrees exist; workspace tree with "+ New branch" (Scheme C) once a git project has worktrees. -->
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2" Margin="{DynamicResource OctopusPanelHeaderMargin}">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="2" Margin="{DynamicResource OctopusPanelHeaderMargin}">
                         <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding SectionHeaderText}" TextTrimming="CharacterEllipsis" />
                         <arc:Button x:Name="NewBranchButton" Grid.Column="1" Variant="Ghost" Size="Small"
                                     IsVisible="{Binding CanCreateWorkspace}"
@@ -162,14 +162,21 @@
                                            Text="{l:AppLangResource WorkspaceNewBranch}" VerticalAlignment="Center" />
                             </StackPanel>
                         </arc:Button>
-                        <arc:Button x:Name="AddItemButton" Grid.Column="2" Classes="icon" Variant="Ghost"
+                        <arc:Button x:Name="WorktreeConvergenceButton" Grid.Column="2" Classes="icon" Variant="Ghost"
+                                    IsVisible="{Binding HasWorkspaces}"
+                                    Command="{Binding OpenWorktreeConvergenceCommand}"
+                                    AutomationProperties.Name="{Binding ConvergenceTooltip}"
+                                    arc:Tooltip.Tip="{Binding ConvergenceTooltip}">
+                            <lucide:LucideIcon Kind="GitMerge" Size="13" />
+                        </arc:Button>
+                        <arc:Button x:Name="AddItemButton" Grid.Column="3" Classes="icon" Variant="Ghost"
                                     IsVisible="{Binding ShowFlatList}"
                                     Click="OnAddItemClick"
                                     AutomationProperties.Name="{l:AppLangResource NewItem}"
                                     arc:Tooltip.Tip="{l:AppLangResource NewItem}">
                             <lucide:LucideIcon Kind="Plus" Size="14" />
                         </arc:Button>
-                        <arc:Button x:Name="WorkspaceCleanupButton" Grid.Column="2" Classes="icon" Variant="Ghost"
+                        <arc:Button x:Name="WorkspaceCleanupButton" Grid.Column="3" Classes="icon" Variant="Ghost"
                                     IsVisible="{Binding HasWorkspaces}"
                                     Command="{Binding OpenWorkspaceCleanupCommand}"
                                     AutomationProperties.Name="{l:AppLangResource WorkspaceCleanupOpenSettingsTip}"

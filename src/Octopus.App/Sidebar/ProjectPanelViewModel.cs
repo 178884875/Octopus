@@ -44,6 +44,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly DeviceSwitcherViewModel? _devices;
     private readonly ICollabCoordinator? _collab;
     private readonly ISandboxManager? _sandboxes;
+    private readonly IWorkspaceConvergenceService? _convergence;
+    private readonly IDialogService? _dialogs;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
@@ -70,7 +72,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         ICollabCoordinator? collab = null,
         IModelProviderService? providers = null,
         IAgentBackendResolver? backends = null,
-        ISandboxManager? sandboxes = null)
+        ISandboxManager? sandboxes = null,
+        IWorkspaceConvergenceService? convergence = null,
+        IDialogService? dialogs = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -84,6 +88,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _devices = devices;
         _collab = collab;
         _sandboxes = sandboxes;
+        _convergence = convergence;
+        _dialogs = dialogs;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += _ => UiContext.Run(RefreshCollabBadges);
         _devices?.Changed += (_, _) => UiContext.Run(NotifyDeviceState);
@@ -305,6 +311,30 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     [RelayCommand]
     private void OpenWorkspaceCleanup() => _settingsNavigator?.OpenSettings("workspace-cleanup");
+
+    public string ConvergenceTooltip => Octopus.App.Plugins.PluginText.Get(
+        "并行工作区聚合评审与收敛合并",
+        "Review & Converge Parallel Worktrees");
+
+    [RelayCommand]
+    private async Task OpenWorktreeConvergenceAsync()
+    {
+        if (_projects.Current is not { } project || _convergence is null || _dialogs is null || _git is null) return;
+        await _dialogs.ShowWorktreeConvergenceAsync(
+            project,
+            _convergence,
+            _git,
+            _opener,
+            openDiff: req => _workspace.OpenDiff(req),
+            switchToWorkspace: wsId =>
+            {
+                var target = project.Items.FirstOrDefault(i => string.Equals(i.WorkspaceId, wsId, StringComparison.Ordinal));
+                if (target is not null)
+                {
+                    _projects.ActivateItem(target.Id);
+                }
+            });
+    }
 
     /// <summary>
     /// Saves a move the list already made in <see cref="Items"/>: the row now at <paramref name="newIndex"/> came from

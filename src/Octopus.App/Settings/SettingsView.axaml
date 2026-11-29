@@ -7,6 +7,7 @@
              xmlns:agents="using:Octopus.App.Settings.Agents"
              xmlns:providers="using:Octopus.App.Settings.Providers"
              xmlns:mcp="using:Octopus.App.Settings.Mcp"
+             xmlns:skills="using:Octopus.App.Settings.Skills"
              xmlns:budget="using:Octopus.App.Settings.Budget"
              xmlns:general="using:Octopus.App.Settings.General"
              xmlns:terminal="using:Octopus.App.Settings.Terminal"
@@ -69,6 +70,9 @@
         </DataTemplate>
         <DataTemplate DataType="mcp:McpSettingsViewModel">
             <mcp:McpPageView />
+        </DataTemplate>
+        <DataTemplate DataType="skills:SkillsSettingsViewModel">
+            <skills:SkillsPageView />
         </DataTemplate>
         <DataTemplate DataType="budget:BudgetSettingsViewModel">
             <budget:BudgetPageView />

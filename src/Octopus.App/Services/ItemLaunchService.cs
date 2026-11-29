@@ -37,7 +37,8 @@ public sealed class ItemLaunchService(
     ISandboxManager? sandboxes = null,
     IUsageBudgetGuard? budgetGuard = null,
     Octopus.Agents.Mcp.McpConfigInjector? mcpInjector = null,
-    IAppPaths? appPaths = null) : IItemLaunchService
+    IAppPaths? appPaths = null,
+    Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null) : IItemLaunchService
 {
     /// <summary>Points at an <c>octopus-signal</c> build when it is not next to the app (development).</summary>
     public const string ForwarderVariable = "OCTOPUS_SIGNAL_FORWARDER";
@@ -242,9 +243,12 @@ public sealed class ItemLaunchService(
                 cwd,
                 appPaths.CacheDirectory)
             : null;
+        var memoryAttachment = projectMemory is not null && appPaths is not null
+            ? projectMemory.PlanCliAttachment(definition.Id, cwd, appPaths.CacheDirectory)
+            : null;
         try
         {
-            if (signal is not null || collab is not null || userMcp is not null)
+            if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null)
             {
                 var mergedArgs = new List<string>();
                 var mergedEnv = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -257,6 +261,21 @@ public sealed class ItemLaunchService(
                 {
                     mergedArgs.AddRange(userMcp.Arguments);
                     foreach (var (k, v) in userMcp.Environment)
+                    {
+                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
+                        {
+                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                        }
+                        else
+                        {
+                            mergedEnv[k] = v;
+                        }
+                    }
+                }
+                if (memoryAttachment is not null)
+                {
+                    mergedArgs.AddRange(memoryAttachment.Arguments);
+                    foreach (var (k, v) in memoryAttachment.Environment)
                     {
                         if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
                         {

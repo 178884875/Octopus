@@ -136,6 +136,91 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
+            <!-- GitHub PR lifecycle card: create PR, PR status + CI checks + failure logs, local worktree review & agent handoff. -->
+            <Border IsVisible="{Binding ShowPrSection}" Padding="8,6" CornerRadius="6"
+                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding ShowCreatePrButton}">
+                        <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center"
+                                    IsLoading="{Binding IsLoadingPr}"
+                                    Command="{Binding CreatePullRequestCommand}"
+                                    Content="{Binding CreatePrLabel}" />
+                        <arc:Button Grid.Column="1" Variant="Ghost" Size="Small"
+                                    IsLoading="{Binding IsLoadingPr}"
+                                    Command="{Binding RefreshPrStatusCommand}"
+                                    arc:Tooltip.Tip="{Binding RefreshPrLabel}">
+                            <lucide:LucideIcon Kind="RefreshCw" Size="12" />
+                        </arc:Button>
+                    </Grid>
+
+                    <TextBlock Classes="ex-hint" TextWrapping="Wrap"
+                               IsVisible="{Binding ShowPrUnavailableBanner}"
+                               Foreground="{arc:ArcDesignTokenResource Warning}"
+                               Text="{Binding PrUnavailableText}" />
+
+                    <StackPanel Spacing="5" IsVisible="{Binding HasActivePr}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                            <TextBlock FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis"
+                                       Text="{Binding PrHeaderTitle}" />
+                            <arc:Button Grid.Column="1" Variant="Ghost" Size="Small"
+                                        IsLoading="{Binding IsLoadingPr}"
+                                        Command="{Binding RefreshPrStatusCommand}">
+                                <lucide:LucideIcon Kind="RefreshCw" Size="12" />
+                            </arc:Button>
+                        </Grid>
+                        <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
+                            <arc:Badge Size="Small" Tone="Info" Content="{Binding PrStatusBadge}" />
+                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding PrChecksSummaryText}" />
+                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding PrCommentsBadge}" />
+                        </WrapPanel>
+                        <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
+                            <arc:Button Size="Small" Variant="Ghost" Content="{Binding OpenPrInBrowserLabel}"
+                                        Command="{Binding OpenActivePrInBrowserCommand}" />
+                            <arc:Button Size="Small" Variant="Ghost" Content="{Binding CheckoutPrWorktreeLabel}"
+                                        Command="{Binding CheckoutPrToWorktreeCommand}" />
+                            <arc:Button Size="Small" Variant="Ghost" IsVisible="{Binding HasPrChecks}"
+                                        Content="{Binding ToggleChecksLabel}"
+                                        Command="{Binding TogglePrChecksCommand}" />
+                            <arc:Button Size="Small" Variant="Primary" IsVisible="{Binding CanHandOffPrToAgent}"
+                                        Content="{Binding AgentAddressPrLabel}"
+                                        Command="{Binding AskAgentAddressPrReviewCommand}" />
+                            <arc:Button Size="Small" Variant="Secondary" IsVisible="{Binding HasPendingAgentReply}"
+                                        Content="{Binding ReplyAddressedLabel}"
+                                        Command="{Binding ReplyPrAddressedCommand}" />
+                        </WrapPanel>
+
+                        <ItemsControl IsVisible="{Binding IsPrChecksExpanded}" ItemsSource="{Binding PrChecks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="git:PrCheckRowViewModel">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                                        <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding StatusIcon}" />
+                                        <TextBlock Grid.Column="1" Classes="ex-hint" TextTrimming="CharacterEllipsis" Text="{Binding Name}" />
+                                        <arc:Button Grid.Column="2" Size="Small" Variant="Ghost"
+                                                    IsVisible="{Binding CanViewLog}"
+                                                    Content="{Binding ViewLogLabel}"
+                                                    Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).ViewFailedCheckLogCommand}"
+                                                    CommandParameter="{Binding}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Border IsVisible="{Binding HasFailedCheckLog}" Padding="6" CornerRadius="4"
+                                Background="{arc:ArcDesignTokenResource Surface}"
+                                BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                MaxHeight="120">
+                            <arc:ScrollArea FadeLength="0">
+                                <SelectableTextBlock Classes="mono" FontSize="10" Text="{Binding FailedCheckLogSummary}" />
+                            </arc:ScrollArea>
+                        </Border>
+                    </StackPanel>
+
+                    <TextBlock Classes="ex-hint" TextWrapping="Wrap"
+                               IsVisible="{Binding HasPrFeedback}" Text="{Binding PrFeedbackMessage}" />
+                </StackPanel>
+            </Border>
         </StackPanel>
 
         <Grid x:Name="SectionsGrid" Grid.Row="2" RowDefinitions="*,Auto">

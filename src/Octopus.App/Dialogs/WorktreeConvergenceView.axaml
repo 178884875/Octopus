@@ -1,0 +1,205 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:dialogs="using:Octopus.App.Dialogs"
+             x:Class="Octopus.App.Dialogs.WorktreeConvergenceView"
+             x:DataType="dialogs:WorktreeConvergenceViewModel">
+    <StackPanel Spacing="12">
+        <!-- Top summary bar -->
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <arc:Badge Size="Small" Tone="Info" Content="{Binding KeepCountSummary}" />
+                <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding PreflightCleanText}" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                <arc:Button Variant="Secondary" Size="Small"
+                            IsVisible="{Binding CanCompareWithAgent}"
+                            Command="{Binding AskAgentCompareCommand}"
+                            Content="{Binding LabelAskAgentCompare}" />
+                <arc:Button Variant="Secondary" Size="Small"
+                            IsLoading="{Binding IsLoading}"
+                            Command="{Binding RefreshCommand}">
+                    <lucide:LucideIcon Kind="RefreshCw" Size="14" />
+                </arc:Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Main split: Left worktree list | Right compared files & diff preview -->
+        <Grid ColumnDefinitions="320,*" ColumnSpacing="12" MinHeight="300" MaxHeight="390">
+            <!-- Left: Parallel worktrees -->
+            <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    BorderThickness="1"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    ClipToBounds="True">
+                <Panel>
+                    <TextBlock Classes="hint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
+                               TextWrapping="Wrap" IsVisible="{Binding ShowEmpty}" Text="{Binding LabelEmpty}" />
+                    <arc:ScrollArea FadeLength="0" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !IsLoading}">
+                        <ItemsControl ItemsSource="{Binding Rows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="dialogs:WorktreeConvergenceRowViewModel">
+                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="10,8"
+                                            Background="{arc:ArcDesignTokenResource Surface}">
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <Button Background="Transparent" BorderThickness="0" Padding="0"
+                                                        HorizontalContentAlignment="Left"
+                                                        Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).SelectRowCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                                        <lucide:LucideIcon Kind="GitBranch" Size="13" VerticalAlignment="Center"
+                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                                        <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Branch}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <arc:Button Grid.Column="1" Variant="Ghost" Size="Small"
+                                                            Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).SwitchToRowWorkspaceCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            Content="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).LabelSwitchWorkspace}" />
+                                            </Grid>
+
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding AgentName}" />
+                                                <arc:Badge Size="Small" Tone="Info" Content="{Binding ActivityLabel}" />
+                                                <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding LastActivityText}" />
+                                                <arc:Badge Size="Small" Tone="Warning" IsVisible="{Binding HasUncommitted}" Content="{Binding UncommittedText}" />
+                                            </WrapPanel>
+
+                                            <TextBlock Classes="mono" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" Text="{Binding DiffStatsText}" />
+
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <arc:Button Size="Small" Variant="Ghost"
+                                                            Command="{Binding MarkKeepCommand}"
+                                                            Content="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).LabelKeep}" />
+                                                <arc:Button Size="Small" Variant="Ghost"
+                                                            Command="{Binding MarkDiscardCommand}"
+                                                            Content="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).LabelDiscard}" />
+                                                <arc:Button Size="Small" Variant="Ghost"
+                                                            Command="{Binding MarkLaterCommand}"
+                                                            Content="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).LabelLater}" />
+                                                <arc:Badge Size="Small" Tone="Success" IsVisible="{Binding IsKeep}" Content="✓" />
+                                                <arc:Badge Size="Small" Tone="Danger" IsVisible="{Binding IsDiscard}" Content="✕" />
+                                                <arc:Badge Size="Small" Tone="Neutral" IsVisible="{Binding IsLater}" Content="…" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </arc:ScrollArea>
+                </Panel>
+            </Border>
+
+            <!-- Right: Compared files + unified diff preview -->
+            <Border Grid.Column="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    BorderThickness="1"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    Padding="10">
+                <Grid RowDefinitions="Auto,140,*" RowSpacing="8">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding LabelCompareAgainst}" />
+                        <ComboBox Grid.Column="1" ItemsSource="{Binding CompareAgainstChoices}"
+                                  SelectedItem="{Binding CompareAgainstSelection, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch" />
+                        <TextBlock Grid.Column="2" Classes="mono" VerticalAlignment="Center"
+                                   Text="{Binding SelectedRow.Branch}" />
+                    </Grid>
+
+                    <Border Grid.Row="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                            CornerRadius="6" ClipToBounds="True">
+                        <arc:ScrollArea FadeLength="0" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding ComparedFiles}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="dialogs:ConvergenceFileRowViewModel">
+                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6" Margin="8,4">
+                                            <CheckBox IsVisible="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).IsCherryPickStrategy}"
+                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}" />
+                                            <arc:Badge Grid.Column="1" Size="Small" Tone="Neutral" Content="{Binding KindBadge}" />
+                                            <Button Grid.Column="2" Background="Transparent" BorderThickness="0" Padding="0"
+                                                    HorizontalContentAlignment="Left"
+                                                    Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).PreviewFileCommand}"
+                                                    CommandParameter="{Binding}">
+                                                <TextBlock Classes="mono" FontSize="12" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                                            </Button>
+                                            <TextBlock Grid.Column="3" Classes="mono" FontSize="11" VerticalAlignment="Center"
+                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" Text="{Binding StatsText}" />
+                                            <arc:Button Grid.Column="4" Variant="Ghost" Size="Small"
+                                                        Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).OpenFileDiffCommand}"
+                                                        CommandParameter="{Binding}">
+                                                <lucide:LucideIcon Kind="ExternalLink" Size="12" />
+                                            </arc:Button>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </arc:ScrollArea>
+                    </Border>
+
+                    <Border Grid.Row="2" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                            CornerRadius="6" Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="8">
+                        <arc:ScrollArea FadeLength="0">
+                            <SelectableTextBlock Classes="mono" FontSize="11" Text="{Binding DiffPreviewText}" />
+                        </arc:ScrollArea>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Strategy & Pre-flight options -->
+        <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                BorderThickness="1"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                Padding="10,8">
+            <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="Auto,160,Auto,*" ColumnSpacing="10">
+                    <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding LabelTargetBranch}" />
+                    <arc:Input Grid.Column="1" Size="Small" Text="{Binding TargetBranch, Mode=TwoWay}" />
+                    <TextBlock Grid.Column="2" Classes="hint" VerticalAlignment="Center" Text="{Binding LabelStrategy}" />
+                    <ComboBox Grid.Column="3" SelectedIndex="{Binding StrategyIndex, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="{Binding LabelStrategyMerge}" />
+                        <ComboBoxItem Content="{Binding LabelStrategyCombine}" />
+                        <ComboBoxItem Content="{Binding LabelStrategyCherryPick}" />
+                    </ComboBox>
+                </Grid>
+
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" IsVisible="{Binding IsCombineStrategy}">
+                    <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding LabelIntegrationBranch}" />
+                    <arc:Input Grid.Column="1" Size="Small" Text="{Binding IntegrationBranchName, Mode=TwoWay}" />
+                </Grid>
+
+                <WrapPanel Orientation="Horizontal" ItemSpacing="16" LineSpacing="4">
+                    <CheckBox IsChecked="{Binding RebaseBeforeMerge, Mode=TwoWay}" Content="{Binding LabelRebase}" />
+                    <CheckBox IsChecked="{Binding RemoveMergedWorkspaces, Mode=TwoWay}" Content="{Binding LabelRemoveMerged}" />
+                </WrapPanel>
+
+                <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding PreflightCleanupSummary}" />
+                <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap"
+                           IsVisible="{Binding HasPreflightBlocking}" Text="{Binding PreflightBlockingText}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Result / Conflict feedback -->
+        <Border IsVisible="{Binding HasErrorMessage}" CornerRadius="6" Padding="8,6"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource Danger}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Classes="body" TextWrapping="Wrap" Foreground="{arc:ArcDesignTokenResource Danger}" Text="{Binding ErrorMessage}" />
+                <arc:Button Grid.Column="1" Variant="Primary" Size="Small"
+                            IsVisible="{Binding HasConflictResult}"
+                            Command="{Binding AskAgentResolveConflictCommand}"
+                            Content="{Binding LabelAskAgentConflict}" />
+            </Grid>
+        </Border>
+
+        <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource Success}" TextWrapping="Wrap"
+                   IsVisible="{Binding HasStatusMessage}" Text="{Binding StatusMessage}" />
+    </StackPanel>
+</UserControl>

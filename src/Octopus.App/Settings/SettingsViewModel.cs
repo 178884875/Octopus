@@ -12,6 +12,7 @@ using Octopus.App.Settings.Mcp;
 using Octopus.App.Settings.Providers;
 using Octopus.App.Settings.Sandboxes;
 using Octopus.App.Settings.Shortcuts;
+using Octopus.App.Settings.Skills;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Terminal;
 using Octopus.App.Settings.Workspaces;
@@ -33,6 +34,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             new("agents", LucideIconKind.Bot, AppLangResourceKind.SettingsNavAgents, () => ActivatorUtilities.CreateInstance<AgentsSettingsViewModel>(services)),
             new("providers", LucideIconKind.Plug, AppLangResourceKind.SettingsNavProviders, () => ActivatorUtilities.CreateInstance<ProvidersSettingsViewModel>(services)),
             new("mcp", LucideIconKind.Blocks, () => Plugins.PluginText.Get("MCP 服务", "MCP Servers"), () => ActivatorUtilities.CreateInstance<McpSettingsViewModel>(services)),
+            new("skills", LucideIconKind.Sparkles, () => Plugins.PluginText.Get("技能与记忆", "Skills & Memory"), () => ActivatorUtilities.CreateInstance<SkillsSettingsViewModel>(services)),
             new("budget", LucideIconKind.ShieldAlert, () => Plugins.PluginText.Get("用量预算", "Usage Budget"), () => ActivatorUtilities.CreateInstance<BudgetSettingsViewModel>(services)),
         ];
         General =
