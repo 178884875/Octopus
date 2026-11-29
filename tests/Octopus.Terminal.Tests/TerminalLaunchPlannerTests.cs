@@ -162,6 +162,64 @@ public class TerminalLaunchPlannerTests
     }
 
     [Fact]
+    public void PlanAgent_with_unset_environment_keeps_session_tokens_out_of_shell_command_arguments()
+    {
+        var env = new DirtyEnvironment();
+        var planner = new TerminalLaunchPlanner(new FakeResolver(), new ShellCommandBuilder(), env);
+        const string syntheticCollabToken = "synthetic-collab-token-value";
+        const string syntheticSignalToken = "synthetic-signal-token-value";
+        var command = new AgentCommand(
+            "codex",
+            ["-c", "mcp_servers.octopus_collab.env_vars=[\"OCTOPUS_COLLAB_TOKEN\"]"],
+            new Dictionary<string, string>
+            {
+                ["CODEX_HOME"] = "/tmp/codex-account",
+                ["OCTOPUS_COLLAB_URL"] = "http://127.0.0.1:45678/mcp",
+                ["OCTOPUS_COLLAB_TOKEN"] = syntheticCollabToken,
+                ["OCTOPUS_SIGNAL_TOKEN"] = syntheticSignalToken,
+                ["OCTOPUS_ITEM_ID"] = "item-1",
+            },
+            ["OPENAI_API_KEY"]);
+
+        var spec = planner.PlanAgent(command, Path.GetTempPath());
+
+        Assert.Equal(syntheticCollabToken, spec.Environment["OCTOPUS_COLLAB_TOKEN"]);
+        Assert.Equal(syntheticSignalToken, spec.Environment["OCTOPUS_SIGNAL_TOKEN"]);
+        Assert.Equal("/tmp/codex-account", spec.Environment["CODEX_HOME"]);
+        Assert.False(spec.Environment.ContainsKey("OPENAI_API_KEY"));
+
+        var commandLine = spec.Arguments[^1];
+        Assert.Contains("unset OPENAI_API_KEY;", commandLine, StringComparison.Ordinal);
+        Assert.Contains("export CODEX_HOME=/tmp/codex-account;", commandLine, StringComparison.Ordinal);
+        Assert.DoesNotContain(syntheticCollabToken, commandLine, StringComparison.Ordinal);
+        Assert.DoesNotContain(syntheticSignalToken, commandLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("export OCTOPUS_COLLAB_TOKEN=", commandLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("export OCTOPUS_SIGNAL_TOKEN=", commandLine, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FilterCommandLineSafeEnvironment_preserves_windows_case_insensitive_comparer_and_strips_mixed_case_tokens()
+    {
+        var input = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Codex_Home"] = "/tmp/codex-win",
+            ["octopus_collab_token"] = "synthetic-mixed-collab",
+            ["Octopus_Signal_Token"] = "synthetic-mixed-signal",
+            ["OCTOPUS_ITEM_ID"] = "item-win",
+        };
+
+        var filtered = TerminalLaunchPlanner.FilterCommandLineSafeEnvironment(input, StringComparer.OrdinalIgnoreCase);
+
+        Assert.False(filtered.ContainsKey("OCTOPUS_COLLAB_TOKEN"));
+        Assert.False(filtered.ContainsKey("octopus_collab_token"));
+        Assert.False(filtered.ContainsKey("OCTOPUS_SIGNAL_TOKEN"));
+        Assert.True(filtered.TryGetValue("CODEX_HOME", out var codexHome));
+        Assert.Equal("/tmp/codex-win", codexHome);
+        Assert.True(filtered.TryGetValue("octopus_item_id", out var itemId));
+        Assert.Equal("item-win", itemId);
+    }
+
+    [Fact]
     public void PlanAgent_wraps_working_directory_inside_shell_command_for_powershell()
     {
         var pwshResolver = new PowerShellFakeResolver();

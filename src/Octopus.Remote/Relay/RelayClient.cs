@@ -1,11 +1,13 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Quic;
 using System.Net.Security;
 using System.Net.WebSockets;
 using System.Runtime.Versioning;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -170,6 +172,147 @@ public static class RelayCapabilitiesCache
     public static void Invalidate(Uri relayUrl) => Entries.TryRemove(relayUrl.GetLeftPart(UriPartial.Authority), out _);
 }
 
+/// <summary>
+/// Bounded, endpoint-scoped negative cache of QUIC relay TLS verification failures so relays presenting untrusted
+/// certificates (such as self-signed self-hosted relays) fall back directly to WebSocket without repeating a doomed
+/// QUIC handshake on every connection.
+/// </summary>
+internal sealed class QuicTlsFailureCache
+{
+    internal const int DefaultMaxEntries = 64;
+    internal static readonly TimeSpan DefaultTtl = TimeSpan.FromMinutes(10);
+
+    private sealed record Entry(DateTimeOffset ExpiresAt, RemoteCertificateValidationCallback? ValidatorAtFailure, string Diagnostic);
+
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly TimeProvider _time;
+    private readonly int _maxEntries;
+
+    public QuicTlsFailureCache(TimeProvider? time = null, TimeSpan? ttl = null, int maxEntries = DefaultMaxEntries)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxEntries);
+        _time = time ?? TimeProvider.System;
+        Ttl = ttl is { } customTtl && customTtl > TimeSpan.Zero ? customTtl : DefaultTtl;
+        _maxEntries = maxEntries;
+    }
+
+    public TimeSpan Ttl { get; }
+
+    public int Count
+    {
+        get
+        {
+            lock (_gate) return _entries.Count;
+        }
+    }
+
+    internal static string NormalizeEndpointKey(Uri quicEndpoint)
+    {
+        ArgumentNullException.ThrowIfNull(quicEndpoint);
+        if (!quicEndpoint.IsAbsoluteUri)
+        {
+            throw new ArgumentException("QUIC endpoint must be an absolute URI.", nameof(quicEndpoint));
+        }
+        var scheme = quicEndpoint.Scheme.ToLowerInvariant();
+        var host = quicEndpoint.Host.ToLowerInvariant();
+        if (quicEndpoint.HostNameType == UriHostNameType.IPv6 && !host.StartsWith('['))
+        {
+            host = $"[{host}]";
+        }
+        return quicEndpoint.Port > 0
+            ? $"{scheme}://{host}:{quicEndpoint.Port}"
+            : $"{scheme}://{host}";
+    }
+
+    public bool ShouldSkip(Uri quicEndpoint, RemoteCertificateValidationCallback? currentValidator)
+    {
+        var key = NormalizeEndpointKey(quicEndpoint);
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(key, out var entry))
+            {
+                return false;
+            }
+            if (entry.ExpiresAt <= now || !ReferenceEquals(entry.ValidatorAtFailure, currentValidator))
+            {
+                _entries.Remove(key);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    public void RecordFailure(Uri quicEndpoint, RemoteCertificateValidationCallback? currentValidator, string diagnostic)
+    {
+        var key = NormalizeEndpointKey(quicEndpoint);
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            PurgeExpiredLocked(now);
+            if (!_entries.ContainsKey(key) && _entries.Count >= _maxEntries)
+            {
+                string? oldestKey = null;
+                var oldestExpiry = DateTimeOffset.MaxValue;
+                foreach (var (candidateKey, candidate) in _entries)
+                {
+                    if (candidate.ExpiresAt < oldestExpiry)
+                    {
+                        oldestExpiry = candidate.ExpiresAt;
+                        oldestKey = candidateKey;
+                    }
+                }
+                if (oldestKey is not null)
+                {
+                    _entries.Remove(oldestKey);
+                }
+            }
+            _entries[key] = new Entry(now + Ttl, currentValidator, diagnostic);
+        }
+    }
+
+    public bool TryGetDiagnostic(Uri quicEndpoint, out string diagnostic)
+    {
+        var key = NormalizeEndpointKey(quicEndpoint);
+        var now = _time.GetUtcNow();
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(key, out var entry) && entry.ExpiresAt > now)
+            {
+                diagnostic = entry.Diagnostic;
+                return true;
+            }
+        }
+        diagnostic = "";
+        return false;
+    }
+
+    public void Clear()
+    {
+        lock (_gate) _entries.Clear();
+    }
+
+    private void PurgeExpiredLocked(DateTimeOffset now)
+    {
+        List<string>? expired = null;
+        foreach (var (key, entry) in _entries)
+        {
+            if (entry.ExpiresAt <= now)
+            {
+                (expired ??= []).Add(key);
+            }
+        }
+        if (expired is not null)
+        {
+            foreach (var key in expired)
+            {
+                _entries.Remove(key);
+            }
+        }
+    }
+}
+
 /// <summary>What both sides do at a relay: open a WebSocket there with the access token.</summary>
 internal static class RelaySockets
 {
@@ -177,6 +320,11 @@ internal static class RelaySockets
     private static readonly byte[] RegistrationLabel = Encoding.ASCII.GetBytes("octopus-relay/1 host\n");
     internal static readonly SslApplicationProtocol QuicRelayAlpn = new("octopus-relay-v2");
     private static readonly TimeSpan QuicTunnelConnectTimeout = TimeSpan.FromSeconds(3);
+    internal static readonly QuicTlsFailureCache QuicTlsFailures = new();
+    internal static Action<string>? QuicTlsDiagnostic { get; set; }
+    internal static Func<Uri, string, string, string, CancellationToken, Task<IMessageTransport?>>? QuicTunnelDialer { get; set; }
+
+    internal static bool IsQuicAvailable => QuicMessageTransport.IsSupported || QuicTunnelDialer is not null;
 
     public static async Task<IMessageTransport?> TryConnectQuicTunnelAsync(
         Uri quicEndpoint,
@@ -185,12 +333,184 @@ internal static class RelaySockets
         string token,
         CancellationToken cancellationToken)
     {
+        if (QuicTlsFailures.ShouldSkip(quicEndpoint, RelayHttp.WebSocketCertificateValidationCallback))
+        {
+            return null;
+        }
+        if (QuicTunnelDialer is { } dialer)
+        {
+            return await TryConnectWithNegativeCacheAsync(
+                quicEndpoint,
+                ct => dialer(quicEndpoint, tunnelId, role, token, ct),
+                cancellationToken).ConfigureAwait(false);
+        }
         if (!QuicMessageTransport.IsSupported) return null;
         if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
         {
-            return await TryConnectQuicTunnelCoreAsync(quicEndpoint, tunnelId, role, token, cancellationToken).ConfigureAwait(false);
+            return await TryConnectQuicTunnelOnSupportedPlatformAsync(quicEndpoint, tunnelId, role, token, cancellationToken).ConfigureAwait(false);
         }
         return null;
+    }
+
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("windows")]
+    [SupportedOSPlatform("macos")]
+    private static Task<IMessageTransport?> TryConnectQuicTunnelOnSupportedPlatformAsync(
+        Uri quicEndpoint,
+        string tunnelId,
+        string role,
+        string token,
+        CancellationToken cancellationToken) =>
+        TryConnectWithNegativeCacheAsync(
+            quicEndpoint,
+            ct => TryConnectQuicTunnelCoreAsync(quicEndpoint, tunnelId, role, token, ct),
+            cancellationToken);
+
+    internal static bool IsTlsVerificationFailure(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is AuthenticationException)
+            {
+                return true;
+            }
+            if (current is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                {
+                    if (IsTlsVerificationFailure(inner))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    internal const string TlsCategoryCallbackError = "tls_callback_error";
+    internal const string TlsCategoryCertificateError = "tls_certificate_error";
+    internal const string TlsCategoryHandshakeFailed = "tls_handshake_failed";
+    internal const string TlsCategoryAuthenticationFailed = "tls_authentication_failed";
+    internal const string TlsCategoryVerificationFailed = "tls_verification_failed";
+
+    internal static readonly IReadOnlySet<string> AllowedTlsErrorCategories = new HashSet<string>(StringComparer.Ordinal)
+    {
+        TlsCategoryCallbackError,
+        TlsCategoryCertificateError,
+        TlsCategoryHandshakeFailed,
+        TlsCategoryAuthenticationFailed,
+        TlsCategoryVerificationFailed,
+    };
+
+    internal static string ClassifyTlsFailure(Exception exception)
+    {
+        var sawCertificateError = false;
+        var sawQuicError = false;
+        var sawAuthError = false;
+        InspectTlsFailure(exception, ref sawCertificateError, ref sawQuicError, ref sawAuthError, out var sawCallbackError);
+        if (sawCallbackError) return TlsCategoryCallbackError;
+        if (sawCertificateError) return TlsCategoryCertificateError;
+        if (sawQuicError && sawAuthError) return TlsCategoryHandshakeFailed;
+        if (sawAuthError) return TlsCategoryAuthenticationFailed;
+        return TlsCategoryVerificationFailed;
+    }
+
+    private static void InspectTlsFailure(
+        Exception? exception,
+        ref bool sawCertificateError,
+        ref bool sawQuicError,
+        ref bool sawAuthError,
+        out bool sawCallbackError)
+    {
+        sawCallbackError = false;
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is QuicException quic)
+            {
+                sawQuicError = true;
+                if ((OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                    && quic.QuicError == QuicError.CallbackError)
+                {
+                    sawCallbackError = true;
+                    return;
+                }
+            }
+            else if (current is CryptographicException)
+            {
+                sawCertificateError = true;
+            }
+            else if (current is AuthenticationException)
+            {
+                sawAuthError = true;
+            }
+
+            if (current is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                {
+                    InspectTlsFailure(inner, ref sawCertificateError, ref sawQuicError, ref sawAuthError, out var innerCallback);
+                    if (innerCallback)
+                    {
+                        sawCallbackError = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    private static async Task<IMessageTransport?> TryConnectWithNegativeCacheAsync(
+        Uri quicEndpoint,
+        Func<CancellationToken, Task<IMessageTransport?>> connect,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await connect(cancellationToken).ConfigureAwait(false);
+        }
+        catch (RelayException)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is QuicException or AuthenticationException or IOException or System.Net.Sockets.SocketException or OperationCanceledException)
+        {
+            if (cancellationToken.IsCancellationRequested) throw;
+            if (IsTlsVerificationFailure(e))
+            {
+                var endpointKey = QuicTlsFailureCache.NormalizeEndpointKey(quicEndpoint);
+                var category = ClassifyTlsFailure(e);
+                var diagnostic = $"QUIC relay TLS verification failed for {endpointKey}; falling back to WebSocket for {(int)QuicTlsFailures.Ttl.TotalMinutes}m (category: {category}).";
+                QuicTlsFailures.RecordFailure(quicEndpoint, RelayHttp.WebSocketCertificateValidationCallback, diagnostic);
+                Trace.TraceWarning(diagnostic);
+                QuicTlsDiagnostic?.Invoke(diagnostic);
+            }
+            return null;
+        }
+    }
+
+    [SupportedOSPlatform("linux")]
+    [SupportedOSPlatform("windows")]
+    [SupportedOSPlatform("macos")]
+    internal static QuicClientConnectionOptions CreateQuicTunnelOptions(Uri quicEndpoint)
+    {
+        ArgumentNullException.ThrowIfNull(quicEndpoint);
+        var sslOptions = new SslClientAuthenticationOptions
+        {
+            ApplicationProtocols = [QuicRelayAlpn],
+            TargetHost = quicEndpoint.Host,
+        };
+        RelayHttp.ConfigureQuic(sslOptions);
+        return new QuicClientConnectionOptions
+        {
+            RemoteEndPoint = new DnsEndPoint(quicEndpoint.Host, quicEndpoint.Port),
+            DefaultStreamErrorCode = 0x0A,
+            DefaultCloseErrorCode = 0x0B,
+            MaxInboundBidirectionalStreams = 4,
+            MaxInboundUnidirectionalStreams = 1,
+            IdleTimeout = TimeSpan.FromSeconds(60),
+            ClientAuthenticationOptions = sslOptions,
+        };
     }
 
     [SupportedOSPlatform("linux")]
@@ -207,35 +527,8 @@ internal static class RelaySockets
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(QuicTunnelConnectTimeout);
 
-        var options = new QuicClientConnectionOptions
-        {
-            RemoteEndPoint = new DnsEndPoint(quicEndpoint.Host, quicEndpoint.Port),
-            DefaultStreamErrorCode = 0x0A,
-            DefaultCloseErrorCode = 0x0B,
-            MaxInboundBidirectionalStreams = 4,
-            MaxInboundUnidirectionalStreams = 1,
-            IdleTimeout = TimeSpan.FromSeconds(60),
-            ClientAuthenticationOptions = new SslClientAuthenticationOptions
-            {
-                ApplicationProtocols = [QuicRelayAlpn],
-                TargetHost = quicEndpoint.Host,
-                // End-to-end device identity and record encryption are enforced by SecureChannel inside the tunnel.
-#pragma warning disable CA5359
-                RemoteCertificateValidationCallback = static (_, _, _, _) => true,
-#pragma warning restore CA5359
-            },
-        };
-
-        QuicConnection connection;
-        try
-        {
-            connection = await QuicConnection.ConnectAsync(options, limit.Token).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is QuicException or IOException or System.Net.Sockets.SocketException or OperationCanceledException)
-        {
-            if (cancellationToken.IsCancellationRequested) throw;
-            return null;
-        }
+        var options = CreateQuicTunnelOptions(quicEndpoint);
+        var connection = await QuicConnection.ConnectAsync(options, limit.Token).ConfigureAwait(false);
 
         QuicStream? stream = null;
         try
@@ -426,7 +719,7 @@ public static class RelayDialer
                 break;
             }
         }
-        if (QuicMessageTransport.IsSupported)
+        if (RelaySockets.IsQuicAvailable)
         {
             var info = await RelayCapabilitiesCache.GetAsync(relay.Url, cancellationToken).ConfigureAwait(false);
             if (info?.TryGetQuicUri() is { } quicUri)
@@ -667,7 +960,7 @@ public sealed class RelayHostLink : IAsyncDisposable
             limit.CancelAfter(TimeSpan.FromSeconds(15));
             if (await _endpoint(false, limit.Token).ConfigureAwait(false) is not { } relay) return;
             IMessageTransport? transport = null;
-            if (QuicMessageTransport.IsSupported)
+            if (RelaySockets.IsQuicAvailable)
             {
                 var info = ServerInfo ?? await RelayCapabilitiesCache.GetAsync(relay.Url, limit.Token).ConfigureAwait(false);
                 if (info?.TryGetQuicUri() is { } quicUri)

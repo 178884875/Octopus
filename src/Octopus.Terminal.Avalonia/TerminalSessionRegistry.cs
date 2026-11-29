@@ -33,6 +33,23 @@ public sealed class TerminalSessionRegistry
     /// </summary>
     /// <param name="created">True when this call started it.</param>
     public TerminalSession GetOrStart(string key, LaunchSpec spec, ITerminalConnectionFactory factory, TerminalSize size,
+        TerminalPalette palette, ColorScheme scheme, int scrollbackLines, out bool created) =>
+        GetOrStart(key, _ => new TerminalLaunch(spec), factory, size, palette, scheme, scrollbackLines, out created);
+
+    /// <summary>
+    /// The session of <paramref name="key"/>; invokes <paramref name="launchFactory"/> only when creating a new session,
+    /// leaving any already-running session and its credentials untouched on reattach.
+    /// </summary>
+    public TerminalSession GetOrStart(string key, Func<string, TerminalLaunch> launchFactory, ITerminalConnectionFactory factory, TerminalSize size,
+        TerminalPalette palette, ColorScheme scheme, int scrollbackLines, out bool created) =>
+        TryGetOrStart(key, launchFactory, factory, size, palette, scheme, scrollbackLines, out created)
+            ?? throw new InvalidOperationException("Terminal launch could not be planned.");
+
+    /// <summary>
+    /// Like <see cref="GetOrStart(string, Func{string, TerminalLaunch}, ITerminalConnectionFactory, TerminalSize, TerminalPalette, ColorScheme, int, out bool)"/>,
+    /// returning null without keeping a session when <paramref name="launchFactory"/> returns null.
+    /// </summary>
+    public TerminalSession? TryGetOrStart(string key, Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSize size,
         TerminalPalette palette, ColorScheme scheme, int scrollbackLines, out bool created)
     {
         TerminalSession session;
@@ -43,10 +60,15 @@ public sealed class TerminalSessionRegistry
                 created = false;
                 return existing;
             }
-            session = new TerminalSession(spec, factory, size, palette, scheme, scrollbackLines, static () => false);
+            session = new TerminalSession(launchFactory, factory, size, palette, scheme, scrollbackLines, static () => false);
             try
             {
-                session.Start();
+                if (!session.TryStart())
+                {
+                    _ = session.DisposeAsync().AsTask();
+                    created = false;
+                    return null;
+                }
             }
             catch
             {

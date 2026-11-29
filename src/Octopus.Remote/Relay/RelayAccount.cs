@@ -78,15 +78,19 @@ public sealed record RelayServerInfo(
     public bool SupportsAccessKey => Auth.Contains("access_key", StringComparer.OrdinalIgnoreCase);
     public bool SupportsQuic => TryGetQuicUri() is not null && (Transports is null || Transports.Contains("quic", StringComparer.OrdinalIgnoreCase));
 
-    /// <summary>Parses <see cref="QuicEndpoint"/> as a <c>quic://host:port</c> URI when advertised.</summary>
-    public Uri? TryGetQuicUri() =>
-        !string.IsNullOrWhiteSpace(QuicEndpoint)
-        && Uri.TryCreate(QuicEndpoint, UriKind.Absolute, out var uri)
-        && uri.Scheme.Equals("quic", StringComparison.OrdinalIgnoreCase)
-        && !string.IsNullOrEmpty(uri.Host)
-        && uri.Port > 0
-            ? uri
-            : null;
+    /// <summary>Parses <see cref="QuicEndpoint"/> as a normalized <c>quic://host:port</c> URI when advertised.</summary>
+    public Uri? TryGetQuicUri()
+    {
+        if (string.IsNullOrWhiteSpace(QuicEndpoint)
+            || !Uri.TryCreate(QuicEndpoint, UriKind.Absolute, out var uri)
+            || !uri.Scheme.Equals("quic", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrEmpty(uri.Host)
+            || uri.Port <= 0)
+        {
+            return null;
+        }
+        return new Uri(QuicTlsFailureCache.NormalizeEndpointKey(uri), UriKind.Absolute);
+    }
 
     /// <summary>Resolves the first reachable <c>stun:host:port</c> entry in <see cref="StunServers"/> to an <see cref="IPEndPoint"/>.</summary>
     public async Task<IPEndPoint?> ResolveStunEndPointAsync(CancellationToken cancellationToken = default)

@@ -89,11 +89,19 @@ public partial class TerminalTabView : UserControl, ITabContent
             // The files of a terminal on another machine are not on this computer: its paths are not links.
             Terminal.PathLinksEnabled = model.Connect is null && !model.IsMirror;
             Terminal.IsMirror = model.IsMirror;
-            if (model.TryCreateSpec() is { } spec)
-            {
-                _startedAt = Environment.TickCount64;
-                Terminal.Start(spec, model.Factory, model.Sessions, model.Item.Id);
-            }
+            Terminal.Start(
+                leaseId =>
+                {
+                    var launch = model.TryCreateLaunch(leaseId: leaseId);
+                    if (launch is not null)
+                    {
+                        _startedAt = Environment.TickCount64;
+                    }
+                    return launch;
+                },
+                model.Factory,
+                model.Sessions,
+                model.Item.Id);
         }
     }
 
@@ -128,10 +136,19 @@ public partial class TerminalTabView : UserControl, ITabContent
         {
             AppHost.Get<Services.IProjectService>().SetItemSessionId(model.Item.Id, null, isAcp: false);
         }
-        if (model.TryCreateSpec(allowResume: false) is { } fresh)
-        {
-            Terminal.Start(fresh, model.Factory, model.Sessions, model.Item.Id);
-        }
+        Terminal.Start(
+            leaseId =>
+            {
+                var launch = model.TryCreateLaunch(allowResume: false, leaseId: leaseId);
+                if (launch is not null)
+                {
+                    _startedAt = Environment.TickCount64;
+                }
+                return launch;
+            },
+            model.Factory,
+            model.Sessions,
+            model.Item.Id);
     }
 
     private void ApplyFont()

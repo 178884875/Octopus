@@ -24,10 +24,16 @@ internal sealed record SignalEnvironment(
     public string Account =>
         AccountVariable is { Length: > 0 } name && All.TryGetValue(name, out var value) ? value : "";
 
-    public static SignalEnvironment FromProcess()
+    internal static StringComparer EnvironmentComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    public static SignalEnvironment FromProcess() =>
+        FromProcessVariables(Environment.GetEnvironmentVariables(), EnvironmentComparer);
+
+    internal static SignalEnvironment FromProcessVariables(System.Collections.IDictionary variables, StringComparer comparer)
     {
-        var all = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+        var all = new Dictionary<string, string>(comparer);
+        foreach (System.Collections.DictionaryEntry entry in variables)
         {
             all[(string)entry.Key] = entry.Value as string ?? "";
         }

@@ -310,6 +310,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly Action _onWorkspaceFilesRefreshed;
     private readonly Dictionary<string, UrlElicitationCardItem> _urlElicitations = new(StringComparer.Ordinal);
 
+    private readonly object _credentialLeaseGate = new();
+    private long _credentialSessionGeneration;
+    private IDisposable? _activeCollabLease;
+    private IDisposable? _activeBotScheduleLease;
+    private Action<AcpRuntimeEvent>? _sessionEventHandler;
     private IAcpSession? _session;
     private AssistantTurnItem? _activeTurn;
     private string? _desiredModelId;
@@ -1306,11 +1311,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             OnPropertyChanged(nameof(ShowEmptyState));
         });
 
-        await DisconnectInternalAsync();
-        if (_disposed) return;
+        // Reserve this attempt's generation and cancellation source in the same step that detaches the previous
+        // owner, before awaiting its disposal, so a later reconnect cannot be overwritten after this one resumes.
+        var attempt = await DisconnectAndReserveConnectAsync().ConfigureAwait(false);
+        if (attempt is null) return;
 
-        _connectCts = new CancellationTokenSource();
-        var ct = _connectCts.Token;
+        var generation = attempt.Generation;
+        var ct = attempt.Cancellation.Token;
+        IDisposable? collabLease = null;
+        IDisposable? botScheduleLease = null;
+        var leasesCommitted = false;
+        IAcpSession? createdSession = null;
+        Action<AcpRuntimeEvent>? createdHandler = null;
 
         try
         {
@@ -1366,14 +1378,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var botMcpServers = await _bots.BuildAcpMcpServersAsync(ownerBot.Id, ct).ConfigureAwait(false);
                 mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, botMcpServers);
                 // Bot chats only: the octopus-bot tools (schedules Octopus keeps and fires for any agent).
-                if (_botScheduleMcp?.BuildAcpServerConfig(_item.Id) is { } scheduleMcp)
+                if (_botScheduleMcp is not null
+                    && await _botScheduleMcp.TryBuildAcpServerConfigLeaseAsync(_item.Id, ct).ConfigureAwait(false) is { } scheduleLease)
                 {
-                    mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [scheduleMcp]);
+                    botScheduleLease = scheduleLease.Lease;
+                    mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [scheduleLease.Config]);
                 }
             }
-            if (_collab?.BuildAcpMcpServer(_item.Id) is { } collabMcp)
+            if (_collab?.TryBuildAcpMcpServerLease(_item.Id) is { } collabIssued)
             {
-                mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [collabMcp]);
+                collabLease = collabIssued.Lease;
+                mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [collabIssued.Config]);
             }
 
             var callbacks = new AcpSessionCallbacks
@@ -1392,8 +1407,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             };
 
             var session = _sessionFactory.Create(plan, callbacks);
-            session.EventReceived += OnSessionEvent;
-            _session = session;
+            createdSession = session;
+            createdHandler = evt => OnSessionEvent(evt, generation);
+            session.EventReceived += createdHandler;
+
+            // Validate and publish under the lease gate so a concurrent close or reconnect cannot replace this session.
+            var published = false;
+            lock (_credentialLeaseGate)
+            {
+                if (IsCurrentConnectLocked(generation, attempt.Cancellation))
+                {
+                    _activeCollabLease = collabLease;
+                    _activeBotScheduleLease = botScheduleLease;
+                    leasesCommitted = true;
+                    _sessionEventHandler = createdHandler;
+                    _session = session;
+                    published = true;
+                }
+            }
+            if (!published)
+            {
+                await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
+                return;
+            }
+            AttachProcessExitCleanup(session, generation);
 
             // Set the replay flag before StartAsync: the session emits session/load history synchronously, and a
             // fire-and-forget UI post can run after those events and drop them (empty timeline on reopen).
@@ -1405,6 +1442,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _acceptReplay = Timeline.Count == 0;
                 ClearReplayBuffer();
             });
+            if (!IsCurrentConnect(generation, attempt.Cancellation))
+            {
+                await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
+                return;
+            }
 
             var skipRestoredResume = !_hasConnectedOnce
                 && _projects.WasRestored(_item.Id)
@@ -1417,11 +1459,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 additionalDirectories: additionalDirectories,
                 resumeSessionId: requestedResumeId,
                 cancellationToken: ct).ConfigureAwait(false);
+            if (!IsCurrentConnect(generation, attempt.Cancellation))
+            {
+                await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
+                return;
+            }
 
             var desiredPermission = Composer.SelectedPermissionId ?? PermissionModes.Default;
 
+            var appliedStart = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
+                appliedStart = true;
                 AuthMethods.Clear();
                 OnPropertyChanged(nameof(HasAuthMethods));
                 _projects.SetItemSessionId(_item.Id, started.SessionId, isAcp: true);
@@ -1449,6 +1499,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 LogoutCommand.NotifyCanExecuteChanged();
                 RefreshDiagnostics();
             });
+            if (!appliedStart)
+            {
+                await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
+                return;
+            }
 
             // Feed managed provider models immediately into the GUI model picker; otherwise fall back to third-party discovery.
             if (resolvedProvider is not null)
@@ -1474,6 +1529,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 && !string.Equals(discover.Kind, "command", StringComparison.OrdinalIgnoreCase))
             {
                 _ = DiscoverSupplementalModelsAsync(installation?.Path ?? "", plan.Environment, ct);
+            }
+
+            if (!IsCurrentConnect(generation, attempt.Cancellation))
+            {
+                await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
+                return;
             }
 
             // Apply configured AgentMode permission (unless fullAccessArgs already granted full access at process launch).
@@ -1539,11 +1600,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Cancelled due to close/reconnect.
+            ReleaseActiveCredentialLeases(onlyGeneration: generation);
+            await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
         }
         catch (AcpAuthRequiredException authEx)
         {
-            SetUi(() =>
+            ReleaseActiveCredentialLeases(onlyGeneration: generation);
+            if (!IsCurrentConnect(generation, attempt.Cancellation))
             {
+                await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
+                return;
+            }
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
                 IsAuthRequired = true;
                 State = AgentGuiState.Disconnected;
@@ -1553,15 +1623,62 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         catch (Exception ex)
         {
-            SetUi(() =>
+            ReleaseActiveCredentialLeases(onlyGeneration: generation);
+            var stderrSnapshot = createdSession?.GetStderrSnapshot();
+            await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
+            if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 ErrorBanner = ex.Message;
                 State = AgentGuiState.Error;
-                RefreshDiagnostics();
+                if (!string.IsNullOrEmpty(stderrSnapshot))
+                {
+                    DiagnosticsText = stderrSnapshot;
+                    OnPropertyChanged(nameof(HasDiagnostics));
+                }
+                else
+                {
+                    RefreshDiagnostics();
+                }
                 OnPropertyChanged(nameof(HasErrorBanner));
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
         }
+        finally
+        {
+            if (!leasesCommitted)
+            {
+                collabLease?.Dispose();
+                botScheduleLease?.Dispose();
+            }
+            lock (_credentialLeaseGate)
+            {
+                if (ReferenceEquals(_connectCts, attempt.Cancellation))
+                {
+                    _connectCts = null;
+                }
+            }
+            attempt.Cancellation.Dispose();
+        }
+    }
+
+    private async Task CleanupFailedSessionAsync(IAcpSession? session, Action<AcpRuntimeEvent>? handler)
+    {
+        if (session is null) return;
+        if (handler is not null)
+        {
+            session.EventReceived -= handler;
+        }
+        lock (_credentialLeaseGate)
+        {
+            if (ReferenceEquals(_session, session))
+            {
+                _session = null;
+                _sessionEventHandler = null;
+            }
+        }
+        try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
     }
 
     private QueuedPrompt CreateQueuedPrompt(
@@ -2984,9 +3101,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         or AcpPlanRemovedEvent
         or AcpCompactionEvent;
 
-    private void OnSessionEvent(AcpRuntimeEvent evt)
+    private void OnSessionEvent(AcpRuntimeEvent evt, long sessionGeneration)
     {
         if (_disposed) return;
+
+        if (evt is AcpClosedEvent)
+        {
+            ReleaseActiveCredentialLeases(onlyGeneration: sessionGeneration);
+        }
 
         // Buffer session/load history replay off the UI thread so reopening a long conversation
         // builds the timeline in a single batch instead of posting hundreds of UI mutations.
@@ -5530,8 +5652,98 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public Task RestartAsync() => ConnectAsync();
 
-    private async Task DisconnectInternalAsync()
+    private sealed record ConnectAttempt(long Generation, CancellationTokenSource Cancellation);
+
+    /// <summary>Whether this connect attempt still owns the tab's session generation and cancellation source.</summary>
+    private bool IsCurrentConnectLocked(long generation, CancellationTokenSource cancellation) =>
+        !_disposed
+        && !cancellation.IsCancellationRequested
+        && Volatile.Read(ref _credentialSessionGeneration) == generation
+        && ReferenceEquals(_connectCts, cancellation);
+
+    private bool IsCurrentConnect(long generation, CancellationTokenSource cancellation)
     {
+        lock (_credentialLeaseGate)
+        {
+            return IsCurrentConnectLocked(generation, cancellation);
+        }
+    }
+
+    private static void CancelIfAlive(CancellationTokenSource? cancellation)
+    {
+        if (cancellation is null) return;
+        try { cancellation.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private void AttachProcessExitCleanup(IAcpSession session, long sessionGeneration)
+    {
+        _ = session.ProcessExited.ContinueWith(
+            static (t, state) =>
+            {
+                _ = t.Exception;
+                var (vm, generation) = ((AgentGuiTabViewModel, long))state!;
+                vm.ReleaseActiveCredentialLeases(onlyGeneration: generation);
+            },
+            (this, sessionGeneration),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private void ReleaseActiveCredentialLeases(long? onlyGeneration = null)
+    {
+        IDisposable? collabLease;
+        IDisposable? botLease;
+        lock (_credentialLeaseGate)
+        {
+            if (onlyGeneration is { } expected && Volatile.Read(ref _credentialSessionGeneration) != expected)
+            {
+                return;
+            }
+            collabLease = _activeCollabLease;
+            botLease = _activeBotScheduleLease;
+            _activeCollabLease = null;
+            _activeBotScheduleLease = null;
+        }
+        collabLease?.Dispose();
+        botLease?.Dispose();
+    }
+
+    private async Task<ConnectAttempt?> DisconnectAndReserveConnectAsync()
+    {
+        IDisposable? collabLease;
+        IDisposable? botLease;
+        IAcpSession? old;
+        Action<AcpRuntimeEvent>? oldHandler;
+        CancellationTokenSource? previousConnect;
+        CancellationTokenSource? previousTurn;
+        var cancellation = new CancellationTokenSource();
+        long generation;
+
+        lock (_credentialLeaseGate)
+        {
+            if (_disposed)
+            {
+                cancellation.Dispose();
+                return null;
+            }
+            generation = Interlocked.Increment(ref _credentialSessionGeneration);
+            previousConnect = _connectCts;
+            _connectCts = cancellation;
+            previousTurn = _turnCts;
+            _turnCts = null;
+            collabLease = _activeCollabLease;
+            botLease = _activeBotScheduleLease;
+            _activeCollabLease = null;
+            _activeBotScheduleLease = null;
+            old = _session;
+            oldHandler = _sessionEventHandler;
+            _session = null;
+            _sessionEventHandler = null;
+        }
+
+        collabLease?.Dispose();
+        botLease?.Dispose();
         ClearPendingTextDeltas();
         ClearReplayBuffer();
         _activeTurn?.Complete();
@@ -5541,17 +5753,73 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _manualStopRequested = false;
         _isTurnActive = false;
         SetUi(() => IsCancelling = false);
-        _connectCts?.Cancel();
-        _connectCts?.Dispose();
-        _connectCts = null;
-        _turnCts?.Cancel();
-        _turnCts?.Dispose();
-        _turnCts = null;
+        CancelIfAlive(previousConnect);
+        CancelIfAlive(previousTurn);
+        previousTurn?.Dispose();
 
-        var old = Interlocked.Exchange(ref _session, null);
         if (old is not null)
         {
-            old.EventReceived -= OnSessionEvent;
+            if (oldHandler is not null) old.EventReceived -= oldHandler;
+            try { await old.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
+        lock (_credentialLeaseGate)
+        {
+            if (IsCurrentConnectLocked(generation, cancellation))
+            {
+                return new ConnectAttempt(generation, cancellation);
+            }
+            if (ReferenceEquals(_connectCts, cancellation))
+            {
+                _connectCts = null;
+            }
+            cancellation.Dispose();
+            return null;
+        }
+    }
+
+    private async Task DisconnectInternalAsync()
+    {
+        IDisposable? collabLease;
+        IDisposable? botLease;
+        IAcpSession? old;
+        Action<AcpRuntimeEvent>? oldHandler;
+        CancellationTokenSource? connectCts;
+        CancellationTokenSource? turnCts;
+        lock (_credentialLeaseGate)
+        {
+            Interlocked.Increment(ref _credentialSessionGeneration);
+            collabLease = _activeCollabLease;
+            botLease = _activeBotScheduleLease;
+            _activeCollabLease = null;
+            _activeBotScheduleLease = null;
+            old = _session;
+            oldHandler = _sessionEventHandler;
+            _session = null;
+            _sessionEventHandler = null;
+            connectCts = _connectCts;
+            _connectCts = null;
+            turnCts = _turnCts;
+            _turnCts = null;
+        }
+        collabLease?.Dispose();
+        botLease?.Dispose();
+        ClearPendingTextDeltas();
+        ClearReplayBuffer();
+        _activeTurn?.Complete();
+        _activeTurn = null;
+        _urgentPrompt = null;
+        _cancellingTurn = null;
+        _manualStopRequested = false;
+        _isTurnActive = false;
+        SetUi(() => IsCancelling = false);
+        CancelIfAlive(connectCts);
+        CancelIfAlive(turnCts);
+        turnCts?.Dispose();
+
+        if (old is not null)
+        {
+            if (oldHandler is not null) old.EventReceived -= oldHandler;
             try { await old.DisposeAsync(); } catch { }
         }
     }
@@ -5559,7 +5827,32 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
+        IDisposable? collabLease;
+        IDisposable? botLease;
+        IAcpSession? old;
+        Action<AcpRuntimeEvent>? oldHandler;
+        CancellationTokenSource? connectCts;
+        CancellationTokenSource? turnCts;
+        lock (_credentialLeaseGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Interlocked.Increment(ref _credentialSessionGeneration);
+            collabLease = _activeCollabLease;
+            botLease = _activeBotScheduleLease;
+            _activeCollabLease = null;
+            _activeBotScheduleLease = null;
+            old = _session;
+            oldHandler = _sessionEventHandler;
+            _session = null;
+            _sessionEventHandler = null;
+            connectCts = _connectCts;
+            _connectCts = null;
+            turnCts = _turnCts;
+            _turnCts = null;
+        }
+        collabLease?.Dispose();
+        botLease?.Dispose();
         if (ActiveTabModels.TryGetValue(_item.Id, out var existingRef)
             && existingRef.TryGetTarget(out var existingTarget)
             && ReferenceEquals(existingTarget, this))
@@ -5579,12 +5872,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         ClearReplayBuffer();
         _activeTurn?.Complete();
         _activeTurn = null;
-        _connectCts?.Cancel();
-        _turnCts?.Cancel();
-        var old = Interlocked.Exchange(ref _session, null);
+        CancelIfAlive(connectCts);
+        CancelIfAlive(turnCts);
+        turnCts?.Dispose();
         if (old is not null)
         {
-            old.EventReceived -= OnSessionEvent;
+            if (oldHandler is not null) old.EventReceived -= oldHandler;
             _ = old.DisposeAsync().AsTask();
         }
         // Release collections & transient buffers promptly when a tab closes.

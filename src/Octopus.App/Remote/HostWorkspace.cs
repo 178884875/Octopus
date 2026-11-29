@@ -521,7 +521,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         try
         {
             var dark = IsDark();
-            session = _sessions.GetOrStart(item.Id, _launcher.Plan(project, item), _factory, size, TerminalPalettes.For(dark),
+            session = _sessions.GetOrStart(item.Id, leaseId => _launcher.PlanLaunch(project, item, leaseId: leaseId), _factory, size, TerminalPalettes.For(dark),
                 TerminalPalettes.SchemeFor(dark), Math.Max(100, _settings.Current.Terminal.ScrollbackLines), out var created);
             if (created)
             {

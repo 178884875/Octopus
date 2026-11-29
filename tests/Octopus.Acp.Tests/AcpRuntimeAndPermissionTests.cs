@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Client;
 using Octopus.Acp.Dialects;
+using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Core.Agents;
@@ -1355,5 +1356,85 @@ public class AcpRuntimeAndPermissionTests
 
         // DrainNotifications is safe to invoke before disposal.
         runtime.DrainNotifications();
+    }
+
+    [Fact]
+    public async Task AcpProcessSession_ProcessExited_completes_on_adapter_exit_before_pipe_close_and_preserves_drain()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-acp-proc-exit-").FullName;
+        var exitTrigger = Path.Combine(tmpDir, "trigger-exit");
+        var pipeRelease = Path.Combine(tmpDir, "release-pipe");
+        var scriptPath = Path.Combine(tmpDir, "mock-adapter.sh");
+
+        var script = """
+            #!/bin/sh
+            IFS= read -r _init || exit 1
+            printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"synthetic-acp","version":"1.0.0"},"agentCapabilities":{}}}\n'
+            IFS= read -r _new || exit 1
+            printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"proc-exit-s1"}}\n'
+            while [ ! -f "__EXIT_TRIGGER__" ]; do
+                sleep 0.02
+            done
+            (
+                while [ ! -f "__PIPE_RELEASE__" ]; do
+                    sleep 0.02
+                done
+                printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"proc-exit-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"drained-after-exit"}}}}\n'
+            ) &
+            exit 0
+            """
+            .Replace("__EXIT_TRIGGER__", exitTrigger, StringComparison.Ordinal)
+            .Replace("__PIPE_RELEASE__", pipeRelease, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false), ct);
+
+        var plan = new AcpLaunchPlan(
+            Executable: "/bin/sh",
+            Arguments: [scriptPath],
+            Environment: new Dictionary<string, string>(StringComparer.Ordinal) { ["PATH"] = "/usr/bin:/bin" },
+            UnsetEnvironment: [],
+            WorkingDirectory: tmpDir,
+            DialectId: "generic",
+            PermissionStrategy: AcpPermissionStrategy.ClientApproval,
+            SourceLabel: "synthetic-acp-process");
+
+        await using var session = new AcpProcessSession(plan, GenericAcpDialect.Instance, new AcpSessionCallbacks());
+        var events = new System.Collections.Concurrent.ConcurrentQueue<AcpRuntimeEvent>();
+        var closedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.EventReceived += evt =>
+        {
+            events.Enqueue(evt);
+            if (evt is AcpClosedEvent)
+            {
+                closedTcs.TrySetResult();
+            }
+        };
+
+        try
+        {
+            var started = await session.StartAsync(tmpDir, cancellationToken: ct);
+            Assert.Equal("proc-exit-s1", started.SessionId);
+            Assert.False(session.ProcessExited.IsCompleted);
+
+            await File.WriteAllTextAsync(exitTrigger, "go", ct);
+            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            // Adapter OS process has exited, while child still holds stdout open so protocol close has not fired yet.
+            Assert.False(closedTcs.Task.IsCompleted);
+
+            await File.WriteAllTextAsync(pipeRelease, "release", ct);
+            await closedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            Assert.Contains(events, e => e is AcpTextDeltaEvent { Text: "drained-after-exit" });
+            Assert.Contains(events, e => e is AcpClosedEvent);
+        }
+        finally
+        {
+            try { File.WriteAllText(exitTrigger, "stop"); } catch { }
+            try { File.WriteAllText(pipeRelease, "stop"); } catch { }
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
     }
 }

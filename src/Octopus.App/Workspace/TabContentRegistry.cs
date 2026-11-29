@@ -387,20 +387,20 @@ public sealed class TabContentRegistry(
             if (_detached.Remove(itemId, out var model))
             {
                 InvalidatePendingConfirmationsLocked(itemId);
-                handle = CreateCapturedReleaseLocked(itemId, () => ReleaseDetachedAsync(model));
+                handle = CreateCapturedReleaseLocked(itemId, () => ReleaseDetachedAsync(itemId, model));
             }
             else if (_controls.Remove(itemId, out var entry))
             {
                 InvalidatePendingConfirmationsLocked(itemId);
                 var retiredSession = entry.Control is TerminalTabView ? sessions?.TakeDetached(itemId) : null;
                 notifySessionChanged = retiredSession is not null;
-                handle = CreateCapturedReleaseLocked(itemId, () => ReleaseCoreAsync(entry.Control, retiredSession));
+                handle = CreateCapturedReleaseLocked(itemId, () => ReleaseCoreAsync(itemId, entry.Control, retiredSession));
             }
             else if (sessions?.TakeDetached(itemId) is { } headlessSession)
             {
                 InvalidatePendingConfirmationsLocked(itemId);
                 notifySessionChanged = true;
-                handle = CreateCapturedReleaseLocked(itemId, () => headlessSession.DisposeAsync().AsTask());
+                handle = CreateCapturedReleaseLocked(itemId, () => ReleaseHeadlessSessionAsync(itemId, headlessSession));
             }
         }
 
@@ -636,11 +636,18 @@ public sealed class TabContentRegistry(
         }
     }
 
-    private static Task ReleaseDetachedAsync(AgentGuiTabViewModel model) =>
+    private Task ReleaseDetachedAsync(string itemId, AgentGuiTabViewModel model) =>
         RunOnUiAsync(async () =>
         {
-            await model.CloseAsync();
-            model.Dispose();
+            try
+            {
+                await model.CloseAsync();
+                model.Dispose();
+            }
+            finally
+            {
+                ReleaseCredentialLease(itemId);
+            }
         });
 
     /// <summary>What a closed agent tab answers for while it has no view: it runs, ends and restarts like the open one.</summary>
@@ -652,7 +659,24 @@ public sealed class TabContentRegistry(
         public void FocusContent() { }
     }
 
-    private static async Task ReleaseCoreAsync(Control control, Octopus.Terminal.Avalonia.TerminalSession? retiredSession)
+    private async Task ReleaseHeadlessSessionAsync(
+        string itemId,
+        Octopus.Terminal.Avalonia.TerminalSession session)
+    {
+        try
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            ReleaseCredentialLease(itemId);
+        }
+    }
+
+    private async Task ReleaseCoreAsync(
+        string itemId,
+        Control control,
+        Octopus.Terminal.Avalonia.TerminalSession? retiredSession)
     {
         try
         {
@@ -676,8 +700,12 @@ public sealed class TabContentRegistry(
                 (dataContext as IDisposable)?.Dispose();
                 return Task.CompletedTask;
             }).ConfigureAwait(false);
+            ReleaseCredentialLease(itemId);
         }
     }
+
+    private void ReleaseCredentialLease(string itemId) =>
+        services.GetService<Collab.CollabCliMcpInjector>()?.ReleaseDefaultLease(itemId);
 
     private static Task RunOnUiAsync(Func<Task> action) =>
         Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);

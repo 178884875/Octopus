@@ -77,6 +77,7 @@ public sealed class TerminalControl : Decorator
     private readonly Border _messageBar;
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
 
+    private Func<string, TerminalLaunch?>? _launchFactory;
     private LaunchSpec? _spec;
     private ITerminalConnectionFactory? _factory;
     private TerminalSession? _session;
@@ -250,7 +251,17 @@ public sealed class TerminalControl : Decorator
     /// on another device before this control existed) is shown as it is, and <paramref name="spec"/> is not started a
     /// second time. Calling this again on a control that shows a session replaces that session with a new run.
     /// </summary>
-    public void Start(LaunchSpec spec, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry, string? key)
+    public void Start(LaunchSpec spec, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry, string? key) =>
+        Start(_ => new TerminalLaunch(spec), factory, registry, key, initialSpec: spec);
+
+    /// <summary>
+    /// Starts the terminal using a deferred launch factory invoked only when a new process is started (not on registry
+    /// reattach), keeping per-process credential leases bound to the process lifetime.
+    /// </summary>
+    public void Start(Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry = null, string? key = null) =>
+        Start(launchFactory, factory, registry, key, initialSpec: null);
+
+    private void Start(Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry, string? key, LaunchSpec? initialSpec)
     {
         var old = _session;
         var (oldRegistry, oldKey) = (_registry, _key);
@@ -260,7 +271,8 @@ public sealed class TerminalControl : Decorator
             _ = oldRegistry is not null && oldKey is not null ? oldRegistry.CloseAsync(oldKey, old) : old.DisposeAsync().AsTask();
         }
         (_registry, _key) = registry is not null && key is not null ? (registry, key) : (null, null);
-        _spec = spec;
+        _launchFactory = launchFactory;
+        _spec = initialSpec;
         _factory = factory;
         _startFailed = false;
         Title = null;
@@ -273,8 +285,8 @@ public sealed class TerminalControl : Decorator
     /// <summary>Restarts the same command (after it exited, or replacing the running process).</summary>
     public async Task RestartAsync()
     {
-        if (_spec is null || _factory is null) return;
-        if (_session is null)
+        if (_launchFactory is null || _factory is null) return;
+        if (_session is not { } session)
         {
             _startFailed = false;
             HideMessage();
@@ -285,13 +297,20 @@ public sealed class TerminalControl : Decorator
         ExitCode = null;
         try
         {
-            await _session.RestartAsync();
-            IsRunning = _session.IsRunning;
+            await session.RestartAsync();
+            if (ReferenceEquals(_session, session))
+            {
+                _spec = session.Spec;
+                IsRunning = session.IsRunning;
+            }
         }
         catch (Exception ex)
         {
-            ShowMessage(ex.Message);
-            IsRunning = false;
+            if (ReferenceEquals(_session, session))
+            {
+                ShowMessage(ex.Message);
+                IsRunning = false;
+            }
         }
     }
 
@@ -301,6 +320,7 @@ public sealed class TerminalControl : Decorator
         var session = _session;
         var (registry, key) = (_registry, _key);
         DetachSession();
+        _launchFactory = null;
         _spec = null;
         _factory = null;
         (_registry, _key) = (null, null);
@@ -538,29 +558,40 @@ public sealed class TerminalControl : Decorator
 
     private void TryStartSession()
     {
-        if (_session is not null || _startFailed || _spec is null || _factory is null) return;
+        if (_session is not null || _startFailed || _launchFactory is null || _factory is null) return;
         if (_view.Bounds is not { Width: > 0, Height: > 0 } bounds || TopLevel.GetTopLevel(this) is null) return;
         var grid = _view.GridSizeFor(bounds.Size);
         if (grid.Columns < 2) return;
 
-        TerminalSession session;
+        TerminalSession? session;
         var created = true;
         try
         {
             if (_registry is not null && _key is not null)
             {
-                session = _registry.GetOrStart(_key, _spec, _factory, grid, TerminalPalettes.For(_dark),
+                session = _registry.TryGetOrStart(_key, _launchFactory, _factory, grid, TerminalPalettes.For(_dark),
                     TerminalPalettes.SchemeFor(_dark), Math.Max(100, ScrollbackLines), out created);
             }
             else
             {
-                session = new TerminalSession(_spec, _factory, grid, TerminalPalettes.For(_dark),
+                var ownedSession = new TerminalSession(_launchFactory, _factory, grid, TerminalPalettes.For(_dark),
                     TerminalPalettes.SchemeFor(_dark), Math.Max(100, ScrollbackLines), IsOnScreen)
                 { IsMirror = IsMirror };
-                try { session.Start(); }
+                try
+                {
+                    if (ownedSession.TryStart())
+                    {
+                        session = ownedSession;
+                    }
+                    else
+                    {
+                        _ = ownedSession.DisposeAsync().AsTask();
+                        session = null;
+                    }
+                }
                 catch
                 {
-                    _ = session.DisposeAsync().AsTask();
+                    _ = ownedSession.DisposeAsync().AsTask();
                     throw;
                 }
             }
@@ -572,6 +603,13 @@ public sealed class TerminalControl : Decorator
             ShowMessage(ex.Message);
             return;
         }
+        if (session is null)
+        {
+            _startFailed = true;
+            IsRunning = false;
+            return;
+        }
+        _spec = session.Spec;
         session.FrameReady += OnFrame;
         session.TitleChanged += OnTitle;
         session.Bell += OnBell;

@@ -11,8 +11,15 @@ namespace Octopus.Acp.Process;
 /// <summary>Live ACP session abstraction consumed by the GUI tab (mockable in headless tests).</summary>
 public interface IAcpSession : IAsyncDisposable
 {
+    private static readonly Task NeverExitedTask = new TaskCompletionSource().Task;
+
     event Action<AcpRuntimeEvent>? EventReceived;
     bool IsConnected { get; }
+    /// <summary>
+    /// Completes as soon as the underlying adapter process exits (or when a non-process session closes/disposes),
+    /// independently of whether stdout/stderr streams have drained or <see cref="AcpClosedEvent"/> has been emitted.
+    /// </summary>
+    Task ProcessExited => NeverExitedTask;
     string? SessionId { get; }
     AcpInitializeResult? Initialized { get; }
     AcpSessionModeState? Modes { get; }
@@ -104,7 +111,9 @@ public sealed class AcpProcessSession : IAcpSession
     private readonly AcpSessionCallbacks _callbacks;
     private readonly StringBuilder _stderr = new();
     private readonly object _stderrGate = new();
+    private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private System.Diagnostics.Process? _process;
+    private EventHandler? _processExitedHandler;
     private AcpSessionRuntime? _runtime;
     private AcpTerminalHandler? _terminalHandler;
     private bool _disposed;
@@ -119,6 +128,7 @@ public sealed class AcpProcessSession : IAcpSession
     public event Action<AcpRuntimeEvent>? EventReceived;
 
     public bool IsConnected => _runtime is { IsClosed: false } && _process is { HasExited: false };
+    public Task ProcessExited => _processExited.Task;
     public string? SessionId => _runtime?.SessionId;
     public AcpInitializeResult? Initialized => _runtime?.Initialized;
     public AcpSessionModeState? Modes => _runtime?.Modes;
@@ -173,11 +183,33 @@ public sealed class AcpProcessSession : IAcpSession
         }
 
         var proc = new System.Diagnostics.Process { StartInfo = psi, EnableRaisingEvents = true };
-        if (!proc.Start())
+        EventHandler onExited = (_, _) => _processExited.TrySetResult();
+        proc.Exited += onExited;
+        bool started;
+        try
         {
+            started = proc.Start();
+        }
+        catch
+        {
+            try { proc.Exited -= onExited; } catch { }
+            proc.Dispose();
+            _processExited.TrySetResult();
+            throw;
+        }
+        if (!started)
+        {
+            try { proc.Exited -= onExited; } catch { }
+            proc.Dispose();
+            _processExited.TrySetResult();
             throw new InvalidOperationException($"Failed to start ACP process '{_plan.Executable}'.");
         }
+        _processExitedHandler = onExited;
         _process = proc;
+        if (SafeHasExited(proc))
+        {
+            _processExited.TrySetResult();
+        }
         var stderrTask = Task.Run(() => PumpStderrAsync(proc.StandardError));
 
         AcpFileSystemHandler? fsHandler = null;
@@ -326,8 +358,20 @@ public sealed class AcpProcessSession : IAcpSession
                 }
             }
             catch { }
+            if (_processExitedHandler is { } handler)
+            {
+                try { proc.Exited -= handler; } catch { }
+                _processExitedHandler = null;
+            }
             proc.Dispose();
         }
+        _processExited.TrySetResult();
+    }
+
+    private static bool SafeHasExited(System.Diagnostics.Process proc)
+    {
+        try { return proc.HasExited; }
+        catch { return true; }
     }
 
     private AcpSessionRuntime RequireRuntime() =>
@@ -360,6 +404,7 @@ public sealed class AcpRemoteSession : IAcpSession
     private readonly AcpLaunchPlan _plan;
     private readonly IAcpDialect _dialect;
     private readonly AcpSessionCallbacks _callbacks;
+    private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IAcpTransport? _transport;
     private AcpSessionRuntime? _runtime;
     private AcpTerminalHandler? _terminalHandler;
@@ -375,6 +420,7 @@ public sealed class AcpRemoteSession : IAcpSession
     public event Action<AcpRuntimeEvent>? EventReceived;
 
     public bool IsConnected => _runtime is { IsClosed: false };
+    public Task ProcessExited => _processExited.Task;
     public string? SessionId => _runtime?.SessionId;
     public AcpInitializeResult? Initialized => _runtime?.Initialized;
     public AcpSessionModeState? Modes => _runtime?.Modes;
@@ -450,7 +496,14 @@ public sealed class AcpRemoteSession : IAcpSession
                 OnFormElicitationRequest = _callbacks.OnFormElicitationRequest,
                 OnUrlElicitationRequest = _callbacks.OnUrlElicitationRequest,
             });
-        runtime.EventReceived += evt => EventReceived?.Invoke(evt);
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpClosedEvent)
+            {
+                _processExited.TrySetResult();
+            }
+            EventReceived?.Invoke(evt);
+        };
         _runtime = runtime;
 
         try
@@ -525,6 +578,7 @@ public sealed class AcpRemoteSession : IAcpSession
         {
             try { await termHandler.DisposeAsync().ConfigureAwait(false); } catch { }
         }
+        _processExited.TrySetResult();
     }
 
     private AcpSessionRuntime RequireRuntime() =>

@@ -31,6 +31,10 @@ public interface ICollabCoordinator
     /// <summary>Builds the built-in <c>octopus-collab</c> MCP server config for an ACP GUI session, or null when disabled/stopped.</summary>
     AcpMcpServerConfig? BuildAcpMcpServer(string itemId);
 
+    /// <summary>Builds a process-scoped <c>octopus-collab</c> MCP server config and credential lease for one ACP session.</summary>
+    internal (AcpMcpServerConfig Config, IDisposable? Lease)? TryBuildAcpMcpServerLease(string itemId, string? leaseId = null) =>
+        BuildAcpMcpServer(itemId) is { } config ? (config, null) : null;
+
     void RegisterGuiSession(ICollabSessionBridge bridge);
     void UnregisterGuiSession(string itemId);
 
@@ -201,6 +205,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         if (!IsEnabled) return null;
         return _server.BuildAcpServerConfig(itemId, ItemLaunchService.ResolveForwarderPath());
+    }
+
+    (AcpMcpServerConfig Config, IDisposable? Lease)? ICollabCoordinator.TryBuildAcpMcpServerLease(string itemId, string? leaseId) =>
+        TryBuildAcpMcpServerLease(itemId, leaseId);
+
+    internal (AcpMcpServerConfig Config, IDisposable Lease)? TryBuildAcpMcpServerLease(string itemId, string? leaseId = null)
+    {
+        if (!IsEnabled) return null;
+        return _server.TryBuildAcpServerConfigLease(itemId, ItemLaunchService.ResolveForwarderPath(), leaseId);
     }
 
     public void RegisterGuiSession(ICollabSessionBridge bridge)
@@ -2007,11 +2020,44 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         if (e.Kind == ProjectChangeKind.Items && e.Item is { } removed && _index.FindItem(removed.Id) is null)
         {
-            _cliInjector?.CleanupItem(removed.Id);
-            _sessions.Remove(removed.Id);
-            ClearChildApproval(removed.Id);
-            // A removed session can never answer: settle every open task it owed, so its delegator stops waiting on it.
-            AbortTasksForTarget(removed.Id, "The delegate session was removed before it answered.", failed: false, allOpenTasks: true, wakeCaller: false);
+            CleanupRemovedItem(removed, notifyParent: true);
+        }
+        else if (e.Kind == ProjectChangeKind.Projects && e.Project is { } goneProject
+            && _projects.Projects.All(p => p.Id != goneProject.Id))
+        {
+            var removedIds = new HashSet<string>(goneProject.Items.Select(i => i.Id), StringComparer.Ordinal);
+            HashSet<string>? survivingParents = null;
+            foreach (var item in goneProject.Items)
+            {
+                if (_index.FindItem(item.Id) is null)
+                {
+                    CleanupRemovedItem(item, notifyParent: false);
+                }
+                if (!string.IsNullOrEmpty(item.ParentItemId) && !removedIds.Contains(item.ParentItemId))
+                {
+                    (survivingParents ??= new HashSet<string>(StringComparer.Ordinal)).Add(item.ParentItemId);
+                }
+            }
+            if (survivingParents is not null)
+            {
+                foreach (var parentId in survivingParents)
+                {
+                    RaiseChanged(parentId);
+                }
+            }
+        }
+    }
+
+    private void CleanupRemovedItem(ProjectItem removed, bool notifyParent)
+    {
+        _server.RevokeToken(removed.Id);
+        _cliInjector?.CleanupItem(removed.Id);
+        _sessions.Remove(removed.Id);
+        ClearChildApproval(removed.Id);
+        // A removed session can never answer: settle every open task it owed, so its delegator stops waiting on it.
+        AbortTasksForTarget(removed.Id, "The delegate session was removed before it answered.", failed: false, allOpenTasks: true, wakeCaller: false);
+        if (notifyParent)
+        {
             RaiseChanged(removed.ParentItemId);
         }
     }
