@@ -297,6 +297,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                     Surface = requestedSurface,
                     TunnelProvider = tunnelSpec,
                     TunnelLoopbackBaseUrl = tunnelLoopback,
+                    CollabDeliveryId = Blank(request.CollabDeliveryId),
                 },
             };
         }
@@ -577,7 +578,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         await OnUiAsync(() =>
         {
             var (currentProject, currentItem) = FindConversation(prompt.ItemId, reopenClosedBotChat: wasClosed);
-            return _conversations.PromptAsync(currentProject, currentItem, prompt.Text, paths, prompt.Mentions, prompt.Immediate);
+            return _conversations.PromptAsync(currentProject, currentItem, prompt.Text, paths, prompt.Mentions, prompt.Immediate, prompt.CollabDeliveryId);
         }).ConfigureAwait(false);
     }
 
@@ -591,6 +592,17 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     {
         var (project, item) = await OnUi(() => FindConversation(itemId)).ConfigureAwait(false);
         await OnUiAsync(() => _conversations.CancelAsync(project, item)).ConfigureAwait(false);
+    }
+
+    public async Task CancelTurnAsync(AcpCancelMessage request)
+    {
+        var (project, item) = await OnUi(() => FindConversation(request.ItemId)).ConfigureAwait(false);
+        await OnUiAsync(() => _conversations.CancelAsync(
+            project,
+            item,
+            request.CollabThreadId,
+            request.CollabTaskId,
+            request.CollabDeliveryId)).ConfigureAwait(false);
     }
 
     public Task RespondAsync(AcpRespondMessage answer) => OnUi(() =>

@@ -288,4 +288,21 @@ public class SignalSchemaTests
         Assert.Equal("", SignalAccounts.Key(Builtins.Get("cursor"), "/anything", home));
         Assert.Equal("accounts/work", SignalAccounts.DefaultLabel("/Users/x/accounts/work"));
     }
+
+    [Fact]
+    public void Signal_envelope_reader_accepts_null_link_without_dropping_signal()
+    {
+        var withNullLink = """{"v":1,"token":"tok","agent":"claude","channel":"stop","item":"item-1","account":"","ts":456,"link":null,"payload":"{}"}"""u8;
+        var signal = SignalEnvelopeReader.TryRead(withNullLink);
+        Assert.NotNull(signal);
+        Assert.Equal("claude", signal.Agent);
+        Assert.Equal("stop", signal.Channel);
+        Assert.Equal("item-1", signal.Item);
+        Assert.Null(signal.Link);
+
+        var withLink = """{"v":1,"token":"tok","agent":"claude","channel":"stop","item":"item-1","account":"","ts":456,"link":"lnk-7","payload":"{}"}"""u8;
+        var linked = SignalEnvelopeReader.TryRead(withLink);
+        Assert.NotNull(linked);
+        Assert.Equal("lnk-7", linked.Link);
+    }
 }

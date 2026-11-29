@@ -30,6 +30,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
 using Octopus.Platform;
+using Octopus.Remote.Protocol;
 using Octopus.Storage;
 using TKCode.Arc.Icons.Lucide;
 
@@ -64,12 +65,18 @@ public sealed partial class QueuedPrompt : ObservableObject
         Action<QueuedPrompt>? onMoveDown = null,
         Action<QueuedPrompt>? onRemove = null,
         string? collabThreadId = null,
-        string? collabTaskId = null)
+        string? collabTaskId = null,
+        string? collabDeliveryId = null,
+        bool collabExpectReply = false,
+        bool isTransferredSteering = false)
     {
         Text = text;
         Attachments = attachments;
         CollabThreadId = collabThreadId;
         CollabTaskId = collabTaskId;
+        CollabDeliveryId = collabDeliveryId;
+        CollabExpectReply = collabExpectReply;
+        IsTransferredSteering = isTransferredSteering;
         _onSendNow = onSendNow;
         _onEdit = onEdit;
         _onMoveUp = onMoveUp;
@@ -81,6 +88,16 @@ public sealed partial class QueuedPrompt : ObservableObject
     public IReadOnlyList<AcpPromptAttachment> Attachments { get; }
     public string? CollabThreadId { get; }
     public string? CollabTaskId { get; }
+    public string? CollabDeliveryId { get; }
+    public bool CollabExpectReply { get; }
+    public bool IsTransferredSteering { get; }
+    public bool HasCollabIdentity =>
+        !string.IsNullOrWhiteSpace(CollabThreadId)
+        || !string.IsNullOrWhiteSpace(CollabTaskId)
+        || !string.IsNullOrWhiteSpace(CollabDeliveryId);
+    public CollabTurnRef? CollabTurn => HasCollabIdentity
+        ? new CollabTurnRef(CollabThreadId, CollabTaskId, CollabDeliveryId)
+        : null;
 
     [ObservableProperty] public partial int Position { get; set; } = 1;
     [ObservableProperty] public partial bool CanMoveUp { get; set; }
@@ -306,6 +323,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly IBotService? _bots;
     private readonly BotScheduleMcpServer? _botScheduleMcp;
     private readonly ICollabCoordinator? _collab;
+    private IDisposable? _collabSub;
+    private readonly object _collabRefreshGate = new();
+    private bool _collabRefreshScheduled;
+    private bool _collabTopologyDirty;
+    private readonly HashSet<string> _collabActivityDirtyIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collabTitleDirtyIds = new(StringComparer.Ordinal);
+    private readonly object _ownedCollabGate = new();
+    private readonly HashSet<string> _ownedCollabDeliveryIds = new(StringComparer.Ordinal);
+    private CollabTurnRef? _activeCollabTurn;
+    private bool _activeCollabExpectReply;
+    private bool _activeCollabTransferred;
+    private CollabTurnRef? _draftCollabTurn;
+    private bool _draftCollabExpectReply;
+    private bool _populatingDraftCollab;
     private readonly IWorkspaceFileIndex _workspaceFileIndex;
     private readonly Action _onWorkspaceFilesRefreshed;
     private readonly Dictionary<string, UrlElicitationCardItem> _urlElicitations = new(StringComparer.Ordinal);
@@ -470,7 +501,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_collab is not null)
         {
             _collab.RegisterGuiSession(this);
-            _collab.Changed += OnCollabChanged;
+            _collabSub = _collab.SubscribeItemChanges(_item.Id, OnCollabChanged);
             RefreshCollabTopology();
         }
     }
@@ -571,6 +602,26 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string ICollabSessionBridge.DisplayTitle => _item.DisplayTitle;
     bool ICollabSessionBridge.IsConnected => _session?.IsConnected == true;
     string? ICollabSessionBridge.CurrentStatusDetail => StatusDetail;
+    bool ICollabSessionBridge.TracksActiveTurn => true;
+    bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
+    CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
+    bool ICollabSessionBridge.SupportsExactDeliveryWithdrawal => true;
+
+    void ICollabSessionBridge.NotifyDeferredTurnReady(CollabTurnRef turn) => SetUi(() =>
+    {
+        foreach (var item in Timeline.OfType<AssistantTurnItem>())
+        {
+            var correlation = item.CollabCorrelation;
+            if (correlation is not { Deferred: true }) continue;
+            if (!CollabDeliveryTracker.MatchesIdentity(
+                    correlation.ThreadId, correlation.TaskId, correlation.DeliveryId,
+                    turn.ThreadId, turn.TaskId, turn.DeliveryId))
+            {
+                continue;
+            }
+            item.SetCollabDeferred(false);
+        }
+    });
 
     private string? _activeOperationId;
     private readonly List<AgentGuiPendingApproval> _pendingApprovals = [];
@@ -597,9 +648,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    public async Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
+    public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default) =>
+        DeliverCollabPromptAsync(new CollabDeliveryRequest(promptText, threadId, taskId), cancellationToken);
+
+    public async Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(promptText)) return false;
+        if (_disposed || string.IsNullOrWhiteSpace(request.PromptText)) return false;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         SetUi(() =>
         {
@@ -608,42 +662,56 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 tcs.TrySetResult(false);
                 return;
             }
+            var accepted = _collab is not null
+                ? _collab.TryAcceptCollabDelivery(_item.Id, request)
+                : (request.ShouldCommit?.Invoke() ?? true);
+            if (!accepted)
+            {
+                tcs.TrySetResult(false);
+                return;
+            }
+
+            TrackOwnedCollabDelivery(request.DeliveryId);
+            var trimmed = request.PromptText.Trim();
             if (!HasStarted)
             {
                 // State starts at Connecting even before the view is ever attached; kick off the first connection now.
-                EnqueuePrompt(promptText.Trim(), [], threadId, taskId);
+                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
                 EnsureStarted();
                 tcs.TrySetResult(true);
                 return;
             }
             if (State == AgentGuiState.Connecting)
             {
-                EnqueuePrompt(promptText.Trim(), [], threadId, taskId);
+                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
                 tcs.TrySetResult(true);
                 return;
             }
             if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
             {
-                EnqueuePrompt(promptText.Trim(), [], threadId, taskId);
+                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
                 _ = ConnectAsync();
                 tcs.TrySetResult(true);
                 return;
             }
             if (_isTurnActive || IsTurnActive)
             {
-                EnqueuePrompt(promptText.Trim(), [], threadId, taskId);
+                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
                 tcs.TrySetResult(true);
                 return;
             }
-            _ = StartPumpAsync(CreateQueuedPrompt(promptText.Trim(), [], threadId, taskId));
+            _ = StartPumpAsync(CreateQueuedPrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply));
             tcs.TrySetResult(true);
         });
         return await tcs.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public int CancelQueuedCollabPrompts(string? threadId = null, string? taskId = null)
+    public int CancelQueuedCollabPrompts(string? threadId = null, string? taskId = null) =>
+        CancelQueuedCollabPrompts(new CollabTurnRef(threadId, taskId));
+
+    public int CancelQueuedCollabPrompts(CollabTurnRef target)
     {
-        if (_disposed || (string.IsNullOrWhiteSpace(threadId) && string.IsNullOrWhiteSpace(taskId))) return 0;
+        if (_disposed || !target.HasIdentity) return 0;
 
         int RemoveMatching()
         {
@@ -651,15 +719,31 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             for (var i = QueuedPrompts.Count - 1; i >= 0; i--)
             {
                 var q = QueuedPrompts[i];
-                var matchesThread = !string.IsNullOrWhiteSpace(threadId)
-                    && string.Equals(q.CollabThreadId, threadId, StringComparison.Ordinal);
-                var matchesTask = !string.IsNullOrWhiteSpace(taskId)
-                    && string.Equals(q.CollabTaskId, taskId, StringComparison.Ordinal);
-                if (matchesThread || matchesTask)
+                if (CollabDeliveryTracker.MatchesIdentity(
+                    q.CollabThreadId, q.CollabTaskId, q.CollabDeliveryId,
+                    target.ThreadId, target.TaskId, target.DeliveryId))
                 {
                     QueuedPrompts.RemoveAt(i);
+                    ReleaseOwnedCollabDelivery(q.CollabDeliveryId);
                     removed++;
                 }
+            }
+            if (_urgentPrompt is { } urgent
+                && CollabDeliveryTracker.MatchesIdentity(
+                    urgent.CollabThreadId, urgent.CollabTaskId, urgent.CollabDeliveryId,
+                    target.ThreadId, target.TaskId, target.DeliveryId))
+            {
+                _urgentPrompt = null;
+                ReleaseOwnedCollabDelivery(urgent.CollabDeliveryId);
+                removed++;
+            }
+            if (_draftCollabTurn is { } draft
+                && CollabDeliveryTracker.MatchesTurn(draft, target))
+            {
+                _draftCollabTurn = null;
+                _draftCollabExpectReply = false;
+                ReleaseOwnedCollabDelivery(draft.DeliveryId);
+                removed++;
             }
             if (removed > 0)
             {
@@ -673,6 +757,126 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return RemoveMatching();
         }
         return Dispatcher.UIThread.Invoke(RemoveMatching);
+    }
+
+    private void TrackOwnedCollabDelivery(string? deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId)) return;
+        lock (_ownedCollabGate)
+        {
+            _ownedCollabDeliveryIds.Add(deliveryId);
+        }
+    }
+
+    private void ReleaseOwnedCollabDelivery(string? deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId)) return;
+        lock (_ownedCollabGate)
+        {
+            _ownedCollabDeliveryIds.Remove(deliveryId);
+        }
+    }
+
+    private HashSet<string> TakeAllOwnedCollabDeliveries()
+    {
+        lock (_ownedCollabGate)
+        {
+            var copy = new HashSet<string>(_ownedCollabDeliveryIds, StringComparer.Ordinal);
+            _ownedCollabDeliveryIds.Clear();
+            return copy;
+        }
+    }
+
+    private (HashSet<string> OwnedDeliveryIds, bool HadAnyCollabWork) DiscardQueuedCollabPromptsAndTakeOwnedOnUi()
+    {
+        var owned = new HashSet<string>(StringComparer.Ordinal);
+        var hadAny = false;
+        var queueChanged = false;
+
+        for (var i = QueuedPrompts.Count - 1; i >= 0; i--)
+        {
+            var q = QueuedPrompts[i];
+            if (!q.HasCollabIdentity) continue;
+            hadAny = true;
+            if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            QueuedPrompts.RemoveAt(i);
+            queueChanged = true;
+        }
+
+        if (_urgentPrompt is { HasCollabIdentity: true } urgent)
+        {
+            hadAny = true;
+            if (!string.IsNullOrWhiteSpace(urgent.CollabDeliveryId)) owned.Add(urgent.CollabDeliveryId);
+            _urgentPrompt = null;
+        }
+
+        if (_draftCollabTurn is { HasIdentity: true } draft)
+        {
+            hadAny = true;
+            if (!string.IsNullOrWhiteSpace(draft.DeliveryId)) owned.Add(draft.DeliveryId);
+            _draftCollabTurn = null;
+            _draftCollabExpectReply = false;
+        }
+
+        if (!_initialPromptSent && _item.Launch is { } launch && !string.IsNullOrWhiteSpace(launch.Prompt))
+        {
+            var hasLaunchCollab = !string.IsNullOrWhiteSpace(launch.CollabThreadId)
+                || !string.IsNullOrWhiteSpace(launch.CollabTaskId)
+                || !string.IsNullOrWhiteSpace(launch.CollabDeliveryId);
+            if (hasLaunchCollab)
+            {
+                hadAny = true;
+                if (!string.IsNullOrWhiteSpace(launch.CollabDeliveryId)) owned.Add(launch.CollabDeliveryId);
+                _initialPromptSent = true;
+                launch.Prompt = null;
+            }
+        }
+
+        lock (_ownedCollabGate)
+        {
+            if (_ownedCollabDeliveryIds.Count > 0)
+            {
+                hadAny = true;
+                owned.UnionWith(_ownedCollabDeliveryIds);
+                _ownedCollabDeliveryIds.Clear();
+            }
+        }
+
+        if (queueChanged)
+        {
+            RefreshQueueState();
+        }
+        return (owned, hadAny);
+    }
+
+    private void NotifyCollabSessionAbortedForDiscarded(string reason, HashSet<string> discardedOwnedIds, bool hadAnyCollabWork)
+    {
+        if (_collab is null || !hadAnyCollabWork) return;
+        _collab.NotifySessionAborted(
+            _item.Id,
+            reason,
+            failed: true,
+            onlyDeliveryIds: discardedOwnedIds.Count > 0 ? discardedOwnedIds : null);
+    }
+
+    private void AbandonDraftCollabTurn(string reason)
+    {
+        var draft = _draftCollabTurn;
+        var expectReply = _draftCollabExpectReply;
+        _draftCollabTurn = null;
+        _draftCollabExpectReply = false;
+        if (draft is null || !draft.HasIdentity) return;
+
+        ReleaseOwnedCollabDelivery(draft.DeliveryId);
+        if (_collab is null) return;
+        if (expectReply)
+        {
+            _collab.NotifyTurnAborted(_item.Id, reason, failed: false, draft);
+        }
+        else if (!string.IsNullOrWhiteSpace(draft.DeliveryId))
+        {
+            _collab.ReleaseCollabDelivery(_item.Id, draft.DeliveryId);
+        }
     }
 
     public string ReadRecentSummary(int maxTurns = 5)
@@ -702,7 +906,119 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return sb.Length > 0 ? sb.ToString().Trim() : "(No conversation turns recorded yet.)";
     }
 
-    private void OnCollabChanged(string? _) => SetUi(RefreshCollabTopology);
+    private void OnCollabChanged(string? changedItemId, CollabChangeKind kind)
+    {
+        if (_disposed) return;
+        var schedule = false;
+        lock (_collabRefreshGate)
+        {
+            if (kind == CollabChangeKind.Activity && !string.IsNullOrEmpty(changedItemId))
+            {
+                _collabActivityDirtyIds.Add(changedItemId);
+            }
+            else if (kind == CollabChangeKind.Title && !string.IsNullOrEmpty(changedItemId))
+            {
+                _collabTitleDirtyIds.Add(changedItemId);
+            }
+            else
+            {
+                _collabTopologyDirty = true;
+            }
+            if (!_collabRefreshScheduled)
+            {
+                _collabRefreshScheduled = true;
+                schedule = true;
+            }
+        }
+        if (schedule)
+        {
+            SetUi(FlushScheduledCollabRefresh);
+        }
+    }
+
+    private void FlushScheduledCollabRefresh()
+    {
+        if (_disposed) return;
+        bool rebuildTopology;
+        List<string>? activityIds = null;
+        List<string>? titleIds = null;
+        lock (_collabRefreshGate)
+        {
+            _collabRefreshScheduled = false;
+            rebuildTopology = _collabTopologyDirty;
+            _collabTopologyDirty = false;
+            if (!rebuildTopology)
+            {
+                if (_collabActivityDirtyIds.Count > 0) activityIds = [.. _collabActivityDirtyIds];
+                if (_collabTitleDirtyIds.Count > 0) titleIds = [.. _collabTitleDirtyIds];
+            }
+            _collabActivityDirtyIds.Clear();
+            _collabTitleDirtyIds.Clear();
+        }
+
+        if (rebuildTopology)
+        {
+            RefreshCollabTopology();
+            return;
+        }
+        if (activityIds is not null)
+        {
+            foreach (var id in activityIds) RefreshRibbonActivityBadge(id);
+        }
+        if (titleIds is not null)
+        {
+            foreach (var id in titleIds) RefreshRibbonNodeLabel(id);
+        }
+    }
+
+    private void RefreshRibbonActivityBadge(string itemId)
+    {
+        if (CollabRibbonNodes.Count == 0) return;
+        foreach (var node in CollabRibbonNodes)
+        {
+            if (!node.MatchesItem(itemId)) continue;
+            if (node.Kind == "self")
+            {
+                node.Status = IsBusy ? "working" : "idle";
+            }
+            else if (node.Kind == "peer" && _collab?.FindThread(node.Id) is { Status: CollabThreadStatus.PausedBudget })
+            {
+                node.Status = "waiting_approval";
+            }
+            else
+            {
+                node.Status = DescribeRibbonStatus(itemId);
+            }
+        }
+    }
+
+    private void RefreshRibbonNodeLabel(string itemId)
+    {
+        if (CollabRibbonNodes.Count == 0) return;
+        var item = _projects.FindItem(itemId);
+        if (item is null) return;
+        foreach (var node in CollabRibbonNodes)
+        {
+            if (node.MatchesItem(itemId))
+            {
+                node.Label = item.DisplayTitle;
+            }
+        }
+    }
+
+    private void SyncSelfRibbonNodeStatus()
+    {
+        if (CollabRibbonNodes.Count == 0) return;
+        var selfStatus = IsBusy ? "working" : "idle";
+        foreach (var node in CollabRibbonNodes)
+        {
+            if (node.Kind == "self")
+            {
+                node.Status = selfStatus;
+                break;
+            }
+        }
+    }
 
     private void RefreshCollabTopology()
     {
@@ -782,7 +1098,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     thread.Status == CollabThreadStatus.PausedBudget ? "waiting_approval" : DescribeRibbonStatus(otherId),
                     _collab.HostNameOf(otherId) is { } peerHost ? $"@{peerHost} · {thread.Hops}/{thread.MaxHops}" : $"{thread.Hops}/{thread.MaxHops}",
                     isCurrent: ActiveCollabThread?.ThreadId == threadId,
-                    activate: () => ToggleCollabThread(threadId)));
+                    activate: () => ToggleCollabThread(threadId),
+                    peerItemId: otherId));
             }
         }
 
@@ -833,11 +1150,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 ActiveCollabThread = null;
             }
-            else if (refreshed.Messages.Count != openThread.Messages.Count
-                || !string.Equals(refreshed.StatusKey, openThread.Status, StringComparison.Ordinal)
-                || !string.Equals($"{refreshed.Hops}/{refreshed.MaxHops}", openThread.HopsText, StringComparison.Ordinal))
+            else
             {
-                ActiveCollabThread = BuildThreadPanel(refreshed);
+                openThread.UpdateFrom(refreshed);
             }
         }
 
@@ -1254,6 +1569,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         };
         _activity?.ReportStatus(_item.Id, mapped);
         _activeTurn?.SetWaitingForInput(value == AgentGuiState.Waiting);
+        SyncSelfRibbonNodeStatus();
     }
 
     partial void OnInputTextChanged(string value)
@@ -1261,6 +1577,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (!_applyingHistory)
         {
             _historyCursor = -1;
+        }
+        if (!_populatingDraftCollab
+            && !_applyingHistory
+            && _draftCollabTurn is not null
+            && string.IsNullOrWhiteSpace(value)
+            && Attachments.Count == 0)
+        {
+            AbandonDraftCollabTurn("The edited collaboration prompt was cleared.");
         }
         NotifyComposerActionStateChanged();
         // The TextBox moves its caret right after changing the text; until that arrives, assume the edit happened at
@@ -1560,16 +1884,36 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     if (_disposed || _session is null) return;
-                    if (!_initialPromptSent && _item.Launch?.Prompt is { } rawInitialPrompt && !string.IsNullOrWhiteSpace(rawInitialPrompt))
+                    if (!_initialPromptSent && _item.Launch is { } launch && !string.IsNullOrWhiteSpace(launch.Prompt))
                     {
                         _initialPromptSent = true;
-                        var firstPrompt = rawInitialPrompt.Trim();
-                        if (_isTurnActive || IsTurnActive)
+                        var firstPrompt = launch.Prompt.Trim();
+                        var parsedInitialCollab = CollabEnvelope.TryExtractCorrelation(firstPrompt);
+                        var initialThreadId = launch.CollabThreadId ?? parsedInitialCollab?.ThreadId;
+                        var initialTaskId = launch.CollabTaskId ?? parsedInitialCollab?.TaskId;
+                        var initialDeliveryId = launch.CollabDeliveryId;
+                        var initialTurn = new CollabTurnRef(initialThreadId, initialTaskId, initialDeliveryId);
+                        var isInitialCollab = initialTurn.HasIdentity;
+                        var initialExpectReply = parsedInitialCollab?.ExpectsReply ?? isInitialCollab;
+                        if (isInitialCollab && _collab?.IsInitialLaunchDeliveryCancelled(_item.Id, initialTurn) == true)
                         {
-                            EnqueuePrompt(firstPrompt, []);
+                            launch.Prompt = null;
+                            if (QueuedPrompts.Count > 0 && !_isTurnActive && !IsTurnActive)
+                            {
+                                pump = StartPumpAsync();
+                            }
                             return;
                         }
-                        pump = StartPumpAsync(CreateQueuedPrompt(firstPrompt, []));
+                        if (isInitialCollab)
+                        {
+                            TrackOwnedCollabDelivery(initialDeliveryId);
+                        }
+                        if (_isTurnActive || IsTurnActive)
+                        {
+                            EnqueuePrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: initialExpectReply);
+                            return;
+                        }
+                        pump = StartPumpAsync(CreateQueuedPrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: initialExpectReply));
                     }
                     else if (QueuedPrompts.Count > 0 && !_isTurnActive && !IsTurnActive)
                     {
@@ -1611,15 +1955,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
                 return;
             }
+            // Keep _session alive for RunAuthMethodAsync when this attempt is still current,
+            // and atomically discard queued collab work on UI thread before notifying coordinator.
+            HashSet<string> discardedOwned = [];
+            var hadCollab = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
                 IsAuthRequired = true;
                 State = AgentGuiState.Disconnected;
+                (discardedOwned, hadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 RefreshDiagnostics();
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
+            NotifyCollabSessionAbortedForDiscarded(
+                $"{AgentName} needs to be signed in again before it can continue.",
+                discardedOwned,
+                hadCollab);
         }
         catch (Exception ex)
         {
@@ -1627,11 +1980,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var stderrSnapshot = createdSession?.GetStderrSnapshot();
             await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
             if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
+            HashSet<string> discardedOwned = [];
+            var hadCollab = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 ErrorBanner = ex.Message;
                 State = AgentGuiState.Error;
+                (discardedOwned, hadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 if (!string.IsNullOrEmpty(stderrSnapshot))
                 {
                     DiagnosticsText = stderrSnapshot;
@@ -1644,6 +2000,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnPropertyChanged(nameof(HasErrorBanner));
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
+            NotifyCollabSessionAbortedForDiscarded(
+                $"{AgentName} failed to connect: {ex.Message}",
+                discardedOwned,
+                hadCollab);
         }
         finally
         {
@@ -1685,7 +2045,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string text,
         IReadOnlyList<AcpPromptAttachment> attachments,
         string? collabThreadId = null,
-        string? collabTaskId = null) =>
+        string? collabTaskId = null,
+        string? collabDeliveryId = null,
+        bool collabExpectReply = false,
+        bool isTransferredSteering = false) =>
         new(
             text,
             attachments,
@@ -1695,25 +2058,42 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onMoveDown: MoveQueuedPromptDown,
             onRemove: RemoveQueuedPrompt,
             collabThreadId: collabThreadId,
-            collabTaskId: collabTaskId);
+            collabTaskId: collabTaskId,
+            collabDeliveryId: collabDeliveryId,
+            collabExpectReply: collabExpectReply,
+            isTransferredSteering: isTransferredSteering);
 
     private void EnqueuePrompt(
         string text,
         IReadOnlyList<AcpPromptAttachment> attachments,
         string? collabThreadId = null,
-        string? collabTaskId = null)
+        string? collabTaskId = null,
+        string? collabDeliveryId = null,
+        bool collabExpectReply = false)
     {
-        QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId));
+        QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId, collabExpectReply));
         RefreshQueueState();
     }
 
-    private (string Text, List<AcpPromptAttachment> Attachments)? CaptureComposerPrompt()
+    private (string Text, List<AcpPromptAttachment> Attachments, CollabTurnRef? CollabTurn, bool CollabExpectReply)? CaptureComposerPrompt()
     {
         var text = InputText.Trim();
         if (text.Length == 0 && Attachments.Count == 0) return null;
 
         var attached = CurrentDraftAttachments();
-        InputText = "";
+        var draftCollab = _draftCollabTurn;
+        var draftExpectReply = _draftCollabExpectReply;
+        _draftCollabTurn = null;
+        _draftCollabExpectReply = false;
+        _populatingDraftCollab = true;
+        try
+        {
+            InputText = "";
+        }
+        finally
+        {
+            _populatingDraftCollab = false;
+        }
         ClearDraftMentions();
         Attachments.Clear();
         IsCommandPopupOpen = false;
@@ -1726,7 +2106,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _promptHistory.Add(text);
         }
         _historyCursor = -1;
-        return (text, attached);
+        return (text, attached, draftCollab, draftExpectReply);
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteComposerAction), AllowConcurrentExecutions = true)]
@@ -1753,6 +2133,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var directTargets = captured.Attachments.Where(a => a.Kind == "session").Select(a => a.Path).Distinct(StringComparer.Ordinal).ToList();
         if (IsDirectRelayMode && _collab is not null && directTargets.Count > 0)
         {
+            if (captured.CollabTurn is { HasIdentity: true } relayedDraft)
+            {
+                ReleaseOwnedCollabDelivery(relayedDraft.DeliveryId);
+                if (captured.CollabExpectReply)
+                {
+                    _collab.NotifyTurnAborted(_item.Id, "The edited collaboration prompt was redirected.", failed: false, relayedDraft);
+                }
+                else
+                {
+                    _collab.ReleaseCollabDelivery(_item.Id, relayedDraft.DeliveryId);
+                }
+            }
             var body = string.IsNullOrWhiteSpace(captured.Text) ? "(ping)" : captured.Text;
             var thread = await _collab.SendUserBroadcastAsync(_item.Id, directTargets, body);
             SetUi(() =>
@@ -1767,20 +2159,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
 
+        var prompt = CreateQueuedPrompt(
+            captured.Text,
+            captured.Attachments,
+            captured.CollabTurn?.ThreadId,
+            captured.CollabTurn?.TaskId,
+            captured.CollabTurn?.DeliveryId,
+            captured.CollabExpectReply);
+
         if (_session is null)
         {
-            EnqueuePrompt(captured.Text, captured.Attachments);
+            QueuedPrompts.Add(prompt);
+            RefreshQueueState();
             return;
         }
 
         // If a turn is currently active (Working or Waiting for approval/question), queue this follow-up.
         if (_isTurnActive || IsTurnActive)
         {
-            EnqueuePrompt(captured.Text, captured.Attachments);
+            QueuedPrompts.Add(prompt);
+            RefreshQueueState();
             return;
         }
 
-        await StartPumpAsync(CreateQueuedPrompt(captured.Text, captured.Attachments));
+        await StartPumpAsync(prompt);
     }
 
     /// <summary>Interrupts any active turn gracefully and immediately sends the composer's message.</summary>
@@ -1790,7 +2192,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_session is null) return;
         if (CaptureComposerPrompt() is not { } captured) return;
 
-        var prompt = CreateQueuedPrompt(captured.Text, captured.Attachments);
+        var prompt = CreateQueuedPrompt(
+            captured.Text,
+            captured.Attachments,
+            captured.CollabTurn?.ThreadId,
+            captured.CollabTurn?.TaskId,
+            captured.CollabTurn?.DeliveryId,
+            captured.CollabExpectReply);
         if (_isTurnActive || IsTurnActive)
         {
             await InterruptAndSendAsync(prompt);
@@ -1825,9 +2233,25 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         var existingText = InputText.Trim();
         var existingAttachments = CurrentDraftAttachments();
+        var existingDraftCollab = _draftCollabTurn;
+        var existingDraftExpectReply = _draftCollabExpectReply;
+        _draftCollabTurn = null;
+        _draftCollabExpectReply = false;
         if (existingText.Length > 0 || existingAttachments.Count > 0)
         {
-            QueuedPrompts.Add(CreateQueuedPrompt(existingText, existingAttachments));
+            QueuedPrompts.Add(CreateQueuedPrompt(
+                existingText,
+                existingAttachments,
+                existingDraftCollab?.ThreadId,
+                existingDraftCollab?.TaskId,
+                existingDraftCollab?.DeliveryId,
+                existingDraftExpectReply));
+        }
+        else if (existingDraftCollab is { HasIdentity: true })
+        {
+            _draftCollabTurn = existingDraftCollab;
+            _draftCollabExpectReply = existingDraftExpectReply;
+            AbandonDraftCollabTurn("The edited collaboration prompt was replaced.");
         }
 
         Attachments.Clear();
@@ -1843,7 +2267,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             Attachments.Add(AttachmentChipViewModel.Removable(att, RemoveAttachment));
         }
         PublishMentionTokens();
-        InputText = item.Text;
+        _draftCollabTurn = item.CollabTurn;
+        _draftCollabExpectReply = item.CollabExpectReply;
+        _populatingDraftCollab = true;
+        try
+        {
+            InputText = item.Text;
+        }
+        finally
+        {
+            _populatingDraftCollab = false;
+        }
         ComposerCaretIndex = item.Text.Length;
         OnPropertyChanged(nameof(HasAttachments));
         NotifyComposerActionStateChanged();
@@ -1869,10 +2303,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public void RemoveQueuedPrompt(QueuedPrompt item)
     {
-        if (QueuedPrompts.Remove(item))
+        if (!QueuedPrompts.Remove(item)) return;
+        if (item.CollabTurn is { HasIdentity: true } removedTurn)
         {
-            RefreshQueueState();
+            ReleaseOwnedCollabDelivery(removedTurn.DeliveryId);
+            if (item.CollabExpectReply)
+            {
+                _collab?.NotifyTurnAborted(_item.Id, "The queued collaboration prompt was removed by the user.", failed: false, removedTurn);
+            }
+            else
+            {
+                _collab?.ReleaseCollabDelivery(_item.Id, removedTurn.DeliveryId);
+            }
         }
+        RefreshQueueState();
     }
 
     [RelayCommand]
@@ -1891,6 +2335,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private async Task InterruptAndSendAsync(QueuedPrompt urgent)
     {
         if (_disposed || _session is null) return;
+
+        // Transfer active collaboration ownership at most once when steering an active collab turn
+        // with a manual message, keeping _ownedCollabDeliveryIds intact and marking the prompt as transferred steering.
+        if (!urgent.HasCollabIdentity
+            && (_isTurnActive || IsTurnActive)
+            && _activeCollabTurn is { HasIdentity: true } activeCollab
+            && !_activeCollabTransferred)
+        {
+            _activeCollabTransferred = true;
+            urgent = CreateQueuedPrompt(
+                urgent.Text,
+                urgent.Attachments,
+                activeCollab.ThreadId,
+                activeCollab.TaskId,
+                activeCollab.DeliveryId,
+                _activeCollabExpectReply,
+                isTransferredSteering: true);
+        }
 
         // If another urgent prompt was already waiting for cancellation, keep it at the head of the queue.
         if (_urgentPrompt is { } previousUrgent)
@@ -1958,8 +2420,31 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
             }
 
+            // Claim collaboration delivery before starting the turn; transferred steering prompts downgrade cleanly
+            // to ordinary user turns if the original collaboration turn already settled.
+            var effectiveTurn = next.CollabTurn;
+            var effectiveExpectReply = next.CollabExpectReply;
+            if (effectiveTurn is { HasIdentity: true } candidateTurn && _collab is not null)
+            {
+                if (next.IsTransferredSteering)
+                {
+                    if (_collab.IsInitialLaunchDeliveryCancelled(_item.Id, candidateTurn))
+                    {
+                        ReleaseOwnedCollabDelivery(candidateTurn.DeliveryId);
+                        effectiveTurn = null;
+                        effectiveExpectReply = false;
+                    }
+                }
+                else if (!_collab.TryClaimCollabDelivery(_item.Id, candidateTurn))
+                {
+                    ReleaseOwnedCollabDelivery(candidateTurn.DeliveryId);
+                    next = null;
+                    continue;
+                }
+            }
+
             _manualStopRequested = false;
-            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, next.CollabTaskId);
+            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply);
             next = null;
 
             // 1. An urgent "Send Now" prompt always dispatches immediately after the cancelled turn settles.
@@ -1991,8 +2476,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private async Task ExecutePromptAsync(IAcpSession session, string text, IReadOnlyList<AcpPromptAttachment> attached, string? operationId = null)
+    private async Task ExecutePromptAsync(
+        IAcpSession session,
+        string text,
+        IReadOnlyList<AcpPromptAttachment> attached,
+        CollabTurnRef? collabTurn = null,
+        bool collabExpectReply = false)
     {
+        var operationId = collabTurn?.TaskId;
         var turnStartedAt = DateTimeOffset.UtcNow;
         var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var myEpoch = Interlocked.Increment(ref _turnEpochSeq);
@@ -2000,12 +2491,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         Volatile.Write(ref _cancelledTurnEpoch, 0);
         Volatile.Write(ref _currentTurnEpoch, myEpoch);
         _activeTurnSettled = turnSettled;
+        _activeCollabTurn = collabTurn;
+        _activeCollabExpectReply = collabExpectReply;
+        _activeCollabTransferred = false;
         _isTurnActive = true;
         _activeOperationId = operationId;
         TurnStarted?.Invoke(_item.Id, operationId);
 
-        var userTurn = new UserTurnItem(text, attached, ReusePrompt);
-        var assistantTurn = new AssistantTurnItem(AgentId, AgentName, OpenToolFile, _workspaceCommands is null ? null : OpenToolDiff, OpenToolScript, workingDirectory: WorkingDirectory, openPlanPreview: OpenPlanPreview);
+        var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
+        var userTurn = new UserTurnItem(text, attached, ReusePrompt)
+        {
+            CollabCorrelation = correlation,
+        };
+        var assistantTurn = new AssistantTurnItem(AgentId, AgentName, OpenToolFile, _workspaceCommands is null ? null : OpenToolDiff, OpenToolScript, workingDirectory: WorkingDirectory, openPlanPreview: OpenPlanPreview)
+        {
+            CollabCorrelation = correlation,
+        };
         _activeTurn = assistantTurn;
         _uiActiveTurnEpoch = myEpoch;
         EnsureLiveTickTimer();
@@ -2029,6 +2530,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _turnCts?.Dispose();
         _turnCts = new CancellationTokenSource();
 
+        var keepOwnership = false;
         try
         {
             var promptToSend = text;
@@ -2057,11 +2559,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var closingTurn = _activeTurn ?? assistantTurn;
                 if (closingTurn.IsStreaming)
                 {
-                    closingTurn.Complete(stopReasonNotice: stopNotice);
+                    closingTurn.Complete(stopReasonNotice: stopNotice, stopReason: promptResult.StopReason);
                 }
                 else if (!string.IsNullOrWhiteSpace(stopNotice))
                 {
-                    closingTurn.Complete(showDuration: false, stopReasonNotice: stopNotice);
+                    closingTurn.Complete(showDuration: false, stopReasonNotice: stopNotice, stopReason: promptResult.StopReason);
                 }
                 finalMarkdown = !string.IsNullOrEmpty(closingTurn.MarkdownText)
                     ? closingTurn.MarkdownText
@@ -2081,12 +2583,36 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             });
             if (promptResult.StopReason == "cancelled")
             {
-                NotifyCollabTurnStopped(turnStartedAt, finalMarkdown);
+                if (_activeCollabTransferred)
+                {
+                    keepOwnership = true;
+                }
+                else
+                {
+                    NotifyCollabTurnStopped(turnStartedAt, finalMarkdown, collabTurn);
+                }
                 TurnFinished?.Invoke(_item.Id, operationId, finalMarkdown, true, null);
             }
             else
             {
-                _collab?.NotifyTurnCompleted(_item.Id, finalMarkdown);
+                if (collabTurn is { HasIdentity: true })
+                {
+                    if (_collab?.HasUnfinishedDelegationsForTurn(_item.Id, collabTurn) == true)
+                    {
+                        keepOwnership = true;
+                        _collab.NotifyTurnDeferred(_item.Id, collabTurn);
+                        SetUi(() => assistantTurn.SetCollabDeferred(true));
+                    }
+                    else
+                    {
+                        _collab?.NotifyTurnCompleted(_item.Id, finalMarkdown, collabTurn);
+                    }
+                }
+                else
+                {
+                    // Explicitly signal a non-collab manual turn so it never consumes a pending collab task.
+                    _collab?.NotifyTurnCompleted(_item.Id, finalMarkdown, new CollabTurnRef());
+                }
                 TurnFinished?.Invoke(_item.Id, operationId, finalMarkdown, false, null);
             }
         }
@@ -2098,7 +2624,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 DrainEventQueue();
                 var closingTurn = _activeTurn ?? assistantTurn;
-                if (closingTurn.IsStreaming) closingTurn.Complete();
+                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled");
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;
@@ -2108,7 +2634,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (State != AgentGuiState.Disconnected) State = AgentGuiState.Ready;
                 EnsureLiveTickTimer();
             });
-            NotifyCollabTurnStopped(turnStartedAt, partialText: null);
+            if (_activeCollabTransferred)
+            {
+                keepOwnership = true;
+            }
+            else if (_manualStopRequested)
+            {
+                NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
+            }
+            else
+            {
+                keepOwnership = true;
+            }
             TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
         }
         catch (AcpRpcException ex) when (ex.Code == -32800)
@@ -2119,7 +2656,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 DrainEventQueue();
                 var closingTurn = _activeTurn ?? assistantTurn;
-                if (closingTurn.IsStreaming) closingTurn.Complete();
+                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled");
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;
@@ -2129,7 +2666,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (State != AgentGuiState.Disconnected) State = AgentGuiState.Ready;
                 EnsureLiveTickTimer();
             });
-            NotifyCollabTurnStopped(turnStartedAt, partialText: null);
+            if (_activeCollabTransferred)
+            {
+                keepOwnership = true;
+            }
+            else if (_manualStopRequested)
+            {
+                NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
+            }
+            else
+            {
+                keepOwnership = true;
+            }
             TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
         }
         catch (AcpAuthRequiredException authEx)
@@ -2151,7 +2699,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 EnsureLiveTickTimer();
             });
             var authMsg = $"{AgentName} needs to be signed in again before it can continue.";
-            _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true);
+            _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef());
             TurnFinished?.Invoke(_item.Id, operationId, null, false, authMsg);
         }
         catch (Exception ex)
@@ -2171,11 +2719,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 EnsureLiveTickTimer();
             });
             var errMsg = $"{AgentName} stopped with an error: {ex.Message}";
-            _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true);
+            _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef());
             TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
         }
         finally
         {
+            if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
+            {
+                ReleaseOwnedCollabDelivery(delId);
+            }
+            _activeCollabTurn = null;
+            _activeCollabExpectReply = false;
+            _activeCollabTransferred = false;
             Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
             _activeOperationId = null;
             if (_uiActiveTurnEpoch == myEpoch)
@@ -2196,6 +2751,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             turnSettled.TrySetResult();
         }
+    }
+
+    private static AcpCollabCorrelationMessage? BuildCollabCorrelation(string text, CollabTurnRef? turn, bool collabExpectReply)
+    {
+        var parsed = CollabEnvelope.TryExtractCorrelation(text);
+        var threadId = turn?.ThreadId ?? parsed?.ThreadId;
+        var taskId = turn?.TaskId ?? parsed?.TaskId;
+        var deliveryId = turn?.DeliveryId;
+        if (string.IsNullOrWhiteSpace(threadId) && string.IsNullOrWhiteSpace(taskId) && string.IsNullOrWhiteSpace(deliveryId))
+        {
+            return null;
+        }
+        var expectsReply = turn is { HasIdentity: true }
+            ? collabExpectReply
+            : (parsed?.ExpectsReply ?? false);
+        return new AcpCollabCorrelationMessage
+        {
+            ThreadId = threadId,
+            TaskId = taskId,
+            DeliveryId = deliveryId,
+            ExpectsReply = expectsReply,
+        };
     }
 
     private void RefreshQueueState()
@@ -2223,9 +2800,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand]
     private void ClearQueuedPrompts()
     {
+        List<QueuedPrompt>? removedCollab = null;
+        foreach (var q in QueuedPrompts)
+        {
+            if (q.HasCollabIdentity) (removedCollab ??= []).Add(q);
+        }
         QueuedPrompts.Clear();
         IsQueuePaused = false;
         RefreshQueueState();
+        if (removedCollab is not null)
+        {
+            foreach (var q in removedCollab)
+            {
+                var turn = q.CollabTurn!;
+                ReleaseOwnedCollabDelivery(turn.DeliveryId);
+                if (q.CollabExpectReply)
+                {
+                    _collab?.NotifyTurnAborted(_item.Id, "The queued collaboration prompt was cleared by the user.", failed: false, turn);
+                }
+                else
+                {
+                    _collab?.ReleaseCollabDelivery(_item.Id, turn.DeliveryId);
+                }
+            }
+        }
     }
 
     [RelayCommand]
@@ -2274,6 +2872,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public void ReusePrompt(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
+        if (_draftCollabTurn is not null)
+        {
+            AbandonDraftCollabTurn("The edited collaboration prompt was replaced.");
+        }
         InputText = text;
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -2289,6 +2891,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private async Task UseQuickPromptAsync(string? prompt)
     {
         if (string.IsNullOrWhiteSpace(prompt)) return;
+        if (_draftCollabTurn is not null)
+        {
+            AbandonDraftCollabTurn("The edited collaboration prompt was replaced.");
+        }
         InputText = prompt;
         if (State == AgentGuiState.Ready)
         {
@@ -2299,16 +2905,33 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand(CanExecute = nameof(IsTurnActive), AllowConcurrentExecutions = true)]
     public Task CancelTurnAsync() => RequestCancelActiveTurnAsync(isManualStop: true);
 
-    Task ICollabSessionBridge.CancelActiveTurnAsync()
+    Task ICollabSessionBridge.CancelActiveTurnAsync() =>
+        ((ICollabSessionBridge)this).CancelActiveTurnAsync(new CollabTurnRef());
+
+    Task ICollabSessionBridge.CancelActiveTurnAsync(CollabTurnRef target)
     {
         if (_disposed) return Task.CompletedTask;
 
         Task CancelOnUi()
         {
-            if (!_initialPromptSent)
+            if (!_initialPromptSent && _item.Launch is { } launch && !string.IsNullOrWhiteSpace(launch.Prompt))
             {
-                _initialPromptSent = true;
-                _item.Launch?.Prompt = null;
+                var matchesInitial = !target.HasIdentity
+                    || CollabDeliveryTracker.MatchesIdentity(
+                        launch.CollabThreadId, launch.CollabTaskId, launch.CollabDeliveryId,
+                        target.ThreadId, target.TaskId, target.DeliveryId);
+                if (matchesInitial)
+                {
+                    _initialPromptSent = true;
+                    launch.Prompt = null;
+                    ReleaseOwnedCollabDelivery(launch.CollabDeliveryId);
+                }
+            }
+            if (!_isTurnActive && !IsTurnActive) return Task.CompletedTask;
+            if (target.HasIdentity
+                && (_activeCollabTurn is not { } active || !CollabDeliveryTracker.MatchesTurn(active, target)))
+            {
+                return Task.CompletedTask;
             }
             return RequestCancelActiveTurnAsync(isManualStop: true);
         }
@@ -2324,13 +2947,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// A cancelled turn means different things for collaboration. After Stop it ends the task this session owed (and
     /// cancels what it delegated during the turn). After a "Send now" interrupt the session keeps working, so nothing is settled.
     /// </summary>
-    private void NotifyCollabTurnStopped(DateTimeOffset turnStartedAt, string? partialText)
+    private void NotifyCollabTurnStopped(DateTimeOffset turnStartedAt, string? partialText, CollabTurnRef? collabTurn)
     {
         if (_collab is null || !_manualStopRequested) return;
         var reason = string.IsNullOrWhiteSpace(partialText)
             ? "The user stopped this session before it finished."
             : "The user stopped this session before it finished. Partial output:\n" + (partialText.Length > 1500 ? partialText[..1500] + "…" : partialText);
-        _collab.NotifyTurnAborted(_item.Id, reason, failed: false, cancelDelegationsSince: turnStartedAt);
+        _collab.NotifyTurnAborted(_item.Id, reason, failed: false, collabTurn ?? new CollabTurnRef(), cancelDelegationsSince: turnStartedAt);
     }
 
     private async Task RequestCancelActiveTurnAsync(bool isManualStop)
@@ -2455,7 +3078,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// queued like the composer's while a turn runs, and whatever the person here is typing stays where it is.
     /// Returns once the prompt is sent or queued, not when the turn ends; false when there is no session to send to.
     /// </summary>
-    internal async Task<bool> SendExternalPromptAsync(string text, IEnumerable<string> attachmentPaths, IReadOnlyList<MentionToken>? mentions = null, bool immediate = false)
+    internal async Task<bool> SendExternalPromptAsync(
+        string text,
+        IEnumerable<string> attachmentPaths,
+        IReadOnlyList<MentionToken>? mentions = null,
+        bool immediate = false,
+        string? collabDeliveryId = null)
     {
         if (_disposed || _session is null) return false;
         var attached = await ReadAttachmentsAsync(attachmentPaths);
@@ -2473,11 +3101,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         text = text.Trim();
         if (text.Length == 0 && attached.Count == 0) return true;
         if (_session is null) return false;
-        if (text.Length > 0 && (_promptHistory.Count == 0 || _promptHistory[^1] != text))
+        var parsedCollab = CollabEnvelope.TryExtractCorrelation(text);
+        var effectiveDeliveryId = string.IsNullOrWhiteSpace(collabDeliveryId) ? null : collabDeliveryId.Trim();
+        if (text.Length > 0 && parsedCollab is null && (_promptHistory.Count == 0 || _promptHistory[^1] != text))
         {
             _promptHistory.Add(text);
         }
-        var prompt = CreateQueuedPrompt(text, attached);
+        var prompt = CreateQueuedPrompt(
+            text,
+            attached,
+            collabThreadId: parsedCollab?.ThreadId,
+            collabTaskId: parsedCollab?.TaskId,
+            collabDeliveryId: effectiveDeliveryId,
+            collabExpectReply: parsedCollab?.ExpectsReply ?? false);
         if (_isTurnActive || IsTurnActive)
         {
             if (immediate)
@@ -2485,7 +3121,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _ = InterruptAndSendAsync(prompt);
                 return true;
             }
-            EnqueuePrompt(text, attached);
+            QueuedPrompts.Add(prompt);
+            RefreshQueueState();
             return true;
         }
         // The turn runs on; the timeline shows the prompt before this returns.
@@ -2714,6 +3351,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool NavigateHistoryUp()
     {
         if (_promptHistory.Count == 0 || InputText.Contains('\n')) return false;
+        // Switching to a history entry replaces any edited collaboration draft.
+        if (_draftCollabTurn is not null)
+        {
+            AbandonDraftCollabTurn("The edited collaboration prompt was replaced by prompt history.");
+        }
         if (_historyCursor < 0)
         {
             _historyDraft = InputText;
@@ -3379,7 +4021,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ErrorBanner = closed.Reason.Message;
                     OnPropertyChanged(nameof(HasErrorBanner));
                 }
+                var (closedOwned, closedHadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 RefreshDiagnostics();
+                if (closedHadCollab)
+                {
+                    var closedMsg = string.IsNullOrWhiteSpace(closed.Reason.Message)
+                        ? $"{AgentName} disconnected before finishing queued collaboration work."
+                        : $"{AgentName} disconnected: {closed.Reason.Message}";
+                    NotifyCollabSessionAbortedForDiscarded(closedMsg, closedOwned, closedHadCollab);
+                }
                 return false;
 
             default:
@@ -5823,6 +6473,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         collabLease?.Dispose();
         botLease?.Dispose();
+        _collabSub?.Dispose();
+        _collabSub = null;
         if (ActiveTabModels.TryGetValue(_item.Id, out var existingRef)
             && existingRef.TryGetTarget(out var existingTarget)
             && ReferenceEquals(existingTarget, this))
@@ -5831,8 +6483,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (_collab is not null)
         {
-            _collab.Changed -= OnCollabChanged;
-            _collab.UnregisterGuiSession(_item.Id);
+            var owned = TakeAllOwnedCollabDeliveries();
+            _collab.UnregisterGuiSession(this, owned.Count > 0 ? owned : null);
         }
         WeakReferenceMessenger.Default.UnregisterAll(this);
         ScriptPreview.PropertyChanged -= OnScriptPreviewPropertyChanged;

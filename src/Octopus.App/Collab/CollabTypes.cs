@@ -160,7 +160,32 @@ public sealed class CollabBubbledApproval
     }
 }
 
-/// <summary>Live collaboration handle implemented by an open ACP GUI tab.</summary>
+/// <summary>Explicit identity of a collaboration turn or queued delivery.</summary>
+public sealed record CollabTurnRef(
+    string? ThreadId = null,
+    string? TaskId = null,
+    string? DeliveryId = null,
+    string? ExternalTurnKey = null)
+{
+    public bool HasIdentity =>
+        !string.IsNullOrWhiteSpace(ThreadId)
+        || !string.IsNullOrWhiteSpace(TaskId)
+        || !string.IsNullOrWhiteSpace(DeliveryId);
+}
+
+/// <summary>Single explicit delivery request passed to production <see cref="ICollabSessionBridge"/> implementations.</summary>
+public sealed record CollabDeliveryRequest(
+    string PromptText,
+    string? ThreadId = null,
+    string? TaskId = null,
+    string? DeliveryId = null,
+    bool ExpectReply = false,
+    Func<bool>? ShouldCommit = null)
+{
+    public CollabTurnRef Turn => new(ThreadId, TaskId, DeliveryId);
+}
+
+/// <summary>Live collaboration handle implemented by an open ACP GUI tab, terminal bridge, or remote conversation mirror.</summary>
 public interface ICollabSessionBridge
 {
     string ItemId { get; }
@@ -171,14 +196,54 @@ public interface ICollabSessionBridge
     bool IsConnected { get; }
     string? CurrentStatusDetail { get; }
 
+    /// <summary>True when this bridge tracks which turn is currently running (for example, a live ACP GUI tab).</summary>
+    bool TracksActiveTurn => false;
+
+    /// <summary>True when a bridge without active-turn tracking may safely infer delegation ownership from the head pending task.</summary>
+    bool CanInferPendingOwnership => true;
+
+    /// <summary>Called when the last child task that deferred a finished turn is done, so mirrors can receive its answer.</summary>
+    void NotifyDeferredTurnReady(CollabTurnRef turn) { }
+
+    /// <summary>True while a turn is actively running on this bridge (when <see cref="TracksActiveTurn"/> is true).</summary>
+    bool HasActiveTurn => false;
+
+    /// <summary>
+    /// Identity of the currently active collaboration turn when <see cref="HasActiveTurn"/> is true,
+    /// or null when idle or running an ordinary user turn.
+    /// </summary>
+    CollabTurnRef? ActiveCollabTurn => null;
+
+    /// <summary>True when this bridge withdraws queued prompts by exact delivery id without falling back to broad thread/task deletion.</summary>
+    bool SupportsExactDeliveryWithdrawal => false;
+
     /// <summary>Delivers a collaboration prompt or thread message into this session's prompt queue.</summary>
     Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Delivers a collaboration prompt using an explicit request carrying delivery identity, reply expectation, and freshness guard.</summary>
+    Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default) =>
+        request.ShouldCommit is not null && !request.ShouldCommit()
+            ? Task.FromResult(false)
+            : DeliverCollabPromptAsync(request.PromptText, request.ThreadId, request.TaskId, cancellationToken);
 
     /// <summary>Removes any still-queued (not yet dispatched) collaboration prompts matching the given thread or task.</summary>
     int CancelQueuedCollabPrompts(string? threadId = null, string? taskId = null) => 0;
 
+    /// <summary>
+    /// Removes still-queued collaboration prompts matching <paramref name="target"/>.
+    /// When <see cref="CollabTurnRef.DeliveryId"/> is non-empty, bridges that do not override this method do not fall
+    /// back to broad thread- or task-wide deletion.
+    /// </summary>
+    int CancelQueuedCollabPrompts(CollabTurnRef target) =>
+        string.IsNullOrWhiteSpace(target.DeliveryId)
+            ? CancelQueuedCollabPrompts(target.ThreadId, target.TaskId)
+            : 0;
+
     /// <summary>Stops the session's running turn, as if the user pressed Stop. Used when a delegated task is cancelled.</summary>
     Task CancelActiveTurnAsync() => Task.CompletedTask;
+
+    /// <summary>Stops the session's running turn only if it matches <paramref name="target"/> (or unconditionally when <see cref="CollabTurnRef.HasIdentity"/> is false).</summary>
+    Task CancelActiveTurnAsync(CollabTurnRef target) => CancelActiveTurnAsync();
 
     /// <summary>Produces a concise summary of recent conversation turns for peer inspection without waking the model.</summary>
     string ReadRecentSummary(int maxTurns = 5);

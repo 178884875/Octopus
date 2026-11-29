@@ -31,7 +31,9 @@ public sealed class CollabTests
         private readonly object _promptGate = new();
         public List<string> DeliveredPrompts { get; } = [];
         public List<(string? ThreadId, string? TaskId)> CancelledLookups { get; } = [];
+        public List<string> CancelledDeliveryIds { get; } = [];
         public string Summary { get; set; } = "Recent summary from fake GUI bridge.";
+        public bool SupportsExactDeliveryWithdrawal => true;
 
         public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
         {
@@ -53,6 +55,16 @@ public sealed class CollabTests
         public int CancelQueuedCollabPrompts(string? threadId = null, string? taskId = null)
         {
             CancelledLookups.Add((threadId, taskId));
+            return 1;
+        }
+
+        public int CancelQueuedCollabPrompts(CollabTurnRef target)
+        {
+            CancelledLookups.Add((target.ThreadId, target.TaskId));
+            if (!string.IsNullOrWhiteSpace(target.DeliveryId))
+            {
+                CancelledDeliveryIds.Add(target.DeliveryId);
+            }
             return 1;
         }
 
@@ -85,8 +97,22 @@ public sealed class CollabTests
         return (parent, bridge, coordinator, dir);
     }
 
+    private static void HoldDelegatedGuiTurnsInFlight()
+    {
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (_, _, _, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "cancelled" };
+            };
+        };
+    }
+
     private static async Task<JsonObject> DelegateAsync(CollabCoordinator coordinator, string callerId, string title, CancellationToken ct)
     {
+        HoldDelegatedGuiTurnsInFlight();
         var res = await coordinator.CallToolAsync(
             callerId,
             "delegate_task",
@@ -339,6 +365,7 @@ public sealed class CollabTests
 
         public string Name => name;
         public bool SupportsAcpGui { get; set; } = true;
+        public bool SupportsScopedCancel { get; set; } = true;
         public Task Completion => _closed.Task;
         public event Action<Octopus.Remote.Protocol.AcpUpdateMessage>? AcpUpdated;
         public List<Octopus.Remote.Protocol.CreateItemMessage> Created { get; } = [];
@@ -378,6 +405,9 @@ public sealed class CollabTests
             Cancels.Enqueue(itemId);
             return Task.CompletedTask;
         }
+
+        public Task CancelTurnAsync(string itemId, string? collabThreadId, string? collabTaskId, string? collabDeliveryId, CancellationToken ct) =>
+            CancelTurnAsync(itemId, ct);
 
         public Task RespondAsync(Octopus.Remote.Protocol.AcpRespondMessage answer, CancellationToken ct)
         {
@@ -845,6 +875,8 @@ public sealed class CollabTests
         // Default global isolation must be Shared.
         Assert.Equal(CollabIsolationMode.Shared, settings.Current.Agents.Collab.DefaultIsolation);
 
+        HoldDelegatedGuiTurnsInFlight();
+
         // Delegate to "codex" with no isolation override -> uses default Shared & nests under parent.
         var res1 = await coordinator.CallToolAsync(
             parent.Id,
@@ -1159,6 +1191,7 @@ public sealed class CollabTests
         coordinator.RegisterGuiSession(parentBridge);
 
         // 1. Parent delegates task and immediately blocks in await_events.
+        HoldDelegatedGuiTurnsInFlight();
         var delegateRes = await coordinator.CallToolAsync(
             parent.Id,
             "delegate_task",
@@ -1205,18 +1238,33 @@ public sealed class CollabTests
         Assert.Equal("agreed", awaitBody["threads"]![0]!["status"]!.GetValue<string>());
         Assert.Equal("1 + 1 = 2", awaitBody["threads"]![0]!["latest_message"]!.GetValue<string>());
 
-        // Because await_events delivered the reply inline, no duplicate wakeup envelope was injected into parent.
+        // Because await_events delivered the reply inline, no duplicate wakeup envelope was injected into parent,
+        // and no unnecessary broad thread-wide cancellation ran when nothing was queued.
         Assert.Empty(parentBridge.DeliveredPrompts);
-        Assert.Contains(parentBridge.CancelledLookups, c => c.ThreadId == threadId);
+        Assert.Empty(parentBridge.CancelledLookups);
 
-        // 2. If a wakeup was queued while parent wasn't awaiting, consuming it via read_session cancels the stale queued prompt.
+        // 2. When a wakeup was queued while parent wasn't awaiting, consuming it via read_session cancels that exact stale queued wakeup.
+        var queuedReplyRes = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "follow-up detail",
+                ["status"] = "agreed",
+            },
+            ct);
+        Assert.Null(queuedReplyRes["isError"]);
+        Assert.Single(parentBridge.DeliveredPrompts);
+
         var readRes = await coordinator.CallToolAsync(
             parent.Id,
             "read_session",
             new JsonObject { ["target_session_id"] = childId },
             ct);
         Assert.Null(readRes["isError"]);
-        Assert.True(parentBridge.CancelledLookups.Count(c => c.ThreadId == threadId) >= 2);
+        Assert.Single(parentBridge.CancelledDeliveryIds);
+        Assert.Contains(parentBridge.CancelledLookups, c => c.ThreadId == threadId);
     }
 
     [AvaloniaFact, FreshApp]

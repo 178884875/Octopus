@@ -58,7 +58,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     }
 
     public async Task PromptAsync(Project project, ProjectItem item, string text, IReadOnlyList<string> attachments,
-        IReadOnlyList<AcpMentionMessage>? mentions = null, bool immediate = false)
+        IReadOnlyList<AcpMentionMessage>? mentions = null, bool immediate = false, string? collabDeliveryId = null)
     {
         var model = ModelOf(project, item);
         // Only sessions and agents, and only tokens the text really contains: the rest of the prompt path trusts them.
@@ -67,7 +67,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 && m.Text.StartsWith('@') && text.Contains(m.Text, StringComparison.Ordinal))
             .Select(m => new MentionToken(m.Kind, m.TargetId, m.Text, m.AgentId))
             .ToList();
-        if (!await model.SendExternalPromptAsync(text, attachments, tokens, immediate))
+        if (!await model.SendExternalPromptAsync(text, attachments, tokens, immediate, collabDeliveryId))
         {
             throw new RemoteException(RemoteMethods.NotAllowed, "The agent is not connected on the host yet.");
         }
@@ -92,9 +92,29 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         return result;
     }
 
-    public Task CancelAsync(Project project, ProjectItem item)
+    public Task CancelAsync(Project project, ProjectItem item) =>
+        CancelAsync(project, item, collabThreadId: null, collabTaskId: null, collabDeliveryId: null);
+
+    public Task CancelAsync(
+        Project project,
+        ProjectItem item,
+        string? collabThreadId,
+        string? collabTaskId,
+        string? collabDeliveryId)
     {
         var model = ModelOf(project, item);
+        var target = new Collab.CollabTurnRef(collabThreadId, collabTaskId, collabDeliveryId);
+        if (target.HasIdentity)
+        {
+            // Collaboration cancellation removes matching queued prompts first, then checks the host's active turn identity.
+            var bridge = (Collab.ICollabSessionBridge)model;
+            var removedQueued = bridge.CancelQueuedCollabPrompts(target);
+            if (string.IsNullOrWhiteSpace(collabDeliveryId) || removedQueued == 0)
+            {
+                _ = bridge.CancelActiveTurnAsync(target);
+            }
+            return Task.CompletedTask;
+        }
         // Like the stop button: the turn settles in its own time; the device sees it in the updates.
         _ = model.CancelTurnAsync();
         return Task.CompletedTask;
@@ -763,6 +783,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Thought = entry.Thought,
             IsStreaming = entry.IsStreaming,
             ErrorText = entry.ErrorText,
+            StopReason = entry.StopReason,
             Duration = entry.Duration,
             Attachments = entry.Attachments,
             Tools = entry.Tools,
@@ -771,6 +792,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Blocks = entry.Blocks,
             Permission = entry.Permission,
             Question = entry.Question,
+            Collab = entry.Collab,
         };
 
         // An update that would not fit one message goes as several, each with its own number.
@@ -960,6 +982,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 Kind = AcpEntryKinds.User,
                 Text = Tail(user.Text, AcpLimits.TextChars),
                 Attachments = user.Attachments.Count > 0 ? [.. user.Attachments.Select(a => a.Label)] : null,
+                Collab = user.CollabCorrelation,
             },
             AssistantTurnItem turn => CreateAssistantEntry(turn),
             PermissionCardItem card => new AcpEntryMessage
@@ -1055,6 +1078,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Thought = Tail(Blank(turn.ThoughtText), AcpLimits.TextChars),
             IsStreaming = turn.IsStreaming,
             ErrorText = Blank(turn.ErrorText),
+            StopReason = Blank(turn.StopReason),
+            Collab = turn.CollabCorrelation,
             Duration = Blank(turn.DurationText),
             Tools = turn.ToolCalls.Count > 0 ? [.. turn.ToolCalls.Select(ToTool)] : null,
             Notes = notes,

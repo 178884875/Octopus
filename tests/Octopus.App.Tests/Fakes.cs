@@ -71,10 +71,23 @@ public sealed class FakeTerminalConnectionFactory : ITerminalConnectionFactory
 
     /// <summary>The foreground program the next connections report: null means just the shell (nothing to confirm).</summary>
     public string? Foreground { get; set; }
+    /// <summary>Optional one-shot failure thrown by the next <see cref="Start"/> call.</summary>
+    public Exception? NextStartFailure { get; set; }
+    /// <summary>Optional override factory for custom connection fakes.</summary>
+    public Func<LaunchSpec, int, int, ITerminalConnection>? StartOverride { get; set; }
 
     public ITerminalConnection Start(LaunchSpec spec, int columns, int rows)
     {
         Started.Add(spec);
+        if (NextStartFailure is { } failure)
+        {
+            NextStartFailure = null;
+            throw failure;
+        }
+        if (StartOverride is not null)
+        {
+            return StartOverride(spec, columns, rows);
+        }
         var connection = new FakeTerminalConnection(Foreground);
         Connections.Add(connection);
         return connection;

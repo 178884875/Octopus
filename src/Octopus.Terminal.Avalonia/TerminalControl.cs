@@ -28,6 +28,7 @@ namespace Octopus.Terminal.Avalonia;
 public sealed class TerminalControl : Decorator
 {
     private static readonly FontFamily DefaultFont = new("Menlo, Cascadia Mono, Consolas, DejaVu Sans Mono, monospace");
+    private static readonly TerminalSize DefaultBackgroundGrid = new(80, 24, 0, 0);
 
     public static readonly StyledProperty<FontFamily> FontFamilyProperty =
         AvaloniaProperty.Register<TerminalControl, FontFamily>(nameof(FontFamily), DefaultFont);
@@ -108,6 +109,7 @@ public sealed class TerminalControl : Decorator
     private LaunchSpec? _spec;
     private ITerminalConnectionFactory? _factory;
     private TerminalSession? _session;
+    private Action<long, string, TerminalExit>? _linkExitedHandler;
     // With a registry the session belongs to it (under _key) and outlives this control; without one it is the control's own.
     private TerminalSessionRegistry? _registry;
     private string? _key;
@@ -132,6 +134,7 @@ public sealed class TerminalControl : Decorator
     private long? _searchPosition;
     private bool _dark = true;
     private bool _startFailed;
+    private bool _startWhenHidden;
     private string? _title;
     private bool _isRunning;
     private int? _exitCode;
@@ -306,6 +309,12 @@ public sealed class TerminalControl : Decorator
     /// <summary>The process exited. The argument is the exit code.</summary>
     public event EventHandler<int?>? Exited;
 
+    /// <summary>A link owned by this control exited, carrying its originating generation and link identifier.</summary>
+    public event EventHandler<TerminalLinkExitedEventArgs>? LinkExited;
+
+    /// <summary>Starting the process failed. The argument is the failure.</summary>
+    public event EventHandler<Exception>? StartFailed;
+
     /// <summary>The program rang the bell.</summary>
     public event EventHandler? Bell;
 
@@ -342,17 +351,17 @@ public sealed class TerminalControl : Decorator
     /// on another device before this control existed) is shown as it is, and <paramref name="spec"/> is not started a
     /// second time. Calling this again on a control that shows a session replaces that session with a new run.
     /// </summary>
-    public void Start(LaunchSpec spec, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry, string? key) =>
-        Start(_ => new TerminalLaunch(spec), factory, registry, key, initialSpec: spec);
+    public void Start(LaunchSpec spec, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry, string? key, bool startWhenHidden = false) =>
+        Start(_ => new TerminalLaunch(spec), factory, registry, key, initialSpec: spec, startWhenHidden: startWhenHidden);
 
     /// <summary>
     /// Starts the terminal using a deferred launch factory invoked only when a new process is started (not on registry
     /// reattach), keeping per-process credential leases bound to the process lifetime.
     /// </summary>
-    public void Start(Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry = null, string? key = null) =>
-        Start(launchFactory, factory, registry, key, initialSpec: null);
+    public void Start(Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry = null, string? key = null, bool startWhenHidden = false) =>
+        Start(launchFactory, factory, registry, key, initialSpec: null, startWhenHidden: startWhenHidden);
 
-    private void Start(Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry, string? key, LaunchSpec? initialSpec)
+    private void Start(Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSessionRegistry? registry, string? key, LaunchSpec? initialSpec, bool startWhenHidden)
     {
         var old = _session;
         var (oldRegistry, oldKey) = (_registry, _key);
@@ -366,10 +375,18 @@ public sealed class TerminalControl : Decorator
         _spec = initialSpec;
         _factory = factory;
         _startFailed = false;
+        _startWhenHidden = startWhenHidden;
         Title = null;
         ExitCode = null;
         IsRunning = false;
         HideMessage();
+        TryStartSession();
+    }
+
+    /// <summary>Starts the configured session immediately with a default grid even before the control has layout bounds.</summary>
+    public void EnsureStartedWhenHidden()
+    {
+        _startWhenHidden = true;
         TryStartSession();
     }
 
@@ -416,6 +433,7 @@ public sealed class TerminalControl : Decorator
         _launchFactory = null;
         _spec = null;
         _factory = null;
+        _startWhenHidden = false;
         (_registry, _key) = (null, null);
         IsRunning = false;
         if (session is null) return;
@@ -669,9 +687,20 @@ public sealed class TerminalControl : Decorator
     private void TryStartSession()
     {
         if (_session is not null || _startFailed || _launchFactory is null || _factory is null) return;
-        if (_view.Bounds is not { Width: > 0, Height: > 0 } bounds || TopLevel.GetTopLevel(this) is null) return;
-        var grid = _view.GridSizeFor(bounds.Size);
-        if (grid.Columns < 2) return;
+        TerminalSize grid;
+        if (_view.Bounds is { Width: > 0, Height: > 0 } bounds && TopLevel.GetTopLevel(this) is not null)
+        {
+            grid = _view.GridSizeFor(bounds.Size);
+            if (grid.Columns < 2) return;
+        }
+        else if (_startWhenHidden)
+        {
+            grid = DefaultBackgroundGrid;
+        }
+        else
+        {
+            return;
+        }
 
         TerminalSession? session;
         var created = true;
@@ -711,6 +740,7 @@ public sealed class TerminalControl : Decorator
             _startFailed = true;
             IsRunning = false;
             ShowMessage(ex.Message);
+            StartFailed?.Invoke(this, ex);
             return;
         }
         if (session is null)
@@ -723,7 +753,13 @@ public sealed class TerminalControl : Decorator
         session.FrameReady += OnFrame;
         session.TitleChanged += OnTitle;
         session.Bell += OnBell;
-        session.Exited += OnExited;
+        Action<long, string, TerminalExit> linkExitedHandler = (generation, linkId, exit) =>
+        {
+            if (!ReferenceEquals(_session, session)) return;
+            OnLinkExited(session, generation, linkId, exit);
+        };
+        _linkExitedHandler = linkExitedHandler;
+        session.LinkExited += linkExitedHandler;
         session.SizeOwnerChanged += OnSizeOwnerChanged;
         session.PendingInputRecoveryChanged += OnPendingInputRecoveryChanged;
         _session = session;
@@ -750,7 +786,11 @@ public sealed class TerminalControl : Decorator
             session.FrameReady -= OnFrame;
             session.TitleChanged -= OnTitle;
             session.Bell -= OnBell;
-            session.Exited -= OnExited;
+            if (_linkExitedHandler is { } linkExitedHandler)
+            {
+                session.LinkExited -= linkExitedHandler;
+                _linkExitedHandler = null;
+            }
             session.SizeOwnerChanged -= OnSizeOwnerChanged;
             session.PendingInputRecoveryChanged -= OnPendingInputRecoveryChanged;
             session.SetViewer(null);
@@ -820,7 +860,19 @@ public sealed class TerminalControl : Decorator
 
     private void OnBell() => Bell?.Invoke(this, EventArgs.Empty);
 
-    private void OnExited(TerminalExit exit) => Exited?.Invoke(this, ShowExit(exit));
+    private void OnLinkExited(TerminalSession session, long generation, string linkId, TerminalExit exit)
+    {
+        var isCurrentLink = ReferenceEquals(_session, session)
+            && session.Generation == generation
+            && string.Equals(session.CurrentLinkId, linkId, StringComparison.Ordinal);
+        var code = exit.ExitCode ?? (exit.Signal is { } s ? 128 + s : null);
+        if (isCurrentLink)
+        {
+            ShowExit(exit);
+            Exited?.Invoke(this, code);
+        }
+        LinkExited?.Invoke(this, new TerminalLinkExitedEventArgs(session, generation, linkId, code, isCurrentLink));
+    }
 
     private int? ShowExit(TerminalExit exit)
     {
@@ -1172,4 +1224,14 @@ public sealed class TerminalPathActivatedEventArgs(string path, int? line, int? 
     public string Path { get; } = path;
     public int? Line { get; } = line;
     public int? Column { get; } = column;
+}
+
+/// <summary>Exit event for a specific terminal link generation (see <see cref="TerminalControl.LinkExited"/>).</summary>
+public sealed class TerminalLinkExitedEventArgs(TerminalSession session, long generation, string linkId, int? exitCode, bool isCurrentLink) : EventArgs
+{
+    public TerminalSession Session { get; } = session;
+    public long Generation { get; } = generation;
+    public string LinkId { get; } = linkId;
+    public int? ExitCode { get; } = exitCode;
+    public bool IsCurrentLink { get; } = isCurrentLink;
 }

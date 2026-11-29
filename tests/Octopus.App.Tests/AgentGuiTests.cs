@@ -101,6 +101,10 @@ public sealed class FakeAcpSession : IAcpSession
 
     /// <summary>Runs during <see cref="StartAsync"/> (e.g. to emit session/load history replay).</summary>
     public Action<FakeAcpSession, string?>? StartHandler { get; set; }
+    /// <summary>Async override for <see cref="StartAsync"/> (e.g. to fail or suspend startup).</summary>
+    public Func<FakeAcpSession, string?, CancellationToken, Task<AcpSessionStartResult>>? StartAsyncHandler { get; set; }
+    /// <summary>Runs when <see cref="DisposeAsync"/> is called.</summary>
+    public Action<FakeAcpSession>? DisposeHandler { get; set; }
 
     public async Task<AcpSessionStartResult> StartAsync(
         string workingDirectory,
@@ -119,6 +123,10 @@ public sealed class FakeAcpSession : IAcpSession
         if (StartException is not null)
         {
             throw StartException;
+        }
+        if (StartAsyncHandler is not null)
+        {
+            return await StartAsyncHandler(this, resumeSessionId, cancellationToken).ConfigureAwait(false);
         }
         return new AcpSessionStartResult
         {
@@ -211,6 +219,7 @@ public sealed class FakeAcpSession : IAcpSession
         DisposeStarted?.Set();
         DisposeRelease?.Wait(TimeSpan.FromSeconds(10));
         _processExited.TrySetResult();
+        DisposeHandler?.Invoke(this);
         return ValueTask.CompletedTask;
     }
 }

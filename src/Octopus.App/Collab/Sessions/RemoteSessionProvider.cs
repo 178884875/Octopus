@@ -46,21 +46,54 @@ internal sealed class RemoteSessionProvider(
         string title,
         string? parentItemId,
         bool fresh,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? initialThreadId = null,
+        string? initialTaskId = null,
+        string? initialDeliveryId = null)
     {
-        var session = new RemoteCollabSession(host, hostName, itemId, agentId, title, $"{hostName}:{project.Path}", parentItemId, fresh, coordinator, closed =>
+        var session = new RemoteCollabSession(
+            host,
+            hostName,
+            itemId,
+            agentId,
+            title,
+            $"{hostName}:{project.Path}",
+            parentItemId,
+            fresh,
+            coordinator,
+            closed =>
+            {
+                if (sessions.Unregister(closed)) changed(closed.ItemId);
+            },
+            initialThreadId,
+            initialTaskId,
+            initialDeliveryId);
+        var adopted = sessions.Adopt(session);
+        if (!ReferenceEquals(adopted, session))
         {
-            if (sessions.Unregister(closed)) changed(closed.ItemId);
-        });
-        if (!ReferenceEquals(sessions.Adopt(session), session)) return true; // followed concurrently
+            if (fresh
+                && adopted is RemoteCollabSession existing
+                && !string.IsNullOrWhiteSpace(initialThreadId))
+            {
+                existing.TryAttachInitialLaunch(initialThreadId, initialTaskId, initialDeliveryId);
+            }
+            return true; // followed concurrently
+        }
         try
         {
             await session.StartAsync(ct).ConfigureAwait(false);
             return true;
         }
+        catch (OperationCanceledException) when (!session.IsActivated)
+        {
+            sessions.Unregister(session);
+            session.Dispose();
+            throw;
+        }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             sessions.Unregister(session);
+            session.Dispose();
             return false;
         }
     }

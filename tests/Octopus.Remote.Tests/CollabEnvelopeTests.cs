@@ -58,4 +58,30 @@ public sealed class CollabEnvelopeTests
         }
         Assert.Equal("MacBook", CollabEnvelope.TryParse(built[1].Text)!.FromDevice);
     }
+
+    [Fact]
+    public void TryExtractCorrelation_and_AcpCancelMessage_round_trip_structured_ids()
+    {
+        var delegation = CollabEnvelope.Delegation("task_1_ab", "t_2_cd", "Lead", "Run tests", []);
+        var corr = CollabEnvelope.TryExtractCorrelation(delegation);
+        Assert.NotNull(corr);
+        Assert.Equal("t_2_cd", corr.Value.ThreadId);
+        Assert.Equal("task_1_ab", corr.Value.TaskId);
+        Assert.Null(CollabEnvelope.TryExtractCorrelation("ordinary prompt"));
+
+        var cancel = new AcpCancelMessage
+        {
+            ItemId = "item-1",
+            CollabThreadId = "t_2_cd",
+            CollabTaskId = "task_1_ab",
+            CollabDeliveryId = "dlv_9_ef",
+        };
+        var json = System.Text.Json.JsonSerializer.Serialize(cancel, RemoteJsonContext.Default.AcpCancelMessage);
+        var back = System.Text.Json.JsonSerializer.Deserialize(json, RemoteJsonContext.Default.AcpCancelMessage);
+        Assert.NotNull(back);
+        Assert.Equal("item-1", back.ItemId);
+        Assert.Equal("t_2_cd", back.CollabThreadId);
+        Assert.Equal("task_1_ab", back.CollabTaskId);
+        Assert.Equal("dlv_9_ef", back.CollabDeliveryId);
+    }
 }
