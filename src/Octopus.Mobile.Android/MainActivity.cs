@@ -7,7 +7,6 @@ using Avalonia;
 using Avalonia.Android;
 using Octopus.Mobile.Remote;
 using Octopus.Remote.Relay;
-using Xamarin.Android.Net;
 
 namespace Octopus.Mobile.Android;
 
@@ -28,14 +27,17 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         // Initialize diagnostics first so startup crashes, native exits and early network errors are captured.
         AndroidDiagnosticsPlatform.Install(this);
 
+        // Load bundled public root CAs (ISRG Root X1/X2, etc.) for both HTTPS (via AndroidTlsTrust fallback
+        // alongside network_security_config.xml) and wss:// WebSockets.
+        ConfigureBundledRoots();
+
         // Route relay and update HTTP requests through Android's native Java/Conscrypt stack so HarmonyOS / OEM
-        // certificate stores, NetworkSecurityConfig, and system proxies are respected consistently.
-        RelayHttp.HandlerFactory = static automaticDecompression => new AndroidMessageHandler
+        // certificate stores, NetworkSecurityConfig, bundled fallback roots, and system proxies are respected.
+        RelayHttp.HandlerFactory = static automaticDecompression => new BundledRootsAndroidMessageHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(10),
             AutomaticDecompression = automaticDecompression ? DecompressionMethods.All : DecompressionMethods.None,
         };
-        ConfigureWebSocketRoots();
         UseRealHosts(this);
         base.OnCreate();
     }
@@ -49,7 +51,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         }
     }
 
-    private void ConfigureWebSocketRoots()
+    private void ConfigureBundledRoots()
     {
         try
         {
@@ -59,13 +61,14 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
             var roots = RelayHttp.LoadPemCertificates(reader.ReadToEnd());
             if (roots.Count > 0)
             {
+                AndroidTlsTrust.Initialize(roots);
                 RelayHttp.WebSocketCertificateValidationCallback = RelayHttp.CreateCustomRootsValidator(roots);
             }
         }
         catch (Exception ex)
         {
             // Never block app startup if the bundled root CA resource cannot be read.
-            Diagnostics.MobileDiagnostics.Warn("NET", $"Could not load bundled WebSocket root CAs: {ex.Message}");
+            Diagnostics.MobileDiagnostics.Warn("NET", $"Could not load bundled root CAs: {ex.Message}");
         }
     }
 

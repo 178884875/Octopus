@@ -32,7 +32,7 @@ internal sealed class MobileCoWorkService : ILlmTunnelProviderResolver, IDisposa
     public MobileCoWorkService(RelaySession session)
     {
         _session = session;
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+        _http = new HttpClient(RelayHttp.CreateHandler()) { Timeout = TimeSpan.FromSeconds(12) };
         _session.Changed += OnSessionChanged;
     }
 

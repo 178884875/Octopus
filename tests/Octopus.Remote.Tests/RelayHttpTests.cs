@@ -86,6 +86,56 @@ public class RelayHttpTests
         }
     }
 
+    [Fact]
+    public void Android_bundled_ca_roots_has_no_blank_lines_and_contains_isrg_roots()
+    {
+        var pemPath = FindAndroidCaRootsPem();
+        var pem = File.ReadAllText(pemPath);
+
+        // Pre-June-2025 Android Conscrypt (Android <= 12, MIUI 14, HarmonyOS) checks buffer[0] == '-' in
+        // OpenSSLX509CertificateFactory.generateItem() without skipping blank lines or comments, silently stopping
+        // after the first certificate when blocks are separated by blank lines.
+        Assert.DoesNotContain("\r", pem, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n\n", pem, StringComparison.Ordinal);
+        Assert.StartsWith("-----BEGIN CERTIFICATE-----\n", pem, StringComparison.Ordinal);
+
+        const string endMarker = "-----END CERTIFICATE-----\n";
+        var cursor = 0;
+        var blockCount = 0;
+        while (cursor < pem.Length)
+        {
+            Assert.True(
+                pem.AsSpan(cursor).StartsWith("-----BEGIN CERTIFICATE-----\n", StringComparison.Ordinal),
+                $"Expected PEM header immediately at offset {cursor}.");
+            var endIndex = pem.IndexOf(endMarker, cursor, StringComparison.Ordinal);
+            Assert.True(endIndex > cursor, $"Missing PEM footer after offset {cursor}.");
+            cursor = endIndex + endMarker.Length;
+            blockCount++;
+        }
+
+        var roots = RelayHttp.LoadPemCertificates(pem);
+        Assert.Equal(blockCount, roots.Count);
+        Assert.Contains(roots, c => c.Subject.Contains("CN=ISRG Root X1", StringComparison.Ordinal));
+        Assert.Contains(roots, c => c.Subject.Contains("CN=ISRG Root X2", StringComparison.Ordinal));
+    }
+
+    private static string FindAndroidCaRootsPem()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "Octopus.Mobile.Android", "Resources", "raw", "ca_roots.pem");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException("Could not locate src/Octopus.Mobile.Android/Resources/raw/ca_roots.pem from test output directory.");
+    }
+
     private static X509Chain BuildUntrustedChain(X509Certificate2 leaf, X509Certificate2 intermediate)
     {
         var chain = new X509Chain();
