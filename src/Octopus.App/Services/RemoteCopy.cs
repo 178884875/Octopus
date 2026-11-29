@@ -20,9 +20,15 @@ public sealed record RemoteWriteResult(RemoteWriteOutcome Outcome, string? Error
 /// The host's copy of a file that is open in a tab. It remembers the content the host had when the app last agreed with
 /// it, so a save can tell whether the host has changed since: then the person decides before anything is overwritten.
 /// </summary>
-public sealed class RemoteCopy(Octopus.FileSystem.IRemoteFileTree tree, string remotePath, byte[] synced, IDialogService dialogs)
+public sealed class RemoteCopy(Octopus.FileSystem.IRemoteFileTree tree, string remotePath, byte[] synced, IDialogService dialogs, string? machineId = null)
 {
     private byte[] _synced = synced;
+
+    /// <summary>The remote file tree (paired Octopus host or SSH host) backing this file.</summary>
+    public Octopus.FileSystem.IRemoteFileTree Tree => tree;
+
+    /// <summary>The machine identifier (paired host device ID or SSH alias) for cross-machine caching.</summary>
+    public string? MachineId => machineId;
 
     /// <summary>The path of the file on the host.</summary>
     public string RemotePath => remotePath;

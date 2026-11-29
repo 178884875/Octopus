@@ -8,6 +8,9 @@
            x:Class="Octopus.Mobile.Settings.SettingsPage"
            x:DataType="vm:SettingsViewModel"
            IsScrollable="True">
+    <arcm:Page.Resources>
+        <StreamGeometry x:Key="TrashGlyph">M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2 M10 11v6 M14 11v6</StreamGeometry>
+    </arcm:Page.Resources>
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource SettingsTitle}"
                      ShowBack="True"
@@ -100,6 +103,39 @@
                            Command="{Binding ProbeHostsNowCommand}">
                 <arcm:ListItem.Trailing>
                     <arc:ArcSpinner IsVisible="{Binding IsProbing}" VerticalAlignment="Center" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+        </arcm:ListGroup>
+
+        <!-- 4. Storage & Image Cache -->
+        <arcm:ListGroup Header="{l:MobileLangResource SettingsSectionStorage}">
+            <arcm:ListItem Name="ImageCacheUsageRow"
+                           Icon="{x:Static arc:ArcIcons.Image}"
+                           Content="{l:MobileLangResource SettingsCacheUsage}"
+                           Subtitle="{Binding CacheUsageSummary}"
+                           Command="{Binding RefreshCacheUsageCommand}">
+                <arcm:ListItem.Trailing>
+                    <arc:ArcSpinner IsVisible="{Binding IsLoadingCacheUsage}" VerticalAlignment="Center" />
+                </arcm:ListItem.Trailing>
+            </arcm:ListItem>
+            <arcm:ListCell>
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{l:MobileLangResource SettingsCacheLimit}"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                               FontWeight="SemiBold" />
+                    <arcm:Segmented Name="ImageCacheLimitSegmented"
+                                    ItemsSource="{Binding CacheLimitLabels}"
+                                    SelectedIndex="{Binding SelectedCacheLimitIndex, Mode=TwoWay}" />
+                </StackPanel>
+            </arcm:ListCell>
+            <arcm:ListItem Name="ClearImageCacheRow"
+                           Icon="{StaticResource TrashGlyph}"
+                           Content="{l:MobileLangResource SettingsCacheClear}"
+                           Subtitle="{l:MobileLangResource SettingsCacheClearHint}"
+                           IsEnabled="{Binding CanClearCache}"
+                           Command="{Binding ClearImageCacheCommand}">
+                <arcm:ListItem.Trailing>
+                    <arc:ArcSpinner IsVisible="{Binding IsClearingCache}" VerticalAlignment="Center" />
                 </arcm:ListItem.Trailing>
             </arcm:ListItem>
         </arcm:ListGroup>

@@ -242,6 +242,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool CanSendNow => CanStop && CanSend;
     public bool CanOpenFiles => _workspace.SupportsFiles(Session.Project.Host);
     public string WorkingDirectory => RemoteFolders.WorkspacePathOf(Session) ?? Session.Project.Path;
+    public MobileMarkdownImageContext MarkdownImageContext => _markdownImageContext ??= new MobileMarkdownImageContext(_workspace, Session.Project, WorkingDirectory);
+    private MobileMarkdownImageContext? _markdownImageContext;
 
     public bool HasTasks => Tasks.Count > 0;
     public bool HasRunningTasks => Tasks.Any(t => t.IsInProgress);

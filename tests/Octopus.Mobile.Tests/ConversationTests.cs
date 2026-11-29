@@ -1039,11 +1039,19 @@ public class ConversationTests
         });
         Phone.Pump();
 
-        // The assistant message renders through MobileMarkdownView with a real table card in the visual tree.
+        // The assistant message renders through Arc's native Markdown control with a real StreamMark table and inline image.
         var mdView = page.GetVisualDescendants().OfType<MobileMarkdownView>().First(v => v.Name == "AssistantMarkdown");
         Assert.Contains(mdView.Blocks, b => b.Kind == MarkdownBlockKind.Table);
         Assert.Contains(mdView.Blocks, b => b.Kind == MarkdownBlockKind.Image);
-        Assert.Contains(mdView.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("mdTableCard"));
+        Assert.True(Phone.Until(() => mdView.ArcMarkdown.IsDocumentReady));
+        Assert.Contains(mdView.GetVisualDescendants().OfType<StreamMark.Avalonia.Rendering.TableBlockView>(), _ => true);
+        var expectedImgUrl = MobileMarkdownImageUri.BuildHostUri(session.Project.Host.Id, session.Project.Path + "/assets/logo.png")!;
+        var pipeline = MobileMarkdownImagePipeline.Resolve(phone.Workspace);
+        Assert.True(Phone.Until(() =>
+        {
+            using var lease = pipeline.Images.TryGetCached(expectedImgUrl, 0);
+            return lease is not null;
+        }));
 
         // 1) Web link opens browser.
         vm.OpenLinkCommand.Execute("https://octopus.example/docs");

@@ -2,6 +2,8 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Octopus.App.Services;
+using Octopus.Core.Common;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Mermaid;
 using TKCode.Arc;
@@ -34,7 +36,7 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
     public MarkdownViewerView()
     {
         InitializeComponent();
-        Preview.Services = PreviewServices;
+        Preview.Services = MarkdownImageCacheService.TryCurrent?.PreviewServices ?? PreviewServices;
         Source.TextChanged += OnSourceTextChanged;
         Source.SizeChanged += OnSourceSizeChanged;
     }
@@ -82,6 +84,7 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
             return;
         }
         ApplySourceFont(_model.MonoFontFamily);
+        ApplyPreviewImageBase(_model);
         _model.ReadEditor = () => Editor?.GetMarkdown() ?? _model.Text;
         _model.ReadSourceEditor = () => Source.Text ?? _model.SourceViewText;
         _model.PropertyChanged += OnModelPropertyChanged;
@@ -158,10 +161,39 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
         model.SourceLoaded(Source.Text ?? "");
     }
 
-    /// <summary>A relative picture address (./img.png) starts at the Markdown file's own folder.</summary>
+    private void ApplyPreviewImageBase(MarkdownViewerModel model)
+    {
+        var cache = MarkdownImageCacheService.TryCurrent;
+        if (cache is not null) Preview.Services = cache.PreviewServices;
+        if (model.RemoteCopy is { MachineId: { Length: > 0 } machineId } remote)
+        {
+            cache?.RegisterRemoteTree(machineId, remote.Tree);
+            MarkdownServices.SetImageBaseUri(Preview, RemoteMarkdownImageUri.BuildBaseUri(machineId, model.RemoteFolderPath));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(model.FolderPath))
+        {
+            cache?.AllowLocalRoot(model.FolderPath);
+            MarkdownServices.SetImageBaseUri(Preview, model.FolderPath);
+        }
+        else
+        {
+            MarkdownServices.SetImageBaseUri(Preview, null);
+        }
+    }
+
+    /// <summary>A relative picture address (./img.png) starts at the Markdown file's own folder (local or remote host).</summary>
     private void OnImageLoading(object? sender, RichTextImageLoadingEventArgs e)
     {
-        if (_model is null || MarkdownImagePath.Resolve(_model.FolderPath, e.Source) is not { } file) return;
+        if (_model is null) return;
+        if (_model.RemoteCopy is { MachineId: { Length: > 0 } machineId } remote
+            && MarkdownImageCacheService.TryCurrent is { } cache
+            && RemoteMarkdownImageUri.ResolveRemotePath(e.Source, _model.RemoteFolderPath) is { } remotePath)
+        {
+            e.StreamTask = cache.TryOpenRemoteImageStreamAsync(machineId, remote.Tree, remotePath);
+            return;
+        }
+        if (MarkdownImagePath.Resolve(_model.FolderPath, e.Source) is not { } file) return;
         e.StreamTask = Task.Run(() => MarkdownImagePath.Open(file));
     }
 

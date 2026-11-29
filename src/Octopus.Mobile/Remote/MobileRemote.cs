@@ -42,7 +42,10 @@ public sealed class MobileRemote : IDisposable
         {
             LlmProxy = new RemoteLlmProxyHandler(_cowork),
         };
-        _workspace = new RemoteWorkspace(_session, _connections, settings, new MobileProjectIconCache(store.DataDirectory), _cowork);
+        var markdownImageCacheDir = string.IsNullOrWhiteSpace(store.DataDirectory)
+            ? null
+            : Path.Combine(store.DataDirectory, "markdown-images");
+        _workspace = new RemoteWorkspace(_session, _connections, settings, new MobileProjectIconCache(store.DataDirectory), _cowork, markdownImageCacheDir);
         Account = new RelayAccountSession(_session, settings, deviceName);
     }
 

@@ -95,6 +95,7 @@
                     <common:MobileMarkdownView Name="MarkdownPreview"
                                                Margin="16,12,16,24"
                                                Markdown="{Binding MarkdownText}"
+                                               ImageContext="{Binding MarkdownImageContext}"
                                                LinkTargetCommand="{Binding OpenLinkCommand}" />
                 </ScrollViewer>
 

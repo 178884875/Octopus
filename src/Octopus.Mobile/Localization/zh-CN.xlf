@@ -869,6 +869,8 @@
     <unit id="CloudStageStoppingContainer"><segment><source>Saving &amp; hibernating…</source><target state="translated">保存并休眠中…</target></segment></unit>
     <unit id="CloudUsageSummary"><segment><source>Traffic {0} / {1} · Disk {2} / {3}</source><target state="translated">本月流量 {0} / {1} · 磁盘 {2} / {3}</target></segment></unit>
     <unit id="CloudActionFailed"><segment><source>Cloud error: {0}</source><target state="translated">云主机操作失败：{0}</target></segment></unit>
+    <unit id="CloudCoWorkRequired"><segment><source>Octopus Cloud requires a linked CoWork account. Please link CoWork first.</source><target state="translated">使用 Octopus Cloud 需要先绑定 CoWork 账号。</target></segment></unit>
+    <unit id="CloudBindCoWorkAction"><segment><source>Link CoWork Account</source><target state="translated">立即绑定 CoWork</target></segment></unit>
     <unit id="CloudConnectAction"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
     <unit id="FileDownload"><segment><source>Download</source><target state="translated">下载</target></segment></unit>
     <unit id="FileDownloadButton"><segment><source>Download file</source><target state="translated">下载文件</target></segment></unit>
@@ -879,5 +881,13 @@
     <unit id="FileDownloadTooLarge"><segment><source>File is {0}, over the {1} download limit.</source><target state="translated">文件大小 {0}，超过下载上限 {1}。</target></segment></unit>
     <unit id="FileDownloadFailed"><segment><source>Download failed: {0}</source><target state="translated">下载失败：{0}</target></segment></unit>
     <unit id="FileDownloadUnavailable"><segment><source>Saving downloaded files is not available on this device.</source><target state="translated">当前设备暂不支持保存下载文件。</target></segment></unit>
+    <unit id="SettingsSectionStorage"><segment><source>Storage &amp; Cache</source><target state="translated">存储与缓存</target></segment></unit>
+    <unit id="SettingsCacheUsage"><segment><source>Image cache usage</source><target state="translated">图片缓存用量</target></segment></unit>
+    <unit id="SettingsCacheUsageSummary"><segment><source>Disk {0} / {1} · Memory {2}</source><target state="translated">磁盘 {0} / 上限 {1} · 内存 {2}</target></segment></unit>
+    <unit id="SettingsCacheUsageLoading"><segment><source>Calculating…</source><target state="translated">正在统计…</target></segment></unit>
+    <unit id="SettingsCacheLimit"><segment><source>Image cache limit</source><target state="translated">图片缓存上限</target></segment></unit>
+    <unit id="SettingsCacheClear"><segment><source>Clear image cache</source><target state="translated">清空图片缓存</target></segment></unit>
+    <unit id="SettingsCacheClearHint"><segment><source>Remove cached Markdown &amp; remote-host images from disk and memory</source><target state="translated">清除已缓存的 Markdown 与远程主机图片，释放存储空间</target></segment></unit>
+    <unit id="SettingsCacheCleared"><segment><source>Image cache cleared</source><target state="translated">已清空图片缓存</target></segment></unit>
   </file>
 </xliff>

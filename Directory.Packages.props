@@ -17,6 +17,7 @@
         <!-- Real drawing in the phone app's headless tests (the desktop app's tests get it through Avalonia.Desktop). -->
         <PackageVersion Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
         <PackageVersion Include="TKCode.Arc" Version="$(ArcVersion)" />
+        <PackageVersion Include="TKCode.Arc.Markdown" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Blocks" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Special" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Dock" Version="$(ArcVersion)" />

@@ -142,6 +142,9 @@ public sealed partial class DemoWorkspace
     /// <summary>The files "downloaded" so far, for tests: the project, the path and the byte length.</summary>
     internal List<(RemoteProject Project, string Path, long Size)> Downloads { get; } = [];
 
+    /// <summary>The raw file paths read via <see cref="ReadFileBytesAsync"/>, for cache-hit tests.</summary>
+    internal List<string> FileBytesRead { get; } = [];
+
     public bool SupportsUpload(RemoteHost host) => FilesSupported;
 
     /// <summary>Takes the picture in four steps of progress and answers with a path in a made-up temporary folder.</summary>
@@ -194,6 +197,7 @@ public sealed partial class DemoWorkspace
     public Task<RemoteFileBytes> ReadFileBytesAsync(RemoteProject project, string path, long maxBytes, CancellationToken cancellationToken = default)
     {
         Supported();
+        FileBytesRead.Add(path);
         var relative = RelativeOf(project, path);
         if (!Files.TryGetValue(relative, out var text)) throw new IOException($"“{path}”不存在。");
         byte[] data;

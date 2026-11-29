@@ -1798,6 +1798,8 @@
     <unit id="ProvidersApiKeySavedHint"><segment><source>Stored securely in OS Keychain</source></segment></unit>
     <unit id="ProvidersIsolateDirLabel"><segment><source>Isolate agent config dir (avoid OAuth conflict)</source></segment></unit>
     <unit id="ProvidersAllowRemoteTunnelLabel"><segment><source>Allow encrypted tunnel sharing to remote hosts</source></segment></unit>
+    <unit id="ProvidersAutoModeServerLabel"><segment><source>Enable Claude Code server-side Auto Mode classifier</source></segment></unit>
+    <unit id="ProvidersAutoModeServerHint"><segment><source>Disabled by default (sets CLAUDE_CODE_AUTO_MODE_SERVER=0) to avoid incompatible gateway warnings. Enable only if this provider supports Anthropic safeguards pass-through.</source></segment></unit>
     <unit id="ProvidersModelsHeading"><segment><source>Managed Models</source></segment></unit>
     <unit id="ProvidersFetchModels"><segment><source>Fetch /models</source></segment></unit>
     <unit id="ProvidersAddModel"><segment><source>Add Model</source></segment></unit>
@@ -1890,5 +1892,17 @@
     <unit id="ProvidersWizardPreviewHeading"><segment><source>Live Materialization Preview</source></segment></unit>
     <unit id="ProvidersWizardSaveAndEnable"><segment><source>Save &amp; Enable</source></segment></unit>
     <unit id="ProvidersWizardPreviousStep"><segment><source>Previous</source></segment></unit>
+    <unit id="SettingsCacheGroup"><segment><source>Storage &amp; Cache</source></segment></unit>
+    <unit id="SettingsCacheUsage"><segment><source>Cache usage</source></segment></unit>
+    <unit id="SettingsCacheUsageHint"><segment><source>Local disk and memory cache for Markdown images and cross-machine remote files to avoid repeated transfers.</source></segment></unit>
+    <unit id="SettingsCacheUsageSummary"><segment><source>{0} used / {1} limit</source></segment></unit>
+    <unit id="SettingsCacheUsageDetail"><segment><source>Images {0} · Remote files {1} · Memory {2}</source></segment></unit>
+    <unit id="SettingsCacheUsageLoading"><segment><source>Calculating…</source></segment></unit>
+    <unit id="SettingsCacheLimit"><segment><source>Image cache limit</source></segment></unit>
+    <unit id="SettingsCacheLimitHint"><segment><source>Maximum disk space for cached Markdown and cross-machine images. Older entries are evicted automatically (LRU).</source></segment></unit>
+    <unit id="SettingsCacheRefresh"><segment><source>Refresh cache usage</source></segment></unit>
+    <unit id="SettingsCacheClear"><segment><source>Clear cache</source></segment></unit>
+    <unit id="SettingsCacheClearing"><segment><source>Clearing…</source></segment></unit>
+    <unit id="SettingsCacheCleared"><segment><source>Cache cleared</source></segment></unit>
   </file>
 </xliff>

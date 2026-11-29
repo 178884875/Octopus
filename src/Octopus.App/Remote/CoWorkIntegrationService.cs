@@ -168,6 +168,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkInt
                 Enabled = true,
                 IsolateConfigDir = true,
                 AllowRemoteTunnel = true,
+                EnableAutoModeServer = _providers.Find(CoWorkProviderIds.Anthropic)?.EnableAutoModeServer ?? false,
                 Models = anthropicModels,
                 ModelsSyncedAt = now,
             }, newApiKey: null, cancellationToken).ConfigureAwait(false);

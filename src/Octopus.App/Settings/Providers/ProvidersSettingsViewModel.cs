@@ -333,6 +333,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         IsEnabled = record.Enabled;
         IsolateConfigDir = record.IsolateConfigDir;
         AllowRemoteTunnel = record.AllowRemoteTunnel;
+        EnableAutoModeServer = record.EnableAutoModeServer;
         PinToLauncher = isNew;
 
         ProtocolOptions =
@@ -392,6 +393,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     [ObservableProperty] public partial bool IsEnabled { get; set; }
     [ObservableProperty] public partial bool IsolateConfigDir { get; set; }
     [ObservableProperty] public partial bool AllowRemoteTunnel { get; set; }
+    [ObservableProperty] public partial bool EnableAutoModeServer { get; set; }
     [ObservableProperty] public partial bool PinToLauncher { get; set; }
     [ObservableProperty] public partial bool IsAdvancedExpanded { get; set; }
     [ObservableProperty] public partial string NewModelId { get; set; } = "";
@@ -415,6 +417,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     partial void OnAuthEnvPreferenceChanged(string value) => RefreshDerived();
     partial void OnIsolateConfigDirChanged(bool value) => RefreshDerived();
     partial void OnAllowRemoteTunnelChanged(bool value) => RefreshDerived();
+    partial void OnEnableAutoModeServerChanged(bool value) => RefreshDerived();
     partial void OnStatusMessageChanged(string? value) => OnPropertyChanged(nameof(HasStatus));
     partial void OnStatusIsErrorChanged(bool value) => OnPropertyChanged(nameof(StatusTone));
     partial void OnStatusIsSuccessChanged(bool value) => OnPropertyChanged(nameof(StatusTone));
@@ -620,6 +623,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
             Enabled = IsEnabled,
             IsolateConfigDir = IsolateConfigDir,
             AllowRemoteTunnel = AllowRemoteTunnel,
+            EnableAutoModeServer = protocol == ProviderProtocol.Anthropic && EnableAutoModeServer,
             Models = Models.Select(m => m.ToSpec()).ToList(),
             ModelsSyncedAt = _modelsSyncedAt,
         };

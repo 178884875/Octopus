@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using Octopus.Core.Projects;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Client;
 using Octopus.Remote.Relay;
@@ -15,14 +16,17 @@ namespace Octopus.Mobile.Demo;
 /// phones (this one and another); and seven sessions of which one waits for the user. Without an account (<c>localOnly</c>) only the two that need
 /// no service are there. Nothing here talks to a network.
 /// </summary>
-public sealed partial class DemoWorkspace : IRemoteWorkspace
+public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownServicesProvider
 {
     private static readonly AgentOption Claude = new("claude", "Claude", "C", "#D97757", ["Fable 5.2", "Opus 5.5", "Sonnet 5.5"], ["低", "中", "高", "极高"], SupportsAcp: true);
     private static readonly AgentOption Codex = new("codex", "Codex", "X", "#1F9D74", ["GPT-6", "GPT-6 mini"], ["低", "中", "高"], SupportsAcp: true);
 
     private readonly Dictionary<string, Func<DemoTerminalConnection>> _screens = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DemoTerminalFactory> _factories = new(StringComparer.Ordinal);
+    private readonly Lazy<MobileMarkdownImagePipeline> _markdownImages;
     private int _nextId = 100;
+
+    MobileMarkdownImagePipeline IMobileMarkdownServicesProvider.MarkdownImages => _markdownImages.Value;
 
     /// <summary>How long the made-up host takes to allow a pairing request.</summary>
     public TimeSpan PairingDelay { get; init; } = TimeSpan.FromSeconds(3);
@@ -30,6 +34,7 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace
     /// <param name="localOnly">Only the computers a phone without an account has: paired, and reached directly or not at all.</param>
     public DemoWorkspace(bool localOnly = false)
     {
+        _markdownImages = new Lazy<MobileMarkdownImagePipeline>(() => new MobileMarkdownImagePipeline(this, diskCacheDirectory: null));
         var mac = new RemoteHost("mac", "MacBook Pro", HostLink.Lan, isPaired: true) { Agents = [Claude, Codex] };
         var coreGroup = new RemoteProjectGroup(mac, "g-core", "核心产品") { Color = "#6366F1", MergeWorkspaces = true };
         mac.ProjectGroups.Add(coreGroup);

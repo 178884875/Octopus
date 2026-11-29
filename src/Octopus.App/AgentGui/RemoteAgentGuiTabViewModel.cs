@@ -661,7 +661,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _ = _opener.OpenRemoteFileAsync(path);
     }
 
-    public void OpenPlanPreview(string title, string markdown) => PlanPreview.Open(title, markdown);
+    public void OpenPlanPreview(string title, string markdown)
+    {
+        var rewritten = _hostId.Length > 0
+            ? Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(markdown, _hostId, WorkingDirectory)
+            : markdown;
+        PlanPreview.Open(title, rewritten);
+    }
 
     private void OpenToolScript(ToolCallItemViewModel tool)
     {
@@ -1150,8 +1156,28 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                     isReplay: !message.IsStreaming,
                     workingDirectory: WorkingDirectory,
                     openPlanPreview: OpenPlanPreview);
+                RewriteRemoteMarkdownImages(message);
                 turn.SyncFromRemote(message);
                 return turn;
+            }
+        }
+    }
+
+    private void RewriteRemoteMarkdownImages(AcpEntryMessage message)
+    {
+        if (_hostId.Length == 0) return;
+        if (!string.IsNullOrEmpty(message.Text))
+        {
+            message.Text = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(message.Text, _hostId, WorkingDirectory);
+        }
+        if (message.Blocks is { Count: > 0 } blocks)
+        {
+            foreach (var block in blocks)
+            {
+                if (block.Kind == AcpBlockKinds.Markdown && !string.IsNullOrEmpty(block.Text))
+                {
+                    block.Text = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(block.Text, _hostId, WorkingDirectory);
+                }
             }
         }
     }

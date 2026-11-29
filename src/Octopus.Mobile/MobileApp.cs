@@ -217,6 +217,10 @@ public static class MobileSetup
     private static extern ArcThemeAsset CreateSkeletonThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
 
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "MarkdownTheme")]
+    private static extern ArcThemeAsset CreateMarkdownThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcMarkdown.ArcGeneratedThemeAssets, TKCode.Arc.Markdown")] object? target);
+
     /// <summary>Fonts, Arc's touch controls, selectively registered Arc components, saved theme, and the app's own text.</summary>
     public static AppBuilder UseOctopusMobile(this AppBuilder builder) =>
         builder.WithInterFont()
@@ -233,6 +237,7 @@ public static class MobileSetup
                            CopyButtonTokens.Descriptor,
                            ButtonTokens.Descriptor,
                            SkeletonTokens.Descriptor,
+                           MarkdownTokens.Descriptor,
                        ])
                        .AddThemes([
                            CreateAlertThemeAsset(null),
@@ -240,6 +245,7 @@ public static class MobileSetup
                            CreateEmptyStateThemeAsset(null),
                            CreateCopyButtonThemeAsset(null),
                            CreateSkeletonThemeAsset(null),
+                           CreateMarkdownThemeAsset(null),
                        ]))
                    // The app's own package: its text (Localization/).
                    .UsePackage("Octopus.Mobile", static p => TKCode.Arc.Generated.OctopusMobile.ArcGeneratedAssets.AddTo(p))

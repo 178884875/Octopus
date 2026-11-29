@@ -61,6 +61,7 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         _openBrowser = openBrowser ?? MobileHost.OpenBrowser;
         Title = FilesViewModel.NameOf(path);
         Location = location ?? FilesViewModel.NameOf(path[..Math.Max(0, path.Length - Title.Length)]);
+        MarkdownImageContext = new MobileMarkdownImageContext(workspace, project, MobileFileLinks.ParentDirectoryOf(path) ?? project.Path);
         Lines = [];
     }
 
@@ -68,6 +69,7 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     public string Path { get; }
     public string Title { get; }
     public string Location { get; }
+    public MobileMarkdownImageContext MarkdownImageContext { get; }
 
     [ObservableProperty] public partial IReadOnlyList<FileLine> Lines { get; private set; }
     [ObservableProperty] public partial bool IsLoading { get; private set; }

@@ -33,6 +33,11 @@ public sealed class MobilePreferences
     private double _terminalFontSize = 12;
     private bool _terminalPasteConfirm = true;
     private bool _diagnosticsCollectionEnabled;
+    private int _markdownImageCacheMaxMb = DefaultImageCacheMaxMb;
+
+    public const int DefaultImageCacheMaxMb = 128;
+    public const int MinImageCacheMaxMb = 32;
+    public const int MaxImageCacheMaxMb = 1024;
 
     public static MobilePreferences Current { get; } = new();
 
@@ -124,6 +129,19 @@ public sealed class MobilePreferences
         }
     }
 
+    /// <summary>Maximum disk cache size (in MiB) for Markdown and remote-host images.</summary>
+    public int MarkdownImageCacheMaxMb
+    {
+        get => _markdownImageCacheMaxMb;
+        set
+        {
+            var clamped = Math.Clamp(value, MinImageCacheMaxMb, MaxImageCacheMaxMb);
+            if (_markdownImageCacheMaxMb == clamped) return;
+            _markdownImageCacheMaxMb = clamped;
+            SaveAndNotify();
+        }
+    }
+
     /// <summary>Loads persisted preferences from <paramref name="dataDirectory"/> if present and applies theme.</summary>
     public void Load(string? dataDirectory)
     {
@@ -144,6 +162,9 @@ public sealed class MobilePreferences
                         _terminalFontSize = Math.Clamp(data.TerminalFontSize, 8, 20);
                         _terminalPasteConfirm = data.TerminalPasteConfirm;
                         _diagnosticsCollectionEnabled = data.DiagnosticsCollectionEnabled;
+                        _markdownImageCacheMaxMb = data.MarkdownImageCacheMaxMb is >= MinImageCacheMaxMb and <= MaxImageCacheMaxMb
+                            ? data.MarkdownImageCacheMaxMb
+                            : DefaultImageCacheMaxMb;
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
@@ -190,6 +211,7 @@ public sealed class MobilePreferences
             _terminalFontSize = 12;
             _terminalPasteConfirm = true;
             _diagnosticsCollectionEnabled = false;
+            _markdownImageCacheMaxMb = DefaultImageCacheMaxMb;
         }
         Diagnostics.MobileDiagnostics.SetCollectionEnabled(false);
         ApplyThemeToApplication(_themeMode);
@@ -212,6 +234,7 @@ public sealed class MobilePreferences
                 TerminalFontSize = _terminalFontSize,
                 TerminalPasteConfirm = _terminalPasteConfirm,
                 DiagnosticsCollectionEnabled = _diagnosticsCollectionEnabled,
+                MarkdownImageCacheMaxMb = _markdownImageCacheMaxMb,
             };
         }
         if (path is not null)
@@ -291,6 +314,7 @@ internal sealed class MobilePreferencesData
     public double TerminalFontSize { get; set; } = 12;
     public bool TerminalPasteConfirm { get; set; } = true;
     public bool DiagnosticsCollectionEnabled { get; set; }
+    public int MarkdownImageCacheMaxMb { get; set; } = MobilePreferences.DefaultImageCacheMaxMb;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]

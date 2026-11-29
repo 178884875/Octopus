@@ -83,6 +83,8 @@ public class ProvidersPageTests
             Assert.Equal("http://127.0.0.1:59493", vm.Editor.BaseUrl);
             Assert.Equal(2, vm.Editor.Models.Count);
             Assert.Contains("ANTHROPIC_BASE_URL", vm.Editor.PreviewText);
+            Assert.False(vm.Editor.EnableAutoModeServer);
+            Assert.Contains("CLAUDE_CODE_AUTO_MODE_SERVER=\"0\"", vm.Editor.PreviewText);
 
             var rootPanel = Assert.IsType<Panel>(view.Content);
             var mainList = Assert.IsType<StackPanel>(rootPanel.Children[0]);
@@ -90,8 +92,10 @@ public class ProvidersPageTests
             Assert.False(mainList.IsVisible);
             Assert.True(editorPanel.IsVisible);
 
-            // Editing & saving persists changes and preserves custom headers.
+            // Editing & saving persists changes, including opting into Auto Mode server classifier, and preserves custom headers.
             vm.Editor.Name = "CoWork Anthropic Edited";
+            vm.Editor.EnableAutoModeServer = true;
+            Assert.DoesNotContain("CLAUDE_CODE_AUTO_MODE_SERVER", vm.Editor.PreviewText);
             await vm.Editor.SaveCommand.ExecuteAsync(null);
             Dispatcher.UIThread.RunJobs();
 
@@ -101,6 +105,7 @@ public class ProvidersPageTests
             var saved = service.Find(CoWorkProviderIds.Anthropic);
             Assert.NotNull(saved);
             Assert.Equal("CoWork Anthropic Edited", saved!.Name);
+            Assert.True(saved.EnableAutoModeServer);
             Assert.Equal("keep-me", saved.Headers["X-Custom"]);
         }
         finally

@@ -895,6 +895,8 @@ public enum MobileLangResourceKind
     CloudStageStoppingContainer,
     CloudUsageSummary,
     CloudActionFailed,
+    CloudCoWorkRequired,
+    CloudBindCoWorkAction,
     CloudConnectAction,
     // Mobile file download & image zoom hints (Files/).
     FileDownload,
@@ -906,4 +908,13 @@ public enum MobileLangResourceKind
     FileDownloadTooLarge,
     FileDownloadFailed,
     FileDownloadUnavailable,
+    // Mobile cache usage & management (Settings/).
+    SettingsSectionStorage,
+    SettingsCacheUsage,
+    SettingsCacheUsageSummary,
+    SettingsCacheUsageLoading,
+    SettingsCacheLimit,
+    SettingsCacheClear,
+    SettingsCacheClearHint,
+    SettingsCacheCleared,
 }

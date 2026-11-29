@@ -133,6 +133,8 @@ public sealed class ModelProviderRecord
     public bool IsolateConfigDir { get; set; } = true;
     /// <summary>Allows sharing this provider over Octopus's end-to-end encrypted tunnel to remote hosts controlled from this machine.</summary>
     public bool AllowRemoteTunnel { get; set; } = true;
+    /// <summary>When false (default), injects <c>CLAUDE_CODE_AUTO_MODE_SERVER=0</c> for Claude Code to suppress incompatible gateway warnings in Auto Mode; enable only if the provider supports Anthropic server-side safeguards pass-through.</summary>
+    public bool EnableAutoModeServer { get; set; }
     public List<ManagedModelSpec> Models { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ModelsSyncedAt { get; set; }
@@ -184,6 +186,7 @@ public sealed class RemoteTunnelProviderSpec
     public ProviderProtocol Protocol { get; set; } = ProviderProtocol.Anthropic;
     public string? AuthEnvPreference { get; set; }
     public bool IsolateConfigDir { get; set; } = true;
+    public bool EnableAutoModeServer { get; set; }
     public List<ManagedModelSpec> Models { get; set; } = [];
 }
 

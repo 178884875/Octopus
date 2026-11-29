@@ -78,6 +78,15 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
     /// <summary>The folder the file is in: where a relative picture address starts.</summary>
     public string FolderPath => System.IO.Path.GetDirectoryName(Path) ?? "";
 
+    /// <summary>Remote host metadata when this Markdown document was opened from a paired host or SSH machine.</summary>
+    public RemoteCopy? RemoteCopy => Context.Remote;
+
+    /// <summary>The remote folder containing this Markdown file, when opened cross-machine.</summary>
+    public string? RemoteFolderPath =>
+        Context.Remote is { } remote
+            ? Octopus.Core.Common.RemoteMarkdownImageUri.ParentDirectoryOf(remote.RemotePath) ?? Context.ProjectRoot
+            : null;
+
     /// <summary>The view reads the rich text editor's current Markdown through this (set by the view).</summary>
     public Func<string>? ReadEditor { get; set; }
 
@@ -291,7 +300,12 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
     private void FeedViews()
     {
         if (_applying) return;
-        if (ShowPreview) PreviewText = SourceText;
+        if (ShowPreview)
+        {
+            PreviewText = Context.Remote is { MachineId: { Length: > 0 } machineId }
+                ? Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(SourceText, machineId, RemoteFolderPath)
+                : SourceText;
+        }
         if (ShowSource && !_sourceDirty)
         {
             if (!string.Equals(SourceViewText, SourceText, StringComparison.Ordinal))

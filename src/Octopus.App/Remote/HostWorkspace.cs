@@ -265,6 +265,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                     Protocol = ParseTunnelProtocol(tp.Protocol),
                     AuthEnvPreference = tp.AuthEnvPreference,
                     IsolateConfigDir = tp.IsolateConfigDir,
+                    EnableAutoModeServer = tp.EnableAutoModeServer,
                     Models =
                     [
                         .. tp.Models.Select(m => new ManagedModelSpec

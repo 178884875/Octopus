@@ -8,6 +8,8 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Octopus.App.Localization;
+using Octopus.App.Services;
+using Octopus.Core.Common;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Rendering;
 using TKCode.Arc;
@@ -45,8 +47,17 @@ public partial class AgentTimelineView : UserControl
     public static readonly StyledProperty<string?> WorkingDirectoryProperty =
         AvaloniaProperty.Register<AgentTimelineView, string?>(nameof(WorkingDirectory));
 
+    public static readonly StyledProperty<string?> RemoteHostIdProperty =
+        AvaloniaProperty.Register<AgentTimelineView, string?>(nameof(RemoteHostId));
+
     public static readonly StyledProperty<ICommand?> OpenPlanPreviewCommandProperty =
         AvaloniaProperty.Register<AgentTimelineView, ICommand?>(nameof(OpenPlanPreviewCommand));
+
+    static AgentTimelineView()
+    {
+        WorkingDirectoryProperty.Changed.AddClassHandler<AgentTimelineView>((v, _) => v.SyncMarkdownImageBase());
+        RemoteHostIdProperty.Changed.AddClassHandler<AgentTimelineView>((v, _) => v.SyncMarkdownImageBase());
+    }
 
     private ScrollArea? _timelineScroller;
     private TopLevel? _topLevel;
@@ -59,7 +70,7 @@ public partial class AgentTimelineView : UserControl
     {
         InitializeComponent();
         TimelineList.TemplateApplied += OnTimelineTemplateApplied;
-        MarkdownServices.SetServices(this, AgentMarkdownLinks.Services);
+        MarkdownServices.SetServices(this, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnMarkdownLinkClicked);
     }
 
@@ -103,6 +114,34 @@ public partial class AgentTimelineView : UserControl
     {
         get => GetValue(WorkingDirectoryProperty);
         set => SetValue(WorkingDirectoryProperty, value);
+    }
+
+    public string? RemoteHostId
+    {
+        get => GetValue(RemoteHostIdProperty);
+        set => SetValue(RemoteHostIdProperty, value);
+    }
+
+    private void SyncMarkdownImageBase()
+    {
+        var cache = MarkdownImageCacheService.TryCurrent;
+        if (cache is not null) MarkdownServices.SetServices(this, cache.AgentServices);
+
+        if (!string.IsNullOrWhiteSpace(RemoteHostId))
+        {
+            cache?.RegisterRemoteHost(RemoteHostId);
+            MarkdownServices.SetImageBaseUri(this, RemoteMarkdownImageUri.BuildBaseUri(RemoteHostId, WorkingDirectory));
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(WorkingDirectory))
+        {
+            cache?.AllowLocalRoot(WorkingDirectory);
+            MarkdownServices.SetImageBaseUri(this, WorkingDirectory);
+        }
+        else
+        {
+            MarkdownServices.SetImageBaseUri(this, null);
+        }
     }
 
     public ICommand? OpenPlanPreviewCommand

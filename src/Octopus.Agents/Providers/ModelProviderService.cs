@@ -453,6 +453,7 @@ public sealed class ModelProviderService : IModelProviderService
         Enabled = p.Enabled,
         IsolateConfigDir = p.IsolateConfigDir,
         AllowRemoteTunnel = p.AllowRemoteTunnel,
+        EnableAutoModeServer = p.EnableAutoModeServer,
         CreatedAt = p.CreatedAt,
         ModelsSyncedAt = p.ModelsSyncedAt,
         Models = p.Models.Select(m => new ManagedModelSpec

@@ -19,8 +19,20 @@ public sealed class AppSettingsModel
     public WorkspaceSettings Workspaces { get; set; } = new();
     public WorkspaceCleanupSettings WorkspaceCleanup { get; set; } = new();
     public ExperimentalSettings Experiments { get; set; } = new();
+    public CacheSettings Cache { get; set; } = new();
     public StarPromptSettings StarPrompt { get; set; } = new();
     public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
+}
+
+/// <summary>Disk cache preferences for Markdown and cross-machine remote images.</summary>
+public sealed class CacheSettings
+{
+    public const int DefaultImageCacheMaxMb = 512;
+    public const int MinImageCacheMaxMb = 64;
+    public const int MaxImageCacheMaxMb = 2048;
+
+    /// <summary>Maximum disk cache size (in MiB) for Markdown and remote host images.</summary>
+    public int ImageCacheMaxMb { get; set; } = DefaultImageCacheMaxMb;
 }
 
 /// <summary>Local-only frequency-control state for the non-intrusive CoWork binding reminder pill.</summary>

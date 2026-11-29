@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:settings="using:Octopus.App.Settings"
              xmlns:general="using:Octopus.App.Settings.General"
@@ -44,6 +45,50 @@
                             ItemsSource="{Binding CloseActions}"
                             SelectedValue="{Binding CloseAction, Mode=TwoWay}"
                             IsEnabled="{Binding TrayEnabled}" />
+            </arc:SettingsRow>
+        </arc:SettingsGroup>
+
+        <arc:SettingsGroup Appearance="Plain" Header="{l:AppLangResource SettingsCacheGroup}">
+            <arc:SettingsRow Header="{l:AppLangResource SettingsCacheUsage}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsCacheUsageHint}">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                        <TextBlock x:Name="CacheUsageSummaryText"
+                                   Text="{Binding CacheUsageSummary}"
+                                   Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                   HorizontalAlignment="Right" />
+                        <TextBlock x:Name="CacheUsageDetailText"
+                                   Text="{Binding CacheUsageDetail}"
+                                   FontSize="11"
+                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                   HorizontalAlignment="Right"
+                                   IsVisible="{Binding HasCacheDetail}" />
+                    </StackPanel>
+                    <arc:Button x:Name="RefreshCacheButton"
+                                Size="Small"
+                                Variant="Ghost"
+                                Command="{Binding RefreshCacheUsageCommand}"
+                                IsEnabled="{Binding !IsLoadingCacheUsage}"
+                                AutomationProperties.Name="{l:AppLangResource SettingsCacheRefresh}">
+                        <lucide:LucideIcon Kind="RefreshCw" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="ClearCacheButton"
+                                Size="Small"
+                                Variant="Secondary"
+                                Content="{Binding ClearCacheButtonText}"
+                                Command="{Binding ClearCacheCommand}"
+                                IsEnabled="{Binding CanClearCache}" />
+                </StackPanel>
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsCacheLimit}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsCacheLimitHint}">
+                <arc:Select x:Name="CacheLimitSelect"
+                            AutoScrollToSelectedItem="False"
+                            Size="Small"
+                            Width="160"
+                            AutomationProperties.Name="{l:AppLangResource SettingsCacheLimit}"
+                            ItemsSource="{Binding CacheLimits}"
+                            SelectedValue="{Binding ImageCacheMaxMb, Mode=TwoWay}" />
             </arc:SettingsRow>
         </arc:SettingsGroup>
     </StackPanel>

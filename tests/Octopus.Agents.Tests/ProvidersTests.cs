@@ -133,6 +133,47 @@ public sealed class ProvidersTests : IDisposable
         Assert.True(result.Environment.TryGetValue("CLAUDE_CONFIG_DIR", out var isolatedDir));
         Assert.True(Directory.Exists(isolatedDir));
         Assert.StartsWith(_tempDir, isolatedDir);
+        Assert.Equal("0", result.Environment[ProviderMaterializer.ClaudeAutoModeServerEnvName]);
+    }
+
+    [Fact]
+    public void Materialize_claude_auto_mode_server_defaults_disabled_and_can_be_enabled_per_provider()
+    {
+        var claude = _catalog.Find("claude")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "custom-anthropic",
+            Name = "Custom Anthropic",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gateway.example",
+            EnableAutoModeServer = true,
+        };
+
+        var enabledResult = _materializer.Materialize(claude, provider, "sk-test");
+        Assert.False(enabledResult.Environment.ContainsKey(ProviderMaterializer.ClaudeAutoModeServerEnvName));
+        Assert.DoesNotContain(ProviderMaterializer.ClaudeAutoModeServerEnvName, ProviderMaterializer.BuildPreviewText(provider));
+
+        provider.EnableAutoModeServer = false;
+        var disabledResult = _materializer.Materialize(claude, provider, "sk-test");
+        Assert.Equal("0", disabledResult.Environment[ProviderMaterializer.ClaudeAutoModeServerEnvName]);
+        Assert.Contains($"{ProviderMaterializer.ClaudeAutoModeServerEnvName}=\"0\"", ProviderMaterializer.BuildPreviewText(provider));
+
+        var tunnelDefault = _materializer.MaterializeTunnel(claude, new RemoteTunnelProviderSpec
+        {
+            GrantToken = "grant_12345678",
+            DisplayName = "Remote GW",
+            Protocol = ProviderProtocol.Anthropic,
+        }, "http://127.0.0.1:49602/t/grant_12345678");
+        Assert.Equal("0", tunnelDefault.Environment[ProviderMaterializer.ClaudeAutoModeServerEnvName]);
+
+        var tunnelEnabled = _materializer.MaterializeTunnel(claude, new RemoteTunnelProviderSpec
+        {
+            GrantToken = "grant_87654321",
+            DisplayName = "Remote GW",
+            Protocol = ProviderProtocol.Anthropic,
+            EnableAutoModeServer = true,
+        }, "http://127.0.0.1:49602/t/grant_87654321");
+        Assert.False(tunnelEnabled.Environment.ContainsKey(ProviderMaterializer.ClaudeAutoModeServerEnvName));
     }
 
     [Fact]

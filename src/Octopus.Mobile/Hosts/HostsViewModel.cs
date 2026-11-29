@@ -159,6 +159,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string CrashNoticeSubtitle { get; private set; } = "";
     [ObservableProperty] public partial bool IsCloudBusy { get; private set; }
     [ObservableProperty] public partial string? CloudErrorText { get; private set; }
+    [ObservableProperty] public partial bool IsCloudCoWorkRequired { get; private set; }
 
     public bool IsCloudEnabled => IsSignedIn && _workspace.IsCloudEnabled;
     public MobileCloudMachine? CloudMachine => IsCloudEnabled ? _workspace.CloudMachine : null;
@@ -210,7 +211,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         : "";
 
     partial void OnIsCloudBusyChanged(bool value) => NotifyCloudDerived();
-    partial void OnCloudErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasCloudError));
+    partial void OnCloudErrorTextChanged(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) IsCloudCoWorkRequired = false;
+        OnPropertyChanged(nameof(HasCloudError));
+    }
 
     private void OnCloudChanged() => NotifyCloudDerived();
 
@@ -299,6 +304,17 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             var raw = ActiveServerUrl.Trim();
             if (!raw.Contains("://", StringComparison.Ordinal)) raw = "https://" + raw;
             return Uri.TryCreate(raw.TrimEnd('/') + "/account", UriKind.Absolute, out var uri) ? uri : null;
+        }
+    }
+
+    public Uri? CoWorkBindUri
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ActiveServerUrl)) return null;
+            var raw = ActiveServerUrl.Trim();
+            if (!raw.Contains("://", StringComparison.Ordinal)) raw = "https://" + raw;
+            return Uri.TryCreate(raw.TrimEnd('/') + "/account?view=settings", UriKind.Absolute, out var uri) ? uri : null;
         }
     }
 
@@ -424,7 +440,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
-            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+            SetCloudError(e);
         }
         finally
         {
@@ -448,7 +464,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
-            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+            SetCloudError(e);
         }
         finally
         {
@@ -468,7 +484,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
-            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+            SetCloudError(e);
         }
         finally
         {
@@ -503,7 +519,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
-            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+            SetCloudError(e);
         }
         finally
         {
@@ -525,7 +541,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
-            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+            SetCloudError(e);
         }
         finally
         {
@@ -555,12 +571,27 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
-            CloudErrorText = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+            SetCloudError(e);
         }
         finally
         {
             IsCloudBusy = false;
         }
+    }
+
+    private void SetCloudError(Exception e)
+    {
+        var coworkRequired = e.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase);
+        IsCloudCoWorkRequired = coworkRequired;
+        CloudErrorText = coworkRequired
+            ? MobileLangResources.Get(MobileLangResourceKind.CloudCoWorkRequired)
+            : MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+    }
+
+    [RelayCommand]
+    private void OpenCoWorkBindPage()
+    {
+        if (CoWorkBindUri is { } uri) _openBrowser(uri);
     }
 
     public void SelectActiveWorkspaceHost(RemoteHost host)

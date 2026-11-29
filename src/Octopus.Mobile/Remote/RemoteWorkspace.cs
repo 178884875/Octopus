@@ -20,7 +20,7 @@ namespace Octopus.Mobile.Remote;
 /// the addresses it was reached at before, else through the relay when signed in) and says its projects, items and
 /// what they are doing. Everything the pages bind to changes on the UI thread; the network happens elsewhere.
 /// </summary>
-internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
+internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdownServicesProvider, IDisposable
 {
     /// <summary>How long a computer named by its address has to answer before it counts as out of reach.</summary>
     private static readonly TimeSpan ReachLimit = TimeSpan.FromSeconds(15);
@@ -31,6 +31,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
     private readonly RemoteHostConnections _connections;
     private readonly MobileSettings _settings;
     private readonly MobileProjectIconCache _iconCache;
+    private readonly MobileMarkdownImagePipeline _markdownImages;
     private readonly MobileCoWorkService? _cowork;
     // In-flight icon downloads keyed by "{hostId}\0{projectId}\0{imageKey}" so rapid workspace reloads never double-fetch.
     private readonly HashSet<string> _loadingIcons = new(StringComparer.Ordinal);
@@ -66,9 +67,11 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         RemoteHostConnections connections,
         MobileSettings settings,
         MobileProjectIconCache? iconCache = null,
-        MobileCoWorkService? cowork = null)
+        MobileCoWorkService? cowork = null,
+        string? markdownImageCacheDirectory = null)
     {
         (_session, _connections, _settings, _iconCache, _cowork) = (session, connections, settings, iconCache ?? new MobileProjectIconCache(null), cowork);
+        _markdownImages = new MobileMarkdownImagePipeline(this, markdownImageCacheDirectory);
         connections.StateChanged += OnStateChanged;
         connections.CloudHostWaking += OnCloudHostWaking;
         connections.WorkspaceChanged += OnWorkspaceChanged;
@@ -76,6 +79,8 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         session.Changed += OnAccountChanged;
         settings.LocalOnlyChanged += OnModeChanged;
     }
+
+    public MobileMarkdownImagePipeline MarkdownImages => _markdownImages;
 
     public ObservableCollection<RemoteHost> Hosts { get; } = [];
     public ObservableCollection<AccountDevice> OtherDevices { get; } = [];
@@ -737,6 +742,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IDisposable
         _settings.LocalOnlyChanged -= OnModeChanged;
         // GUI conversations (RemoteWorkspace.Conversations.cs).
         DisposeConversations();
+        _markdownImages.Dispose();
     }
 
     // The same pairing as the desktop's "add a host": to an address the person typed (then both sides show a number),

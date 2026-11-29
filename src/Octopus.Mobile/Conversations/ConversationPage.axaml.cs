@@ -1,12 +1,16 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
 using TKCode.Arc.Mobile;
+using Page = TKCode.Arc.Mobile.Page;
 
 namespace Octopus.Mobile.Conversations;
 
@@ -41,6 +45,7 @@ public partial class ConversationPage : Page, IClosablePage
         TimelineScroll.AddHandler(PointerPressedEvent, OnTimelinePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         TimelineScroll.AddHandler(PointerReleasedEvent, OnTimelinePointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         TimelineScroll.AddHandler(PointerCaptureLostEvent, OnTimelinePointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
+        _ = new LongPress(TimelineScroll, OnTimelineLongPress);
         PromptField.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         PromptField.GotFocus += OnPromptGotFocus;
         HoldToTalkBar.PointerPressed += OnHoldPressed;
@@ -128,6 +133,63 @@ public partial class ConversationPage : Page, IClosablePage
     private void OnTimelinePointerReleased(object? sender, PointerReleasedEventArgs e) => _pointerPressedInTimeline = false;
 
     private void OnTimelinePointerCaptureLost(object? sender, PointerCaptureLostEventArgs e) => _pointerPressedInTimeline = false;
+
+    private bool OnTimelineLongPress(StyledElement pressed)
+    {
+        var text = ExtractCopyableText(pressed);
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        _ = CopyTextAsync(text);
+        return true;
+    }
+
+    private string? ExtractCopyableText(StyledElement pressed)
+    {
+        for (var element = pressed; element is not null && !ReferenceEquals(element, TimelineScroll); element = element.Parent)
+        {
+            switch (element.DataContext)
+            {
+                case ConversationMarkdownSegment segment when !string.IsNullOrWhiteSpace(segment.Text):
+                    return segment.Text;
+                case ConversationNoticeSegment notice when !string.IsNullOrWhiteSpace(notice.Text):
+                    return notice.Text;
+                case ConversationUserEntry user when !string.IsNullOrWhiteSpace(user.DisplayText):
+                    return user.DisplayText;
+                case ConversationAssistantEntry assistant:
+                {
+                    if (assistant.UsesInterleavedSegments)
+                    {
+                        var parts = assistant.Segments
+                            .OfType<ConversationMarkdownSegment>()
+                            .Select(s => s.Text)
+                            .Where(t => !string.IsNullOrWhiteSpace(t))
+                            .ToList();
+                        if (parts.Count > 0) return string.Join("\n\n", parts);
+                    }
+                    if (!string.IsNullOrWhiteSpace(assistant.Text)) return assistant.Text;
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private async Task CopyTextAsync(string text)
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(text);
+                CopyToast.Show(MobileLangResources.Get(MobileLangResourceKind.DiagnosticsCopiedShort));
+                return;
+            }
+        }
+        catch
+        {
+            // Clipboard may be unavailable on headless or restricted environments.
+        }
+        CopyToast.Show(MobileLangResources.Get(MobileLangResourceKind.DiagnosticsCopyUnavailable));
+    }
 
     private void OnTimelineChanged()
     {

@@ -16,6 +16,7 @@ public sealed class ProviderMaterializer
     public const string ProviderKeyEnvName = "OCTOPUS_PROVIDER_KEY";
     public const string OpenCodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT";
     public const string OpenCodeProviderId = "octopus";
+    public const string ClaudeAutoModeServerEnvName = "CLAUDE_CODE_AUTO_MODE_SERVER";
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private readonly IAppPaths _paths;
@@ -69,6 +70,7 @@ public sealed class ProviderMaterializer
             BaseUrl = loopbackBaseUrl,
             AuthEnvPreference = spec.AuthEnvPreference,
             IsolateConfigDir = spec.IsolateConfigDir,
+            EnableAutoModeServer = spec.EnableAutoModeServer,
             Models = spec.Models,
         };
         var fakeKey = "oct-tunnel-" + spec.GrantToken;
@@ -167,6 +169,12 @@ public sealed class ProviderMaterializer
                 SyncClaudeNonSecretFiles(isolatedDir);
             }
             env[cap.IsolateConfigDirEnv] = isolatedDir;
+        }
+
+        // Disable Claude Code server-side Auto Mode classifier by default for managed providers unless explicitly opted in.
+        if (string.Equals(definition.Id, "claude", StringComparison.OrdinalIgnoreCase) && !provider.EnableAutoModeServer)
+        {
+            env[ClaudeAutoModeServerEnvName] = "0";
         }
 
         // Never unset keys we explicitly injected.
@@ -349,6 +357,7 @@ public sealed class ProviderMaterializer
             if (provider.IsolateConfigDir) sb.AppendLine($"CLAUDE_CONFIG_DIR=\"<DataDirectory>/provider-homes/claude/{provider.Id}\"");
             sb.AppendLine($"ANTHROPIC_BASE_URL=\"{baseUrl}\"");
             sb.AppendLine($"{keyVar}=\"<injected from ISecretStore at launch>\"");
+            if (!provider.EnableAutoModeServer) sb.AppendLine($"{ClaudeAutoModeServerEnvName}=\"0\"");
             if (!string.IsNullOrEmpty(flagship)) sb.AppendLine($"ANTHROPIC_DEFAULT_OPUS_MODEL=\"{flagship}\"");
             if (!string.IsNullOrEmpty(balanced)) sb.AppendLine($"ANTHROPIC_DEFAULT_SONNET_MODEL=\"{balanced}\"");
             if (!string.IsNullOrEmpty(fast)) sb.AppendLine($"ANTHROPIC_DEFAULT_HAIKU_MODEL=\"{fast}\"");

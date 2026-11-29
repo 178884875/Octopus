@@ -15,6 +15,7 @@ public sealed class LlmTunnelProviderMessage
     public string Protocol { get; set; } = "anthropic";
     public string? AuthEnvPreference { get; set; }
     public bool IsolateConfigDir { get; set; } = true;
+    public bool EnableAutoModeServer { get; set; }
     public List<LlmTunnelModelMessage> Models { get; set; } = [];
 
     /// <summary>Runtime-only loopback base URL filled by the host connection before invoking <c>IHostWorkspace.CreateItemAsync</c>.</summary>

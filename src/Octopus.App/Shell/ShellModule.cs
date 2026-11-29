@@ -50,6 +50,7 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.Remote.RemoteClientRuntime>();
         services.AddSingleton<Octopus.App.Remote.RemoteProjects>();
         services.AddSingleton<Octopus.App.Remote.RemoteProjectAccess>();
+        services.AddSingleton<MarkdownImageCacheService>();
         services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();

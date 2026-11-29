@@ -970,6 +970,7 @@
                                         <DataTemplate DataType="ws:ConversationMarkdownSegment">
                                             <common:MobileMarkdownView Markdown="{Binding Text}"
                                                                        IsStreaming="{Binding IsStreaming}"
+                                                                       ImageContext="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).MarkdownImageContext}"
                                                                        LinkTargetCommand="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}"
                                                                        IsVisible="{Binding HasText}" />
                                         </DataTemplate>
@@ -1077,6 +1078,7 @@
                                 <common:MobileMarkdownView Name="AssistantMarkdown"
                                                            Markdown="{Binding Text}"
                                                            IsStreaming="{Binding IsStreaming}"
+                                                           ImageContext="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).MarkdownImageContext}"
                                                            LinkTargetCommand="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}"
                                                            IsVisible="{Binding ShowLegacyText}" />
 
@@ -1877,6 +1879,7 @@
             </Grid>
             <arcm:ActionSheet Name="OptionSheet" CancelText="{l:MobileLangResource Cancel}" />
             <common:SessionWorkspaceOverlay Name="WorkspaceOverlay" DataContext="{Binding WorkspaceMenu}" />
+            <arcm:Toast Name="CopyToast" />
         </Panel>
     </arcm:Page.Overlay>
 </arcm:Page>

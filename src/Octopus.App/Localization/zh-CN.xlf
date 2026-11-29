@@ -1799,6 +1799,8 @@
     <unit id="ProvidersApiKeySavedHint"><segment><source>Stored securely in OS Keychain</source><target state="translated">已加密存入系统密钥库</target></segment></unit>
     <unit id="ProvidersIsolateDirLabel"><segment><source>Isolate agent config dir (avoid OAuth conflict)</source><target state="translated">隔离智能体配置目录（避免与官方 OAuth 冲突）</target></segment></unit>
     <unit id="ProvidersAllowRemoteTunnelLabel"><segment><source>Allow encrypted tunnel sharing to remote hosts</source><target state="translated">允许经加密隧道共享给远程控制的主机（远程零密钥）</target></segment></unit>
+    <unit id="ProvidersAutoModeServerLabel"><segment><source>Enable Claude Code server-side Auto Mode classifier</source><target state="translated">启用 Claude Code 服务端 Auto 模式分类器</target></segment></unit>
+    <unit id="ProvidersAutoModeServerHint"><segment><source>Disabled by default (sets CLAUDE_CODE_AUTO_MODE_SERVER=0) to avoid incompatible gateway warnings. Enable only if this provider supports Anthropic safeguards pass-through.</source><target state="translated">默认禁用（注入 CLAUDE_CODE_AUTO_MODE_SERVER=0），避免自定义网关触发兼容性警告；仅当该提供商支持 Anthropic safeguards 透传时开启。</target></segment></unit>
     <unit id="ProvidersModelsHeading"><segment><source>Managed Models</source><target state="translated">托管模型目录</target></segment></unit>
     <unit id="ProvidersFetchModels"><segment><source>Fetch /models</source><target state="translated">拉取 /models</target></segment></unit>
     <unit id="ProvidersAddModel"><segment><source>Add Model</source><target state="translated">添加模型</target></segment></unit>
@@ -1891,5 +1893,17 @@
     <unit id="ProvidersWizardPreviewHeading"><segment><source>Live Materialization Preview</source><target state="translated">物化环境实时预览</target></segment></unit>
     <unit id="ProvidersWizardSaveAndEnable"><segment><source>Save &amp; Enable</source><target state="translated">完成并保存</target></segment></unit>
     <unit id="ProvidersWizardPreviousStep"><segment><source>Previous</source><target state="translated">上一步</target></segment></unit>
+    <unit id="SettingsCacheGroup"><segment><source>Storage &amp; Cache</source><target state="translated">存储与缓存</target></segment></unit>
+    <unit id="SettingsCacheUsage"><segment><source>Cache usage</source><target state="translated">缓存用量</target></segment></unit>
+    <unit id="SettingsCacheUsageHint"><segment><source>Local disk and memory cache for Markdown images and cross-machine remote files to avoid repeated transfers.</source><target state="translated">用于缓存 Markdown 图片和跨机器访问的远程文件，减少重复拉取并支持离线回退。</target></segment></unit>
+    <unit id="SettingsCacheUsageSummary"><segment><source>{0} used / {1} limit</source><target state="translated">已用 {0} / 上限 {1}</target></segment></unit>
+    <unit id="SettingsCacheUsageDetail"><segment><source>Images {0} · Remote files {1} · Memory {2}</source><target state="translated">图片 {0} · 远程文件 {1} · 内存 {2}</target></segment></unit>
+    <unit id="SettingsCacheUsageLoading"><segment><source>Calculating…</source><target state="translated">正在统计…</target></segment></unit>
+    <unit id="SettingsCacheLimit"><segment><source>Image cache limit</source><target state="translated">图片缓存上限</target></segment></unit>
+    <unit id="SettingsCacheLimitHint"><segment><source>Maximum disk space for cached Markdown and cross-machine images. Older entries are evicted automatically (LRU).</source><target state="translated">Markdown 与跨机器图片的磁盘缓存上限，超出后按最近使用时间自动清理。</target></segment></unit>
+    <unit id="SettingsCacheRefresh"><segment><source>Refresh cache usage</source><target state="translated">刷新缓存用量</target></segment></unit>
+    <unit id="SettingsCacheClear"><segment><source>Clear cache</source><target state="translated">清空缓存</target></segment></unit>
+    <unit id="SettingsCacheClearing"><segment><source>Clearing…</source><target state="translated">清空中…</target></segment></unit>
+    <unit id="SettingsCacheCleared"><segment><source>Cache cleared</source><target state="translated">已清空缓存</target></segment></unit>
   </file>
 </xliff>

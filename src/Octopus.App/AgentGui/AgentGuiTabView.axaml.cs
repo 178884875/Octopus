@@ -5,6 +5,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Terminal.Avalonia;
 using StreamMark.Avalonia.Extensions;
@@ -28,7 +29,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
         TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
-        MarkdownServices.SetServices(PlanPreviewModal, AgentMarkdownLinks.Services);
+        MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         PlanPreviewModal.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPlanModalMarkdownLinkClicked);
 
         DragDrop.SetAllowDrop(this, true);
@@ -115,6 +116,13 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         _model = DataContext as AgentGuiTabViewModel;
         if (_model is not null)
         {
+            var cache = MarkdownImageCacheService.TryCurrent;
+            if (cache is not null)
+            {
+                MarkdownServices.SetServices(PlanPreviewModal, cache.AgentServices);
+                cache.AllowLocalRoot(_model.WorkingDirectory);
+            }
+            MarkdownServices.SetImageBaseUri(PlanPreviewModal, _model.WorkingDirectory);
             _model.ScrollToBottomRequested += OnScrollToBottom;
             _model.FocusComposerRequested += OnFocusComposerRequested;
             TryStartIfVisible();

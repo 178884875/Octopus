@@ -35,7 +35,7 @@ public partial class ProvidersPageView : UserControl
     {
         var width = e.NewSize.Width;
         if (width <= 0) return;
-        ProviderCardColumns = width < 600 ? 1 : 2;
+        ProviderCardColumns = width < 760 ? 1 : 2;
         GalleryColumns = width < 520 ? 1 : width < 820 ? 2 : 3;
     }
 

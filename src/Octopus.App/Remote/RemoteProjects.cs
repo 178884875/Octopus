@@ -214,6 +214,7 @@ public sealed class RemoteProjects : IDisposable
                     Protocol = ProviderProtocolNames.ToConfigName(provider.Protocol),
                     AuthEnvPreference = provider.AuthEnvPreference,
                     IsolateConfigDir = provider.IsolateConfigDir,
+                    EnableAutoModeServer = provider.EnableAutoModeServer,
                     Models =
                     [
                         .. provider.Models.Where(m => m.Enabled).Select(m => new LlmTunnelModelMessage
