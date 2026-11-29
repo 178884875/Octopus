@@ -106,6 +106,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool EnableInlineImages { get; set; } = true;
     [ObservableProperty] public partial int InlineImageMaxMemoryMb { get; set; } = 32;
     [ObservableProperty] public partial int InlineImageMaxSingleMb { get; set; } = 8;
+    [ObservableProperty] public partial bool EnableShellIntegration { get; set; } = true;
     /// <summary>Set when the command could not be built (for example the agent is unknown).</summary>
     [ObservableProperty] public partial string? Error { get; set; }
 
@@ -160,5 +161,6 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         EnableInlineImages = terminal.EnableInlineImages;
         InlineImageMaxMemoryMb = terminal.InlineImageMaxMemoryMb;
         InlineImageMaxSingleMb = terminal.InlineImageMaxSingleMb;
+        EnableShellIntegration = terminal.EnableShellIntegration;
     }
 }

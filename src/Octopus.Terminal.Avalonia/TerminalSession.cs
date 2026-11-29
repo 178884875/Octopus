@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Avalonia.Threading;
 using Octopus.Core.Terminals;
+using Octopus.Terminal.Avalonia.CommandBlocks;
 using Octopus.Terminal.Avalonia.InlineImages;
 using TKCode.Terminal.Core;
 
@@ -140,7 +141,9 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private readonly List<ITerminalTap> _taps = [];
     private readonly TerminalInlineImageStore _inlineImages = new();
     private readonly TerminalInlineImageParser _inlineImageParser;
+    private readonly TerminalCommandBlockStore _commandBlocks = new();
     private volatile bool _enableInlineImages = true;
+    private volatile bool _enableShellIntegration = true;
     private TerminalHistoryRing? _history;
     // The place in the output a tap is told: every byte takes one position, a resize or a reset takes one too.
     private ulong _head;
@@ -223,6 +226,92 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     /// <summary>Inline images (Kitty graphics and iTerm2 OSC 1337) attached to this terminal session.</summary>
     public TerminalInlineImageStore InlineImages => _inlineImages;
+
+    /// <summary>OSC 133 / 633 command blocks tracked for this session (empty when shell integration is unused).</summary>
+    public TerminalCommandBlockStore CommandBlocks => _commandBlocks;
+
+    /// <summary>When false, command block decorations and navigation are disabled.</summary>
+    public bool EnableShellIntegration
+    {
+        get => _enableShellIntegration;
+        set
+        {
+            if (_enableShellIntegration == value) return;
+            _enableShellIntegration = value;
+            RequestFlush();
+        }
+    }
+
+    public string? ReadBlockOutput(long blockId)
+    {
+        var block = _commandBlocks.FindById(blockId);
+        if (block is null) return null;
+        return Read(core =>
+        {
+            var records = core.Commands.Records;
+            if (records.Count > 0)
+            {
+                // Match by command line or most recent matching record index.
+                for (var i = records.Count - 1; i >= 0; i--)
+                {
+                    var rec = records[i];
+                    if ((!string.IsNullOrWhiteSpace(block.CommandLine) && string.Equals(rec.CommandLine, block.CommandLine, StringComparison.Ordinal))
+                        || (rec.ExitCode == block.ExitCode && rec.State == block.State))
+                    {
+                        var text = core.Commands.ReadOutput(rec);
+                        if (!string.IsNullOrEmpty(text)) return text;
+                    }
+                }
+            }
+            return null;
+        });
+    }
+
+    public bool RerunBlock(long blockId)
+    {
+        var block = _commandBlocks.FindById(blockId);
+        if (block is null || string.IsNullOrWhiteSpace(block.CommandLine) || IsMirror) return false;
+        Send(System.Text.Encoding.UTF8.GetBytes(block.CommandLine + "\r"));
+        return true;
+    }
+
+    public bool JumpToPreviousFailedCommand()
+    {
+        if (!_enableShellIntegration || !_commandBlocks.HasBlocks) return false;
+        var topRow = Read(c => c.CaptureFrame(force: true)?.Scrollbar.Offset ?? 0);
+        var failed = _commandBlocks.FindPreviousFailedBlock(topRow);
+        if (failed is null) return false;
+        Use(c => c.ScrollViewport(ViewportScroll.ToRow(failed.PromptRow)));
+        return true;
+    }
+
+    public bool JumpToPreviousPrompt()
+    {
+        if (!_enableShellIntegration || !_commandBlocks.HasBlocks) return false;
+        var topRow = Read(c => c.CaptureFrame(force: true)?.Scrollbar.Offset ?? 0);
+        var prev = _commandBlocks.FindPreviousBlock(topRow);
+        if (prev is not null)
+        {
+            Use(c => c.ScrollViewport(ViewportScroll.ToRow(prev.PromptRow)));
+            return true;
+        }
+        Use(c => c.ScrollViewport(ViewportScroll.Prompts(-1)));
+        return true;
+    }
+
+    public bool JumpToNextPrompt()
+    {
+        if (!_enableShellIntegration || !_commandBlocks.HasBlocks) return false;
+        var topRow = Read(c => c.CaptureFrame(force: true)?.Scrollbar.Offset ?? 0);
+        var next = _commandBlocks.FindNextBlock(topRow);
+        if (next is not null)
+        {
+            Use(c => c.ScrollViewport(ViewportScroll.ToRow(next.PromptRow)));
+            return true;
+        }
+        Use(c => c.ScrollViewport(ViewportScroll.Prompts(1)));
+        return true;
+    }
 
     /// <summary>When false, incoming terminal output skips inline image scanning (zero overhead).</summary>
     public bool EnableInlineImages
@@ -1280,6 +1369,11 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                     if (!chunk.IsEmpty && _core is not null)
                     {
                         _core.Write(chunk.Span);
+                        if (_commandBlocks.HasBlocks)
+                        {
+                            var (absRow, _) = GetCurrentCursorAnchorLocked();
+                            _commandBlocks.UpdateActiveEndRow(absRow);
+                        }
                         if (_enableInlineImages)
                         {
                             _inlineImageParser.Feed(chunk.Span);
@@ -1468,4 +1562,24 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     }
 
     void ITerminalEffects.Bell() => Dispatcher.UIThread.Post(() => Bell?.Invoke());
+
+    void ITerminalEffects.SemanticPrompt(in SemanticPromptEvent e)
+    {
+        var (absRow, _) = GetCurrentCursorAnchorLocked();
+        var cmdLine = _core?.Commands.Current?.CommandLine;
+        _commandBlocks.OnSemanticPrompt(in e, absRow, cmdLine);
+    }
+
+    void ITerminalEffects.UnknownOsc(ReadOnlySpan<byte> payload, bool truncated)
+    {
+        if (truncated) return;
+        var (absRow, _) = GetCurrentCursorAnchorLocked();
+        _commandBlocks.OnUnknownOsc(payload, absRow);
+    }
+
+    void ITerminalEffects.FullReset()
+    {
+        _commandBlocks.Clear();
+        _inlineImages.Clear();
+    }
 }

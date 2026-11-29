@@ -11,7 +11,10 @@ public enum TerminalShortcut
     Clear,
     SelectAll,
     Find,
-    FocusRecovery
+    FocusRecovery,
+    PreviousPrompt,
+    NextPrompt,
+    PreviousFailedCommand
 }
 
 /// <summary>Maps key presses to application shortcuts. Everything not matched goes to the running program.</summary>

@@ -4,10 +4,37 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.Core.Agents;
+using Octopus.Core.Mcp;
 using TKCode.Arc;
 
 namespace Octopus.App.Settings.Agents;
+
+public sealed partial class AgentMcpAssignmentRow : ObservableObject
+{
+    private readonly Action<string, bool> _onToggle;
+    private readonly bool _ready;
+
+    public AgentMcpAssignmentRow(string serverId, string name, bool isAssigned, Action<string, bool> onToggle)
+    {
+        ServerId = serverId;
+        Name = name;
+        _onToggle = onToggle;
+        IsAssigned = isAssigned;
+        _ready = true;
+    }
+
+    public string ServerId { get; }
+    public string Name { get; }
+
+    [ObservableProperty] public partial bool IsAssigned { get; set; }
+
+    partial void OnIsAssignedChanged(bool value)
+    {
+        if (_ready) _onToggle(ServerId, value);
+    }
+}
 
 /// <summary>
 /// One installed agent in the list: the collapsed header (name, version, command preview, switches) and the details,
@@ -44,6 +71,7 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
             : null;
         Fields = AgentFieldFactory.Create(this);
         RebuildBackendOptions();
+        RebuildMcpAssignments();
         Refresh();
         services.Settings.Changed += OnSettingsChanged;
         services.Providers?.Changed += OnProvidersChanged;
@@ -103,6 +131,62 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenProvidersSettings() => _services.Navigator?.OpenSettings("providers");
+
+    public ObservableCollection<AgentMcpAssignmentRow> McpAssignments { get; } = [];
+    public bool HasMcpServers => McpAssignments.Count > 0;
+    public string McpSectionLabel => PluginText.Get("MCP 服务", "MCP Servers");
+    public string ManageMcpLabel => PluginText.Get("管理 MCP", "Manage MCP");
+    public string EmptyMcpText => PluginText.Get("尚未注册自定义 MCP 服务", "No custom MCP servers configured");
+
+    [RelayCommand]
+    private void OpenMcpSettings() => _services.Navigator?.OpenSettings("mcp");
+
+    private void RebuildMcpAssignments()
+    {
+        McpAssignments.Clear();
+        foreach (var server in _services.Settings.Current.Agents.McpServers)
+        {
+            if (!server.Enabled || string.IsNullOrWhiteSpace(server.Name)) continue;
+            McpAssignments.Add(new AgentMcpAssignmentRow(
+                server.Id,
+                server.Name,
+                server.IsAssignedToAgent(Definition.Id),
+                ToggleMcpAssignment));
+        }
+        OnPropertyChanged(nameof(HasMcpServers));
+    }
+
+    private void ToggleMcpAssignment(string serverId, bool assigned)
+    {
+        _services.Settings.Update(s =>
+        {
+            var server = s.Agents.McpServers.FirstOrDefault(x => x.Id == serverId);
+            if (server is null) return;
+            if (McpAssignModes.Normalize(server.AssignMode) == McpAssignModes.All)
+            {
+                if (assigned) return;
+                // Narrow from "all" to "selected" containing all other catalog agents.
+                server.AssignMode = McpAssignModes.Selected;
+                var allIds = _services.Catalog?.Definitions.Select(a => a.Id) ?? [];
+                server.AssignedAgentIds = allIds
+                    .Where(id => !string.Equals(id, Definition.Id, StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                return;
+            }
+            if (assigned)
+            {
+                if (!server.AssignedAgentIds.Any(id => string.Equals(id, Definition.Id, StringComparison.OrdinalIgnoreCase)))
+                {
+                    server.AssignedAgentIds.Add(Definition.Id);
+                }
+            }
+            else
+            {
+                server.AssignedAgentIds.RemoveAll(id => string.Equals(id, Definition.Id, StringComparison.OrdinalIgnoreCase));
+            }
+        });
+    }
 
     private void RebuildBackendOptions()
     {

@@ -28,13 +28,26 @@ public abstract class KeymapBase : ITerminalKeymap
         TerminalShortcut.SelectAll => FormatModifierKey("A"),
         TerminalShortcut.Find => FormatModifierKey("F"),
         TerminalShortcut.FocusRecovery => FormatModifierKey("R"),
+        TerminalShortcut.PreviousPrompt => FormatModifierKey("↑"),
+        TerminalShortcut.NextPrompt => FormatModifierKey("↓"),
+        TerminalShortcut.PreviousFailedCommand => FormatModifierKey("⇧↑"),
         _ => null,
     };
 
     /// <inheritdoc />
     public virtual TerminalShortcut Match(in KeyInput key)
     {
-        if (key.Action == KeyAction.Release || (key.Mods & Relevant) != Modifier) return TerminalShortcut.None;
+        if (key.Action == KeyAction.Release) return TerminalShortcut.None;
+        var mods = key.Mods & Relevant;
+        if (mods == (Modifier | KeyMods.Shift) && key.Key == TerminalKey.ArrowUp)
+        {
+            return TerminalShortcut.PreviousFailedCommand;
+        }
+        if (mods == (KeyMods.Ctrl | KeyMods.Alt) && key.Key == TerminalKey.ArrowUp)
+        {
+            return TerminalShortcut.PreviousFailedCommand;
+        }
+        if (mods != Modifier) return TerminalShortcut.None;
         return key.Key switch
         {
             TerminalKey.C => TerminalShortcut.Copy,
@@ -43,6 +56,8 @@ public abstract class KeymapBase : ITerminalKeymap
             TerminalKey.A => TerminalShortcut.SelectAll,
             TerminalKey.F => TerminalShortcut.Find,
             TerminalKey.R => TerminalShortcut.FocusRecovery,
+            TerminalKey.ArrowUp => TerminalShortcut.PreviousPrompt,
+            TerminalKey.ArrowDown => TerminalShortcut.NextPrompt,
             _ => TerminalShortcut.None,
         };
     }

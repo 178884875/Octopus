@@ -5,8 +5,10 @@ using Octopus.App.Localization;
 using Octopus.App.Settings.About;
 using Octopus.App.Settings.Agents;
 using Octopus.App.Settings.Appearance;
+using Octopus.App.Settings.Budget;
 using Octopus.App.Settings.Experiments;
 using Octopus.App.Settings.General;
+using Octopus.App.Settings.Mcp;
 using Octopus.App.Settings.Providers;
 using Octopus.App.Settings.Shortcuts;
 using Octopus.App.Settings.Ssh;
@@ -29,6 +31,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         [
             new("agents", LucideIconKind.Bot, AppLangResourceKind.SettingsNavAgents, () => ActivatorUtilities.CreateInstance<AgentsSettingsViewModel>(services)),
             new("providers", LucideIconKind.Plug, AppLangResourceKind.SettingsNavProviders, () => ActivatorUtilities.CreateInstance<ProvidersSettingsViewModel>(services)),
+            new("mcp", LucideIconKind.Blocks, () => Plugins.PluginText.Get("MCP 服务", "MCP Servers"), () => ActivatorUtilities.CreateInstance<McpSettingsViewModel>(services)),
+            new("budget", LucideIconKind.ShieldAlert, () => Plugins.PluginText.Get("用量预算", "Usage Budget"), () => ActivatorUtilities.CreateInstance<BudgetSettingsViewModel>(services)),
         ];
         General =
         [

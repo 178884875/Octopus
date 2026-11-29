@@ -1,0 +1,210 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:mcp="using:Octopus.Core.Mcp"
+             xmlns:vm="using:Octopus.App.Settings.Mcp"
+             x:Class="Octopus.App.Settings.Mcp.McpPageView"
+             x:DataType="vm:McpSettingsViewModel">
+    <StackPanel Spacing="16">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="4">
+                <TextBlock Classes="title" Text="{Binding PageTitle}" />
+                <TextBlock Classes="subtitle" Text="{Binding PageSubtitle}" />
+            </StackPanel>
+            <arc:Button Grid.Column="1" Variant="Primary" Size="Small" VerticalAlignment="Center"
+                        Content="{Binding AddServerLabel}" Command="{Binding OpenAddFormCommand}" />
+        </Grid>
+
+        <arc:Alert Tone="Warning" Title="{Binding SecurityTitle}" Content="{Binding SecurityBody}" />
+
+        <!-- Built-in Octopus Collab Bus MCP server (P3) -->
+        <Border Padding="12" CornerRadius="8"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="3">
+                    <TextBlock FontWeight="SemiBold" Text="{Binding CollabTitle}" />
+                    <TextBlock Classes="subtitle" Text="{Binding CollabHint}" />
+                </StackPanel>
+                <arc:Switch Grid.Column="1" IsChecked="{Binding CollabBusEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <!-- Quick-add built-in templates -->
+        <StackPanel Spacing="6">
+            <TextBlock Classes="group" Text="{Binding TemplatesHeading}" />
+            <ItemsControl ItemsSource="{Binding Templates}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="mcp:McpTemplateDefinition">
+                        <arc:Button Margin="0,0,6,6" Size="Small" Variant="Secondary"
+                                    Content="{Binding Title}"
+                                    arc:Tooltip.Tip="{Binding Description}"
+                                    Command="{Binding $parent[vm:McpPageView].((vm:McpSettingsViewModel)DataContext).AddFromTemplateCommand}"
+                                    CommandParameter="{Binding}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- Remote connector presets (reusing BotCatalog) -->
+        <StackPanel Spacing="6">
+            <TextBlock Classes="group" Text="{Binding ConnectorsHeading}" />
+            <ItemsControl ItemsSource="{Binding ConnectorTemplates}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="mcp:McpTemplateDefinition">
+                        <arc:Button Margin="0,0,6,6" Size="Small" Variant="Ghost"
+                                    Content="{Binding Title}"
+                                    arc:Tooltip.Tip="{Binding Description}"
+                                    Command="{Binding $parent[vm:McpPageView].((vm:McpSettingsViewModel)DataContext).AddFromTemplateCommand}"
+                                    CommandParameter="{Binding}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- Add / Edit Form -->
+        <Border IsVisible="{Binding IsEditorOpen}" Padding="14" CornerRadius="8"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource Accent}" BorderThickness="1">
+            <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,180" ColumnSpacing="8">
+                    <arc:Input Size="Small" Label="Name" Placeholder="e.g. company-docs"
+                               Text="{Binding EditName, Mode=TwoWay}" />
+                    <arc:Select Grid.Column="1" Size="Small" ItemsSource="{Binding TransportOptions}"
+                                SelectedValue="{Binding EditTransport, Mode=TwoWay}" VerticalAlignment="Bottom" />
+                </Grid>
+
+                <StackPanel Spacing="8" IsVisible="{Binding IsEditStdio}">
+                    <Grid ColumnDefinitions="200,*" ColumnSpacing="8">
+                        <arc:Input Size="Small" Label="Command" Placeholder="npx / uvx / node"
+                                   Text="{Binding EditCommand, Mode=TwoWay}" />
+                        <arc:Input Grid.Column="1" Size="Small" Label="Args" Placeholder="-y @modelcontextprotocol/server-filesystem ."
+                                   Text="{Binding EditArgsText, Mode=TwoWay}" />
+                    </Grid>
+                    <arc:Textarea Label="Env (KEY=VALUE per line)" Placeholder="API_KEY=..."
+                                  Text="{Binding EditEnvText, Mode=TwoWay}" MinHeight="56" />
+                </StackPanel>
+
+                <StackPanel Spacing="8" IsVisible="{Binding IsEditHttp}">
+                    <arc:Input Size="Small" Label="Endpoint URL" Placeholder="https://mcp.example.com/mcp"
+                               Text="{Binding EditUrl, Mode=TwoWay}" />
+                    <arc:Textarea Label="Headers (Key: Value per line)" Placeholder="Authorization: Bearer ..."
+                                  Text="{Binding EditHeadersText, Mode=TwoWay}" MinHeight="56" />
+                </StackPanel>
+
+                <Grid ColumnDefinitions="180,*" ColumnSpacing="8">
+                    <arc:Select Size="Small" ItemsSource="{Binding ScopeOptions}"
+                                SelectedValue="{Binding EditScope, Mode=TwoWay}" />
+                    <arc:Input Grid.Column="1" Size="Small" IsLabelVisible="False" IsVisible="{Binding IsEditProjectScope}"
+                               Placeholder="/path/to/project" Text="{Binding EditProjectPath, Mode=TwoWay}" />
+                </Grid>
+
+                <Grid ColumnDefinitions="180,*" ColumnSpacing="8">
+                    <arc:Select Size="Small" ItemsSource="{Binding AssignModeOptions}"
+                                SelectedValue="{Binding EditAssignMode, Mode=TwoWay}" />
+                    <arc:Input Grid.Column="1" Size="Small" IsLabelVisible="False" IsVisible="{Binding IsEditSelectedAgents}"
+                               Placeholder="claude, codex, cursor, opencode" Text="{Binding EditAssignedAgentsText, Mode=TwoWay}" />
+                </Grid>
+
+                <TextBlock Foreground="{arc:ArcDesignTokenResource Danger}" Text="{Binding FormError}"
+                           IsVisible="{Binding HasFormError}" TextWrapping="Wrap" />
+
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <arc:Button Size="Small" Variant="Ghost" Content="{Binding CancelEditLabel}" Command="{Binding CancelFormCommand}" />
+                    <arc:Button Size="Small" Variant="Primary" Content="{Binding SaveServerLabel}" Command="{Binding SaveFormCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Registered Servers -->
+        <StackPanel Spacing="8">
+            <TextBlock Classes="group" Text="{Binding ServersHeading}" />
+            <TextBlock Classes="subtitle" Text="{Binding EmptyServersText}" IsVisible="{Binding !HasServers}" />
+            <ItemsControl ItemsSource="{Binding Servers}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:McpServerRowViewModel">
+                        <Border Margin="0,0,0,8" Padding="12" CornerRadius="8"
+                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                    <StackPanel Spacing="3">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock FontWeight="SemiBold" Text="{Binding Name}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding TransportBadge}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="{Binding StatusBadgeTone}" Content="{Binding StatusBadgeText}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="mono" Text="{Binding EndpointSummary}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Classes="subtitle" FontSize="11">
+                                            <Run Text="{Binding ScopeSummary}" />
+                                            <Run Text=" · " />
+                                            <Run Text="{Binding AgentAssignmentSummary}" />
+                                            <Run Text=" · " />
+                                            <Run Text="{Binding StatusMessage}" />
+                                        </TextBlock>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <arc:Button Size="Small" Variant="Secondary" Content="{Binding TestButtonLabel}" Command="{Binding TestCommand}" />
+                                        <arc:Button Size="Small" Variant="Ghost" Content="{Binding EditButtonLabel}" Command="{Binding EditCommand}" />
+                                        <arc:Button Size="Small" Variant="Ghost" Content="{Binding DeleteButtonLabel}" Command="{Binding DeleteCommand}" />
+                                        <arc:Button Classes="icon" Variant="Ghost" Command="{Binding ToggleExpandCommand}">
+                                            <lucide:LucideIcon Kind="ChevronDown" Size="14" />
+                                        </arc:Button>
+                                        <arc:Switch IsChecked="{Binding Enabled, Mode=TwoWay}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Expandable Tools & Debugger -->
+                                <Border IsVisible="{Binding IsExpanded}" Padding="10" CornerRadius="6"
+                                        Background="{arc:ArcDesignTokenResource Background}"
+                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Classes="group" Text="{Binding ToolsHeading}" />
+                                        <ItemsControl ItemsSource="{Binding Tools}" IsVisible="{Binding HasTools}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="mcp:McpToolInfo">
+                                                    <StackPanel Margin="0,2">
+                                                        <TextBlock FontWeight="SemiBold" Classes="mono" Text="{Binding Name}" />
+                                                        <TextBlock Classes="subtitle" FontSize="11" Text="{Binding Description}" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <StackPanel Spacing="6" IsVisible="{Binding HasTools}">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <ComboBox ItemsSource="{Binding Tools}" SelectedItem="{Binding SelectedTool, Mode=TwoWay}"
+                                                          DisplayMemberBinding="{Binding Name}" HorizontalAlignment="Stretch" />
+                                                <arc:Button Grid.Column="1" Size="Small" Variant="Primary"
+                                                            Content="{Binding RunToolLabel}" Command="{Binding CallSelectedToolCommand}" />
+                                            </Grid>
+                                            <arc:Textarea Label="Arguments (JSON)" Text="{Binding ToolArgsJson, Mode=TwoWay}" MinHeight="52" />
+                                            <StackPanel Spacing="4" IsVisible="{Binding HasDebugOutput}">
+                                                <TextBlock Classes="group" Text="Request" />
+                                                <SelectableTextBlock Classes="mono" Text="{Binding DebugRequestJson}" TextWrapping="Wrap" />
+                                                <TextBlock Classes="group" Text="Response" />
+                                                <SelectableTextBlock Classes="mono" Text="{Binding DebugResponseJson}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

@@ -235,6 +235,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     // Rules product decisions may change (wake-ups, cascades, budgets, limits); defaults follow the user's settings.
     private readonly ICollabPolicy _policy;
     private readonly Func<ICollabRemoteHosts?>? _remoteHostsFactory;
+    private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
     // Item-scoped observers for targeted UI ribbon invalidation (PERF-01).
     private readonly object _observerGate = new();
     private readonly Dictionary<string, List<Action<string?, CollabChangeKind>>> _itemObservers = new(StringComparer.Ordinal);
@@ -255,7 +256,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         CollabStateStore? store = null,
         Func<ICollabRemoteHosts?>? remoteHostsFactory = null,
         IEnumerable<ICollabTool>? tools = null,
-        ICollabPolicy? policy = null)
+        ICollabPolicy? policy = null,
+        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -270,6 +272,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _tabRegistryFactory = tabRegistryFactory;
         _workspaceManagerFactory = workspaceManagerFactory;
         _remoteHostsFactory = remoteHostsFactory;
+        _budgetGuard = budgetGuard;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
@@ -300,6 +303,26 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _server.AttachHandler(this);
         _projects.Changed += OnProjectsChanged;
         _activity?.Changed += OnActivityChanged;
+        _budgetGuard?.Tripped += OnBudgetTripped;
+    }
+
+    private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
+    {
+        if (status.Action is not (Octopus.Core.Usage.UsageBudgetActions.PauseAllAgents or Octopus.Core.Usage.UsageBudgetActions.PauseBackgroundOnly))
+            return;
+
+        List<string> activeTaskIds;
+        lock (_ledger.Gate)
+        {
+            activeTaskIds = _ledger.Tasks.Values
+                .Where(t => !t.IsFinished)
+                .Select(t => t.TaskId)
+                .ToList();
+        }
+        foreach (var taskId in activeTaskIds)
+        {
+            _ = CancelTaskAsync(taskId, $"Usage budget limit reached: {status.SummaryReason}", CancellationToken.None);
+        }
     }
 
     public event Action<string?>? Changed;
@@ -1313,6 +1336,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(goal))
         {
             return ToolError("Both 'target' and 'goal' are required.");
+        }
+
+        if (_budgetGuard is not null)
+        {
+            var callerProjectPath = _index.FindProjectOf(callerItemId)?.Path;
+            var budgetDecision = _budgetGuard.CheckLaunch(ResolveAgentAlias(target) ?? target, callerProjectPath, isBackground: true, consumeOneTimeBypass: false);
+            if (!budgetDecision.Allowed)
+            {
+                return ToolError($"Usage budget limit reached: {budgetDecision.BlockedReason}");
+            }
         }
 
         var collabCfg = _settings.Current.Agents.Collab;
@@ -3818,6 +3851,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _disposed = true;
         _projects.Changed -= OnProjectsChanged;
         _activity?.Changed -= OnActivityChanged;
+        _budgetGuard?.Tripped -= OnBudgetTripped;
         lock (_observerGate)
         {
             _itemObservers.Clear();

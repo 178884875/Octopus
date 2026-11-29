@@ -38,6 +38,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     private readonly ISubagentService? _subagents;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
 
     public ShellViewModel(
         ISettingsStore settings,
@@ -63,7 +64,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         BotPanelViewModel? botPanel = null,
         BotRightPanelViewModel? botRightPanel = null,
         IBotGroupService? botGroups = null,
-        BotGroupRightPanelViewModel? botGroupRightPanel = null)
+        BotGroupRightPanelViewModel? botGroupRightPanel = null,
+        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null)
     {
         _settings = settings;
         _theme = theme;
@@ -75,6 +77,12 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         _subagents = subagents;
         _bots = bots;
         _botGroups = botGroups;
+        _budgetGuard = budgetGuard;
+        if (_budgetGuard is not null)
+        {
+            RefreshBudgetBanner(_budgetGuard.CurrentStatus);
+            _budgetGuard.Changed += (_, st) => UiContext.Run(() => RefreshBudgetBanner(st));
+        }
         _theme.DensityChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(RailWidth));
@@ -245,6 +253,29 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             return Octopus.App.Plugins.PluginText.Get("就绪", "Ready");
         }
     }
+
+    [ObservableProperty] public partial bool ShowBudgetTrippedBanner { get; private set; }
+    [ObservableProperty] public partial string BudgetBannerText { get; private set; } = "";
+    public string BudgetBypassOnceLabel => Octopus.App.Plugins.PluginText.Get("放行一次", "Allow once");
+    public string BudgetBypass30MinLabel => Octopus.App.Plugins.PluginText.Get("解除 30 分钟", "Bypass 30m");
+    public string BudgetSettingsLabel => Octopus.App.Plugins.PluginText.Get("预算设置", "Budget settings");
+
+    private void RefreshBudgetBanner(Octopus.Core.Usage.UsageBudgetStatus status)
+    {
+        ShowBudgetTrippedBanner = status.IsTripped && !status.IsBypassActive;
+        BudgetBannerText = ShowBudgetTrippedBanner
+            ? Octopus.App.Plugins.PluginText.Get($"用量预算熔断：{status.SummaryReason}", $"Budget circuit breaker tripped: {status.SummaryReason}")
+            : "";
+    }
+
+    [RelayCommand]
+    private void BypassBudgetOnce() => _budgetGuard?.GrantOneTimeBypass(1);
+
+    [RelayCommand]
+    private void BypassBudget30Min() => _budgetGuard?.GrantTemporaryBypass(TimeSpan.FromMinutes(30));
+
+    [RelayCommand]
+    private void OpenBudgetSettings() => _navigator.OpenSettings("budget");
 
     public GridLength RightColumnWidth => IsRightPanelOpen ? new GridLength(RightPanelWidth) : new GridLength(0);
     public string ToggleRightPanelHint => _keymap.Hint(AppCommand.ToggleRightPanel);

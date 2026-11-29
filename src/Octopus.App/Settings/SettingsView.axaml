@@ -6,6 +6,8 @@
              xmlns:local="using:Octopus.App.Settings"
              xmlns:agents="using:Octopus.App.Settings.Agents"
              xmlns:providers="using:Octopus.App.Settings.Providers"
+             xmlns:mcp="using:Octopus.App.Settings.Mcp"
+             xmlns:budget="using:Octopus.App.Settings.Budget"
              xmlns:general="using:Octopus.App.Settings.General"
              xmlns:terminal="using:Octopus.App.Settings.Terminal"
              xmlns:ssh="using:Octopus.App.Settings.Ssh"
@@ -63,6 +65,12 @@
         </DataTemplate>
         <DataTemplate DataType="providers:ProvidersSettingsViewModel">
             <providers:ProvidersPageView />
+        </DataTemplate>
+        <DataTemplate DataType="mcp:McpSettingsViewModel">
+            <mcp:McpPageView />
+        </DataTemplate>
+        <DataTemplate DataType="budget:BudgetSettingsViewModel">
+            <budget:BudgetPageView />
         </DataTemplate>
         <DataTemplate DataType="general:GeneralSettingsViewModel">
             <general:GeneralPageView />

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Octopus.App.Services;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
+using Octopus.Core.Usage;
 using Octopus.Platform;
 using Octopus.Platform.SystemMetrics;
 using Octopus.Plugins;
@@ -54,6 +55,13 @@ internal static class PluginsAppModule
         });
         services.AddSingleton<IPluginRuntimeFactory, JauntPluginRuntimeFactory>();
         services.AddSingleton<UsageRegistry>();
+        services.AddSingleton<IUsageBudgetGuard>(sp =>
+        {
+            var settings = sp.GetRequiredService<ISettingsStore>();
+            var guard = new UsageBudgetGuard(settings.Current.UsageBudget);
+            settings.Changed += (_, _) => guard.UpdateSettings(settings.Current.UsageBudget);
+            return guard;
+        });
         services.AddSingleton<ModelPriceCatalog>(sp => new ModelPriceCatalog(sp.GetRequiredService<PluginPaths>()));
         services.AddSingleton<PluginConfigStore>();
         services.AddSingleton<Octopus.Agents.IAgentDefinitionSource, PluginAgentSource>();

@@ -236,6 +236,27 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
         }
     }
 
+    public string ShellIntegrationHeader => PluginText.Get("Shell 集成（命令块）", "Shell integration (command blocks)");
+    public string ShellIntegrationHint => PluginText.Get(
+        "自动注入 zsh / bash / fish / PowerShell 的 OSC 133/633 钩子，将终端输出组织为可折叠、可重跑、可按退出码跳转的命令块。",
+        "Injects OSC 133/633 hooks for zsh, bash, fish, and PowerShell to organize output into foldable, runnable command blocks.");
+    public string ShellIntegrationSnippetHeader => PluginText.Get("远程 / SSH 手动集成脚本", "Remote / SSH manual snippet");
+    public string ShellIntegrationSnippet => Octopus.Terminal.ShellIntegration.ShellIntegrationScripts.GetManualSetupSnippet(
+        !string.IsNullOrWhiteSpace(_detectedShellPath)
+            ? Path.GetFileNameWithoutExtension(_detectedShellPath)
+            : (OperatingSystem.IsWindows() ? "pwsh" : "zsh"));
+
+    public bool EnableShellIntegration
+    {
+        get => _settings.Current.Terminal.EnableShellIntegration;
+        set
+        {
+            if (value == _settings.Current.Terminal.EnableShellIntegration) return;
+            _settings.Update(s => s.Terminal.EnableShellIntegration = value);
+            OnPropertyChanged();
+        }
+    }
+
     private void OnShellModeChanged(string value)
     {
         OnPropertyChanged(nameof(IsCustomShell));

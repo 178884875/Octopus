@@ -13,15 +13,21 @@ public sealed record DiffTabRequest(
     string? OriginalPath = null,
     string? Commit = null,
     string? FallbackOriginalText = null,
-    string? FallbackModifiedText = null)
+    string? FallbackModifiedText = null,
+    bool IsConflict = false)
 {
-    /// <summary>One tab per file and side (staged, not staged, or a commit): asking again activates the tab that is open.</summary>
-    public string Key => Commit is { } commit ? $"diff:commit:{commit}:{FullPath}" : $"diff:{(Staged ? "staged" : "worktree")}:{FullPath}";
+    /// <summary>One tab per file and side (staged, not staged, conflict, or a commit): asking again activates the tab that is open.</summary>
+    public string Key => IsConflict
+        ? $"diff:conflict:{FullPath}"
+        : (Commit is { } commit ? $"diff:commit:{commit}:{FullPath}" : $"diff:{(Staged ? "staged" : "worktree")}:{FullPath}");
 
     /// <summary>The change <paramref name="commit"/> made to one of its files.</summary>
     public static DiffTabRequest ForCommit(string repositoryRoot, string commit, GitCommitFile file) =>
         new(repositoryRoot, file.Path, System.IO.Path.Combine(repositoryRoot, file.Path.Replace('/', System.IO.Path.DirectorySeparatorChar)), false, file.OriginalPath, commit);
 
     public static DiffTabRequest For(string repositoryRoot, GitChange change) =>
-        new(repositoryRoot, change.Path, change.FullPath, change.IsStaged, change.OriginalPath);
+        new(repositoryRoot, change.Path, change.FullPath, change.IsStaged, change.OriginalPath, IsConflict: change.Kind == GitChangeKind.Conflicted);
+
+    public static DiffTabRequest ForConflict(string repositoryRoot, GitChange change) =>
+        new(repositoryRoot, change.Path, change.FullPath, false, change.OriginalPath, IsConflict: true);
 }

@@ -67,6 +67,7 @@
                               EnableInlineImages="{Binding EnableInlineImages}"
                               InlineImageMaxMemoryMb="{Binding InlineImageMaxMemoryMb}"
                               InlineImageMaxSingleMb="{Binding InlineImageMaxSingleMb}"
+                              EnableShellIntegration="{Binding EnableShellIntegration}"
                               RecoveryMessage="{l:AppLangResource TerminalCollabPasteCancelled}"
                               RecoveryFocusHintFormat="{l:AppLangResource TerminalCollabRecoveryFocusHint}"
                               RecoveryConfirmLabel="{l:AppLangResource TerminalCollabMarkInputClean}"

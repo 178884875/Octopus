@@ -1,0 +1,91 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:settings="using:Octopus.App.Settings"
+             xmlns:vm="using:Octopus.App.Settings.Budget"
+             x:Class="Octopus.App.Settings.Budget.BudgetPageView"
+             x:DataType="vm:BudgetSettingsViewModel">
+    <StackPanel Spacing="16">
+        <StackPanel Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="title" Text="{Binding PageTitle}" VerticalAlignment="Center" />
+                <arc:Badge Size="Small" Tone="{Binding StatusBadgeTone}" Content="{Binding StatusBadgeText}" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Classes="subtitle" Text="{Binding PageSubtitle}" />
+        </StackPanel>
+
+        <arc:Alert Tone="Info" Title="{Binding DisclaimerTitle}" Content="{Binding DisclaimerBody}" />
+
+        <Border Padding="12" CornerRadius="8"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+            <StackPanel Spacing="6">
+                <TextBlock FontWeight="SemiBold" Text="{Binding SpendSummaryText}" />
+                <TextBlock Classes="subtitle" Text="{Binding ForecastText}" />
+                <TextBlock Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap"
+                           Text="{Binding TrippedReason}" IsVisible="{Binding IsTripped}" />
+                <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsTripped}">
+                    <arc:Button Size="Small" Variant="Secondary" Content="{Binding BypassOnceLabel}" Command="{Binding GrantBypassOnceCommand}" />
+                    <arc:Button Size="Small" Variant="Secondary" Content="{Binding Bypass30MinLabel}" Command="{Binding GrantBypass30MinCommand}" />
+                    <arc:Button Size="Small" Variant="Ghost" Content="{Binding ResetBypassLabel}" Command="{Binding ResetBypassCommand}" IsVisible="{Binding IsBypassActive}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <arc:Alert Tone="Warning" IsVisible="{Binding HasSpikeAlert}" Title="Context / Token Spike">
+            <StackPanel Spacing="6">
+                <TextBlock Text="{Binding SpikeAlertText}" TextWrapping="Wrap" />
+                <arc:Button Size="Small" Variant="Secondary" HorizontalAlignment="Left"
+                            Content="{Binding ClearSpikeLabel}" Command="{Binding ClearSpikeAlertCommand}" />
+            </StackPanel>
+        </arc:Alert>
+
+        <arc:SettingsGroup Appearance="Plain" LabelWidth="240" ContentAlignment="Stretch">
+            <arc:SettingsRow Header="{Binding EnableHeader}" settings:SettingHelp.Tip="{Binding EnableHint}">
+                <arc:Switch IsChecked="{Binding Enabled, Mode=TwoWay}" HorizontalAlignment="Right" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding DailyHeader}">
+                <arc:Input Width="160" HorizontalAlignment="Right" IsLabelVisible="False"
+                           Placeholder="e.g. 20" Text="{Binding DailyLimitText, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding WeeklyHeader}">
+                <arc:Input Width="160" HorizontalAlignment="Right" IsLabelVisible="False"
+                           Placeholder="e.g. 100" Text="{Binding WeeklyLimitText, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding MonthlyHeader}">
+                <arc:Input Width="160" HorizontalAlignment="Right" IsLabelVisible="False"
+                           Placeholder="e.g. 300" Text="{Binding MonthlyLimitText, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding ActionHeader}">
+                <arc:Select Width="240" HorizontalAlignment="Right"
+                            ItemsSource="{Binding Actions}"
+                            SelectedValue="{Binding SelectedActionKey, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding FallbackModelHeader}" IsVisible="{Binding ShowFallbackModel}">
+                <arc:Input Width="240" HorizontalAlignment="Right" IsLabelVisible="False"
+                           Placeholder="{Binding FallbackModelPlaceholder}"
+                           Text="{Binding FallbackModelId, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding SpikeHeader}" settings:SettingHelp.Tip="{Binding SpikeHint}">
+                <arc:Input Width="120" HorizontalAlignment="Right" IsLabelVisible="False"
+                           Placeholder="10" Text="{Binding SpikeMultiplierText, Mode=TwoWay}" />
+            </arc:SettingsRow>
+        </arc:SettingsGroup>
+
+        <StackPanel Spacing="6">
+            <TextBlock Classes="group" Text="{Binding PerAgentHeading}" />
+            <ItemsControl ItemsSource="{Binding AgentLimits}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:AgentBudgetLimitRow">
+                        <Grid ColumnDefinitions="*,140" Margin="0,3">
+                            <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                            <arc:Input Grid.Column="1" Size="Small" IsLabelVisible="False"
+                                       Placeholder="不限 / Unlimited"
+                                       Text="{Binding LimitText, Mode=TwoWay}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

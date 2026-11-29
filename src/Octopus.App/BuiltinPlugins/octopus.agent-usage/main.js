@@ -7,7 +7,7 @@ import { agents, app, commands, config, env, indicators, notifications, permissi
 import * as adapters from './adapters.js';
 import { API_TAB, renderPopover } from './popover.js';
 import { PROVIDERS, providerById } from './providers.js';
-import { HistoryView } from './history.js';
+import { HistoryView, budgetSpendSummary, ensureScanned, onChange as onHistoryChange } from './history.js';
 
 const AGENTS = ['claude', 'codex', 'agy', 'copilot', 'grok', 'cursor', 'opencode'];
 const CODEX_INTERVAL = 5 * 60_000;
@@ -152,6 +152,18 @@ export async function activate(ctx) {
   }));
   ctx.subscriptions.push(commands.register('octopus.agent-usage.refresh', () => refreshAll()));
   ctx.subscriptions.push(views.register('octopus.agent-usage.history', { open: viewContext => new HistoryView(viewContext) }));
+
+  // Report estimated daily/weekly/monthly spend back to the host hard-budget guard.
+  const publishBudgetSpend = () => {
+    try {
+      agents.reportSpend(budgetSpendSummary());
+    } catch {
+      // Host may not support reportSpend in older builds; ignore quietly.
+    }
+  };
+  ctx.subscriptions.push(onHistoryChange(publishBudgetSpend));
+  setTimeout(() => { ensureScanned(); publishBudgetSpend(); }, 2_000);
+  ctx.subscriptions.push(scheduler.every(2 * 60_000, () => { ensureScanned(); publishBudgetSpend(); }));
 
   updateIndicator();
 }

@@ -71,6 +71,10 @@ public interface ITerminalLaunchPlanner
     /// <summary>The user's shell (or <paramref name="shellPath"/>), interactive, in <paramref name="workingDirectory"/>.</summary>
     LaunchSpec PlanShell(string? workingDirectory, string? shellPath = null);
 
+    /// <summary>Interactive shell with optional OSC 133 shell integration hooks materialized under <paramref name="scriptRoot"/>.</summary>
+    LaunchSpec PlanShell(string? workingDirectory, string? shellPath, bool enableShellIntegration, string? scriptRoot) =>
+        PlanShell(workingDirectory, shellPath);
+
     /// <summary>
     /// An agent command, run through the user's login + interactive shell so that PATH, aliases and functions are
     /// those of the user's own terminal. Arguments are quoted for that shell; nothing in them is reinterpreted.

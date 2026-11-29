@@ -411,6 +411,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool _delayedFlushScheduled;
     private bool _immediateFlushPosted;
     private bool _disposed;
+    private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
 
     public AgentGuiTabViewModel(
         Project project,
@@ -507,6 +508,25 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _collabSub = _collab.SubscribeItemChanges(_item.Id, OnCollabChanged);
             RefreshCollabTopology();
         }
+        try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
+        _budgetGuard?.Tripped += OnBudgetTripped;
+    }
+
+    private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
+    {
+        if (_disposed) return;
+        var shouldStop = status.Action == Octopus.Core.Usage.UsageBudgetActions.PauseAllAgents
+            || (status.Action == Octopus.Core.Usage.UsageBudgetActions.PauseBackgroundOnly && _activeCollabTurn is not null);
+        if (!shouldStop) return;
+        _ = RunOnUiAsync(() =>
+        {
+            ErrorBanner = status.SummaryReason;
+            IsQueuePaused = true;
+            if (_isTurnActive)
+            {
+                _ = RequestCancelActiveTurnAsync(isManualStop: false);
+            }
+        });
     }
 
     public ProjectItem Item => _item;
@@ -1699,11 +1719,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             SetUi(() => StatusDetail = null);
 
             var additionalDirectories = ResolveAdditionalDirectories();
-            IReadOnlyList<AcpMcpServerConfig> mcpServers = agentSettings.AcpMcpServers;
+            var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(agentSettings.McpServers, AgentId, WorkingDirectory);
+            var mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, userMcpServers);
             if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
                 var botMcpServers = await _bots.BuildAcpMcpServersAsync(ownerBot.Id, ct).ConfigureAwait(false);
-                mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, botMcpServers);
+                mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, botMcpServers);
                 // Bot chats only: the octopus-bot tools (schedules Octopus keeps and fires for any agent).
                 if (_botScheduleMcp is not null
                     && await _botScheduleMcp.TryBuildAcpServerConfigLeaseAsync(_item.Id, ct).ConfigureAwait(false) is { } scheduleLease)
@@ -2446,6 +2467,29 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
             }
 
+            if (_budgetGuard is not null)
+            {
+                var decision = _budgetGuard.CheckLaunch(
+                    AgentId,
+                    WorkingDirectory,
+                    isBackground: effectiveTurn is not null,
+                    consumeOneTimeBypass: effectiveTurn is null);
+                if (!decision.Allowed)
+                {
+                    await RunOnUiAsync(() =>
+                    {
+                        ErrorBanner = decision.BlockedReason ?? "Usage budget limit reached.";
+                        IsQueuePaused = true;
+                    });
+                    break;
+                }
+                if (!string.IsNullOrWhiteSpace(decision.OverrideModelId)
+                    && !string.Equals(_confirmedModelId, decision.OverrideModelId, StringComparison.OrdinalIgnoreCase))
+                {
+                    await ApplyModelAsync(decision.OverrideModelId);
+                }
+            }
+
             _manualStopRequested = false;
             await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply);
             next = null;
@@ -2552,12 +2596,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             await RunOnUiAsync(() =>
             {
                 DrainEventQueue();
-                if (promptResult.Usage is { TotalTokens: > 0 } turnUsage && ContextSize == 0)
+                if (promptResult.Usage is { TotalTokens: > 0 } turnUsage)
                 {
-                    ContextUsed = turnUsage.TotalTokens;
-                    OnPropertyChanged(nameof(HasContextUsage));
-                    OnPropertyChanged(nameof(ContextUsageText));
-                    OnPropertyChanged(nameof(ContextUsagePercent));
+                    _budgetGuard?.ReportTurnTokens(turnUsage.TotalTokens);
+                    if (ContextSize == 0)
+                    {
+                        ContextUsed = turnUsage.TotalTokens;
+                        OnPropertyChanged(nameof(HasContextUsage));
+                        OnPropertyChanged(nameof(ContextUsageText));
+                        OnPropertyChanged(nameof(ContextUsagePercent));
+                    }
                 }
                 var closingTurn = _activeTurn ?? assistantTurn;
                 if (closingTurn.IsStreaming)
@@ -6584,6 +6632,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public void Dispose()
     {
         if (_disposed) return;
+        _budgetGuard?.Tripped -= OnBudgetTripped;
         IDisposable? collabLease;
         IDisposable? botLease;
         IAcpSession? old;

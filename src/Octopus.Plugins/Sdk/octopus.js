@@ -763,6 +763,8 @@ export const agents = Object.freeze({
   usageList: agentId => sync('usage.list', { agentId }) ?? [],
   // Public prices (USD per million tokens) of the named models, from the host's models.dev index; refresh asks models.dev again.
   modelPrices: (models, options = {}) => request('usage.prices', { models: [...models], refresh: !!options.refresh }),
+  /** Reports estimated USD spend totals ({ today, week, month, perAgentToday }) to the host hard-budget guard. */
+  reportSpend: snapshot => notify('usage.reportSpend', snapshot ?? {}),
   onDidChangeUsage: onHost('usage.changed'),
   registerStatusProvider(agentId, impl) {
     const key = `status:${agentId}`;

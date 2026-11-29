@@ -23,4 +23,5 @@ public sealed record AgentServices(
     IProjectService? Projects = null,
     TerminalSessionRegistry? Sessions = null,
     IModelProviderService? Providers = null,
-    ISettingsNavigator? Navigator = null);
+    ISettingsNavigator? Navigator = null,
+    IAgentCatalog? Catalog = null);

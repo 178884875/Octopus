@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Octopus.Core.Terminals;
+using Octopus.Terminal.Avalonia.CommandBlocks;
 using Octopus.Terminal.Avalonia.InlineImages;
 using TKCode.Terminal.Avalonia;
 using TKCode.Terminal.Core;
@@ -74,6 +75,9 @@ public sealed class TerminalControl : Decorator
     public static readonly StyledProperty<int> InlineImageMaxSingleMbProperty =
         AvaloniaProperty.Register<TerminalControl, int>(nameof(InlineImageMaxSingleMb), 8);
 
+    public static readonly StyledProperty<bool> EnableShellIntegrationProperty =
+        AvaloniaProperty.Register<TerminalControl, bool>(nameof(EnableShellIntegration), true);
+
     public static readonly StyledProperty<Control?> SearchBarProperty =
         AvaloniaProperty.Register<TerminalControl, Control?>(nameof(SearchBar));
 
@@ -89,6 +93,7 @@ public sealed class TerminalControl : Decorator
     private readonly TerminalView _view = new() { Padding = 8, ClipToBounds = true };
     private readonly TerminalInlineImageLayer _inlineImagesBelow;
     private readonly TerminalInlineImageLayer _inlineImagesAbove;
+    private readonly TerminalCommandBlockLayer _commandBlocksLayer;
     private readonly ScrollBar _scrollBar = new()
     {
         Orientation = Orientation.Vertical,
@@ -156,8 +161,10 @@ public sealed class TerminalControl : Decorator
         _view.GlyphProviders.Add(RecordCircleGlyph.Instance);
         _inlineImagesBelow = new TerminalInlineImageLayer(TerminalLayerPlacement.BelowText, () => _session?.InlineImages, () => EnableInlineImages);
         _inlineImagesAbove = new TerminalInlineImageLayer(TerminalLayerPlacement.AboveText, () => _session?.InlineImages, () => EnableInlineImages);
+        _commandBlocksLayer = new TerminalCommandBlockLayer(() => _session?.CommandBlocks, () => EnableShellIntegration);
         _view.Layers.Add(_inlineImagesBelow);
         _view.Layers.Add(_inlineImagesAbove);
+        _view.Layers.Add(_commandBlocksLayer);
         _overlay = new SelectionOverlay(_view);
         _messageBar = new Border
         {
@@ -342,6 +349,37 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>The program rang the bell.</summary>
     public event EventHandler? Bell;
+
+    public bool EnableShellIntegration
+    {
+        get => GetValue(EnableShellIntegrationProperty);
+        set => SetValue(EnableShellIntegrationProperty, value);
+    }
+
+    /// <summary>Raised when the user right-clicks a tracked command block (for context menu actions).</summary>
+    public event EventHandler<TerminalCommandBlock>? CommandBlockContextRequested;
+
+    public async Task<bool> CopyBlockOutputAsync(long blockId)
+    {
+        var text = _session?.ReadBlockOutput(blockId);
+        if (string.IsNullOrEmpty(text)) return false;
+        await SetClipboardTextAsync(text).ConfigureAwait(true);
+        return true;
+    }
+
+    public bool RerunCommandBlock(long blockId) => _session?.RerunBlock(blockId) == true;
+    public bool ToggleCommandBlockCollapse(long blockId) => _session?.CommandBlocks.ToggleCollapse(blockId) == true;
+    public bool JumpToPreviousFailedCommand() => _session?.JumpToPreviousFailedCommand() == true;
+
+    public void SearchInCommandBlock(long blockId)
+    {
+        OpenSearch();
+        var block = _session?.CommandBlocks.FindById(blockId);
+        if (block is not null && !string.IsNullOrWhiteSpace(block.CommandLine))
+        {
+            SetSearchQuery(block.CommandLine);
+        }
+    }
 
     /// <summary>A new frame was rendered in the terminal viewport.</summary>
     public event EventHandler? FrameUpdated;
@@ -652,6 +690,11 @@ public sealed class TerminalControl : Decorator
         {
             ApplyInlineImageSettings();
         }
+        else if (change.Property == EnableShellIntegrationProperty)
+        {
+            if (_session is { } session) session.EnableShellIntegration = EnableShellIntegration;
+            _view.InvalidateVisual();
+        }
     }
 
     private void ApplyInlineImageSettings()
@@ -812,7 +855,9 @@ public sealed class TerminalControl : Decorator
         session.SizeOwnerChanged += OnSizeOwnerChanged;
         session.PendingInputRecoveryChanged += OnPendingInputRecoveryChanged;
         session.InlineImages.Changed += OnInlineImagesChanged;
+        session.CommandBlocks.Changed += OnCommandBlocksChanged;
         _session = session;
+        session.EnableShellIntegration = EnableShellIntegration;
         ApplyInlineImageSettings();
         _router = new TerminalInputRouter(session, () => Keymap, GetClipboardTextAsync, SaveClipboardImageAsync, SetClipboardTextAsync, AllowPasteAsync, OpenSearch, FocusRecovery);
         IsRunning = session.IsRunning;
@@ -845,6 +890,7 @@ public sealed class TerminalControl : Decorator
             session.SizeOwnerChanged -= OnSizeOwnerChanged;
             session.PendingInputRecoveryChanged -= OnPendingInputRecoveryChanged;
             session.InlineImages.Changed -= OnInlineImagesChanged;
+            session.CommandBlocks.Changed -= OnCommandBlocksChanged;
             session.SetViewer(null);
         }
         _inlineImagesBelow.ClearBitmaps();
@@ -1100,10 +1146,23 @@ public sealed class TerminalControl : Decorator
                     _hoverCell = e.Cell;
                     _lastLinkHeld = held;
                     SetHover(held ? FindLink(e.Cell) : null);
+                    UpdateCommandBlockTooltip(e.Cell);
                 }
                 break;
             case TerminalPointerKind.Press when e.Mouse.Button == MouseButton.Left && !held:
                 ReclaimSize();
+                if (TryToggleCommandBlockAtGutter(e))
+                {
+                    e.Handled = true;
+                    return;
+                }
+                break;
+            case TerminalPointerKind.Press when e.Mouse.Button == MouseButton.Right:
+                if (TryRaiseCommandBlockContext(e))
+                {
+                    e.Handled = true;
+                    return;
+                }
                 break;
             case TerminalPointerKind.Press when e.Mouse.Button == MouseButton.Left && held:
                 if (FindLink(e.Cell) is { } link)
@@ -1130,6 +1189,60 @@ public sealed class TerminalControl : Decorator
                 return;
         }
         _router?.HandlePointer(e);
+    }
+
+    private void OnCommandBlocksChanged(object? sender, EventArgs e) => OnInlineImagesChanged();
+
+    private TerminalCommandBlock? CommandBlockAtCell(ViewportPoint cell)
+    {
+        if (!EnableShellIntegration || _frame is not { } frame || _session is not { } session || !session.CommandBlocks.HasBlocks)
+            return null;
+        return session.CommandBlocks.BlockAtAbsoluteRow(frame.Scrollbar.Offset + cell.Row);
+    }
+
+    private bool TryToggleCommandBlockAtGutter(TerminalPointerEventArgs e)
+    {
+        if (e.Cell.Column > 0) return false;
+        var block = CommandBlockAtCell(e.Cell);
+        if (block is null || block.OutputStartRow is null) return false;
+        // Toggle when clicking the gutter bar (column 0 on prompt row or any collapsed output row).
+        var absRow = _frame!.Scrollbar.Offset + e.Cell.Row;
+        if (absRow == block.PromptRow || block.IsCollapsed)
+        {
+            return _session?.CommandBlocks.ToggleCollapse(block.Id) == true;
+        }
+        return false;
+    }
+
+    private bool TryRaiseCommandBlockContext(TerminalPointerEventArgs e)
+    {
+        if (CommandBlockContextRequested is null) return false;
+        var block = CommandBlockAtCell(e.Cell);
+        if (block is null) return false;
+        CommandBlockContextRequested.Invoke(this, block);
+        return true;
+    }
+
+    private void UpdateCommandBlockTooltip(ViewportPoint cell)
+    {
+        if (cell.Column > 1 || !EnableShellIntegration)
+        {
+            ToolTip.SetTip(_view, null);
+            return;
+        }
+        var block = CommandBlockAtCell(cell);
+        if (block is null)
+        {
+            ToolTip.SetTip(_view, null);
+            return;
+        }
+        var status = block.IsRunning
+            ? "Running"
+            : (block.ExitCode is { } code ? $"Exit {code}" : block.State.ToString());
+        var tip = string.IsNullOrWhiteSpace(block.CommandLine)
+            ? status
+            : $"{block.CommandLine} ({status})";
+        ToolTip.SetTip(_view, tip);
     }
 
     private LinkHit? FindLink(ViewportPoint cell) =>

@@ -1,4 +1,6 @@
 using Octopus.Core.Agents;
+using Octopus.Core.Mcp;
+using Octopus.Core.Usage;
 
 namespace Octopus.Core.Settings;
 
@@ -22,6 +24,7 @@ public sealed class AppSettingsModel
     public CacheSettings Cache { get; set; } = new();
     public StarPromptSettings StarPrompt { get; set; } = new();
     public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
+    public UsageBudgetSettings UsageBudget { get; set; } = new();
 }
 
 /// <summary>Disk cache preferences for Markdown and cross-machine remote images.</summary>
@@ -283,6 +286,8 @@ public sealed class TerminalSettings
     public int InlineImageMaxMemoryMb { get; set; } = 32;
     /// <summary>Maximum decoded size (MB) allowed for a single inline image.</summary>
     public int InlineImageMaxSingleMb { get; set; } = 8;
+    /// <summary>Inject OSC 133/633 shell integration hooks and show interactive command blocks in terminals (Issue #67).</summary>
+    public bool EnableShellIntegration { get; set; } = true;
 }
 
 public sealed class AgentSettings
@@ -302,6 +307,8 @@ public sealed class AgentSettings
     public bool AcpEnableClientTerminal { get; set; }
     /// <summary>Global MCP servers forwarded to ACP agents in <c>session/new</c>, <c>session/load</c>, <c>session/resume</c>, and <c>session/fork</c>.</summary>
     public List<AcpMcpServerConfig> AcpMcpServers { get; set; } = [];
+    /// <summary>Unified user-managed MCP server registry (stdio + http/sse) with per-agent assignment (Issue #77).</summary>
+    public List<McpServerRecord> McpServers { get; set; } = [];
     /// <summary>Multi-agent delegation, @-mention routing, and cross-session collaboration settings.</summary>
     public CollabSettings Collab { get; set; } = new();
     /// <summary>The permission level of every agent that has none of its own.</summary>

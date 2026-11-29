@@ -43,12 +43,63 @@
             </vm:FileHeaderBar.Trailing>
         </vm:FileHeaderBar>
 
-        <Grid Grid.Row="1">
+        <StackPanel Grid.Row="1">
+            <!-- Three-way merge / conflict resolution bar (Issue #74) -->
+            <Border IsVisible="{Binding IsConflictMode}" Padding="12,8"
+                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock FontWeight="SemiBold" Text="{Binding ConflictStatusText}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                            <arc:Button Size="Small" Variant="Ghost" Classes.active="{Binding ComparingWithOurs}"
+                                        Content="{Binding CompareOursLabel}" Command="{Binding CompareWithOursCommand}" />
+                            <arc:Button Size="Small" Variant="Ghost" Classes.active="{Binding ComparingWithTheirs}"
+                                        Content="{Binding CompareTheirsLabel}" Command="{Binding CompareWithTheirsCommand}" />
+                            <arc:Button Size="Small" Variant="Secondary" Content="{Binding AcceptAllOursLabel}" Command="{Binding AcceptAllOursCommand}" />
+                            <arc:Button Size="Small" Variant="Secondary" Content="{Binding AcceptAllTheirsLabel}" Command="{Binding AcceptAllTheirsCommand}" />
+                            <arc:Button Size="Small" Variant="Primary" Content="{Binding SaveResolveLabel}" Command="{Binding SaveAndMarkResolvedCommand}" />
+                        </StackPanel>
+                    </Grid>
+                    <ScrollViewer MaxHeight="110" IsVisible="{Binding HasConflictHunks}">
+                        <ItemsControl ItemsSource="{Binding ConflictHunks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ConflictHunkRowViewModel">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,2">
+                                        <TextBlock FontWeight="SemiBold" FontSize="11" Text="{Binding Header}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                                            <Run Text="Ours: " />
+                                            <Run Text="{Binding OursPreview}" />
+                                            <Run Text="  |  Theirs: " />
+                                            <Run Text="{Binding TheirsPreview}" />
+                                        </TextBlock>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                                            <arc:Button Size="Small" Variant="Ghost"
+                                                        Content="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).HunkOursLabel}"
+                                                        Command="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).AcceptHunkOursCommand}"
+                                                        CommandParameter="{Binding}" />
+                                            <arc:Button Size="Small" Variant="Ghost"
+                                                        Content="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).HunkTheirsLabel}"
+                                                        Command="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).AcceptHunkTheirsCommand}"
+                                                        CommandParameter="{Binding}" />
+                                            <arc:Button Size="Small" Variant="Ghost"
+                                                        Content="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).HunkBothLabel}"
+                                                        Command="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).AcceptHunkBothCommand}"
+                                                        CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
             <arc:Alert Margin="12,8,12,4" Tone="Warning" Title="{Binding TruncatedNotice}"
                        IsVisible="{Binding HasTruncatedNotice}" />
             <arc:Alert Margin="12,8,12,4" Tone="Danger" Title="{l:AppLangResource MdSaveFailedTitle}"
                        Content="{Binding SaveError}" IsVisible="{Binding HasSaveError}" />
-        </Grid>
+        </StackPanel>
 
         <!-- Monaco DiffEditor when both sides are available; unified CodeView fallback for truncated / remote diffs. -->
         <Grid Grid.Row="2">

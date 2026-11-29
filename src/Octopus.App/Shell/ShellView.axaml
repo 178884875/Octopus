@@ -21,7 +21,7 @@
              x:DataType="vm:ShellViewModel">
     <Grid x:Name="Root" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
         <appearance:ThemeAmbientGridOverlay />
-        <Grid x:Name="ShellFrame" RowDefinitions="*,Auto">
+        <Grid x:Name="ShellFrame" RowDefinitions="*,Auto,Auto">
         <Grid x:Name="Main" Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="0" />
@@ -122,8 +122,29 @@
             </Border>
         </Grid>
 
+        <!-- Persistent visible banner whenever the hard usage budget circuit breaker is tripped (Issue #78). -->
+        <Border x:Name="BudgetTrippedBar" Grid.Row="1"
+                IsVisible="{Binding ShowBudgetTrippedBanner}"
+                Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                BorderBrush="{arc:ArcDesignTokenResource Danger}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <lucide:LucideIcon Kind="ShieldAlert" Size="14" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                    <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Danger}"
+                               Text="{Binding BudgetBannerText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <arc:Button Size="Small" Variant="Secondary" Content="{Binding BudgetBypassOnceLabel}" Command="{Binding BypassBudgetOnceCommand}" />
+                    <arc:Button Size="Small" Variant="Secondary" Content="{Binding BudgetBypass30MinLabel}" Command="{Binding BypassBudget30MinCommand}" />
+                    <arc:Button Size="Small" Variant="Ghost" Content="{Binding BudgetSettingsLabel}" Command="{Binding OpenBudgetSettingsCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- Minimal 24px bottom status bar: quiet context on the left, mode/panel/settings controls on the right. -->
-        <Border x:Name="StatusBar" Grid.Row="1" Height="24"
+        <Border x:Name="StatusBar" Grid.Row="2" Height="24"
                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="0,1,0,0"

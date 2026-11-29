@@ -278,6 +278,32 @@ export function costSummary() {
   return result;
 }
 
+/**
+ * Aggregated estimated USD spend totals ({ today, week, month, perAgentToday }) for the host hard-budget guard.
+ */
+export function budgetSpendSummary() {
+  const monthDays = lastDays(30);
+  const weekSet = new Set(monthDays.slice(-7));
+  const monthSet = new Set(monthDays);
+  const todayDay = monthDays[monthDays.length - 1];
+  let today = 0;
+  let week = 0;
+  let month = 0;
+  const perAgentToday = {};
+  for (const [key, row] of totals) {
+    const [day, agent] = key.split('|');
+    if (!monthSet.has(day)) continue;
+    const c = Number.isFinite(row.cost) ? row.cost : 0;
+    month += c;
+    if (weekSet.has(day)) week += c;
+    if (day === todayDay) {
+      today += c;
+      perAgentToday[agent] = (perAgentToday[agent] ?? 0) + c;
+    }
+  }
+  return { today, week, month, perAgentToday };
+}
+
 /** New prices change every cost already counted: forget the totals, so the next scan reads every record again. */
 function forget() {
   files.clear();

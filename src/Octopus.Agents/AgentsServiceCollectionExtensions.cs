@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Agents.Accounts;
+using Octopus.Agents.Mcp;
 using Octopus.Agents.Probes;
 using Octopus.Agents.Providers;
 using Octopus.Agents.Sessions;
@@ -30,6 +31,8 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<ISystemProxy, SystemProxy>();
         services.AddSingleton<ISignalHub, SignalHub>();
         services.AddSingleton<ISignalAttachPlanner, SignalAttachPlanner>();
+        services.AddSingleton<IMcpClient, McpJsonRpcClient>();
+        services.AddSingleton<McpConfigInjector>();
         services.AddSingleton<IProbeRunner, ProbeRunner>();
         services.TryAddSingleton<IAccountStore, InMemoryAccountStore>();
         services.TryAddSingleton<IProviderStore, InMemoryProviderStore>();

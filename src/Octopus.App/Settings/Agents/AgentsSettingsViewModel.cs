@@ -75,7 +75,7 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
         _opener = opener;
         _store = store;
         _dialogs = dialogs;
-        _services = new AgentServices(settings, compiler, discovery, opener, pathPicker, accounts, dialogs, launchPlanner, projects, sessions, providers, navigator);
+        _services = new AgentServices(settings, compiler, discovery, opener, pathPicker, accounts, dialogs, launchPlanner, projects, sessions, providers, navigator, catalog);
         _isScanning = scanner.IsScanning;
         BuildPermissionOptions();
         BuildAcpAdapterPolicyOptions();

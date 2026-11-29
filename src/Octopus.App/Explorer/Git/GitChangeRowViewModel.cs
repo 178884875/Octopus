@@ -34,9 +34,14 @@ public sealed partial class GitChangeRowViewModel(GitChange change) : Observable
     public string ActionText => AppLangResources.Get(IsStaged ? AppLangResourceKind.ExplorerUnstage : AppLangResourceKind.ExplorerStage);
 
     public bool IsUntracked => Change.Kind == GitChangeKind.Untracked;
+    public bool IsConflicted => Change.Kind == GitChangeKind.Conflicted;
+    public bool IsNormalChange => !IsConflicted;
+    public string UseOursTooltip => Octopus.App.Plugins.PluginText.Get("采用我方版本 (Ours)", "Use Ours");
+    public string UseTheirsTooltip => Octopus.App.Plugins.PluginText.Get("采用对方版本 (Theirs)", "Use Theirs");
+    public string OpenMergeTooltip => Octopus.App.Plugins.PluginText.Get("打开三方合并视图", "Open merge view");
 
     /// <summary>A change not staged can be thrown away: a tracked file goes back to the index, an untracked one is deleted.</summary>
-    public bool CanDiscard => !IsStaged;
+    public bool CanDiscard => !IsStaged && !IsConflicted;
     public LucideIconKind DiscardIcon => IsUntracked ? LucideIconKind.Trash2 : LucideIconKind.Undo2;
     public string DiscardText => AppLangResources.Get(IsUntracked ? AppLangResourceKind.ExplorerDeleteUntracked : AppLangResourceKind.ExplorerDiscard);
 }

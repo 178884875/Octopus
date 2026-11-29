@@ -1,0 +1,344 @@
+using System.Text;
+using TKCode.Terminal.Core;
+
+namespace Octopus.Terminal.Avalonia.CommandBlocks;
+
+/// <summary>Tracked command block backed by OSC 133 / OSC 633 semantic prompt events.</summary>
+public sealed class TerminalCommandBlock
+{
+    public required long Id { get; init; }
+    public CommandState State { get; internal set; } = CommandState.Prompt;
+    public int? ExitCode { get; internal set; }
+    public string? CommandLine { get; internal set; }
+    public long PromptRow { get; internal set; }
+    public long? OutputStartRow { get; internal set; }
+    public long EndRow { get; internal set; }
+    public bool IsCollapsed { get; internal set; }
+    public DateTimeOffset PromptAt { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? StartedAt { get; internal set; }
+    public DateTimeOffset? EndedAt { get; internal set; }
+
+    public bool IsFailed => State == CommandState.Finished && ExitCode is { } code and not 0;
+    public bool IsSucceeded => State == CommandState.Finished && ExitCode is 0 or null;
+    public bool IsRunning => State == CommandState.Running;
+
+    public long OutputLineCount => OutputStartRow is { } start && EndRow >= start
+        ? Math.Max(0, EndRow - start + 1)
+        : 0;
+
+    public TerminalCommandBlock Snapshot() => new()
+    {
+        Id = Id,
+        State = State,
+        ExitCode = ExitCode,
+        CommandLine = CommandLine,
+        PromptRow = PromptRow,
+        OutputStartRow = OutputStartRow,
+        EndRow = EndRow,
+        IsCollapsed = IsCollapsed,
+        PromptAt = PromptAt,
+        StartedAt = StartedAt,
+        EndedAt = EndedAt,
+    };
+}
+
+/// <summary>
+/// Thread-safe store of OSC 133 / 633 command blocks for one <see cref="TerminalSession"/>.
+/// Stays completely empty until a shell actually emits semantic prompt sequences, so non-integrated terminals are untouched.
+/// </summary>
+public sealed class TerminalCommandBlockStore
+{
+    public const int MaxBlocks = 1000;
+
+    private readonly Lock _gate = new();
+    private readonly List<TerminalCommandBlock> _blocks = [];
+    private long _nextId = 1;
+    private string? _pendingCommandLine;
+
+    public event EventHandler? Changed;
+
+    public bool HasBlocks { get { lock (_gate) return _blocks.Count > 0; } }
+
+    public IReadOnlyList<TerminalCommandBlock> SnapshotAll()
+    {
+        lock (_gate)
+        {
+            return _blocks.Select(b => b.Snapshot()).ToList();
+        }
+    }
+
+    public TerminalCommandBlock? BlockAtAbsoluteRow(long absoluteRow)
+    {
+        lock (_gate)
+        {
+            for (var i = _blocks.Count - 1; i >= 0; i--)
+            {
+                var b = _blocks[i];
+                var top = b.PromptRow;
+                var bottom = Math.Max(b.PromptRow, b.EndRow);
+                if (absoluteRow >= top && absoluteRow <= bottom)
+                {
+                    return b.Snapshot();
+                }
+            }
+            return null;
+        }
+    }
+
+    public TerminalCommandBlock? FindById(long id)
+    {
+        lock (_gate)
+        {
+            var found = _blocks.FirstOrDefault(b => b.Id == id);
+            return found?.Snapshot();
+        }
+    }
+
+    public bool ToggleCollapse(long id)
+    {
+        var changed = false;
+        lock (_gate)
+        {
+            var block = _blocks.FirstOrDefault(b => b.Id == id);
+            if (block is not null && block.OutputStartRow is not null)
+            {
+                block.IsCollapsed = !block.IsCollapsed;
+                changed = true;
+            }
+        }
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
+        return changed;
+    }
+
+    public TerminalCommandBlock? FindPreviousFailedBlock(long beforeAbsoluteRow)
+    {
+        lock (_gate)
+        {
+            for (var i = _blocks.Count - 1; i >= 0; i--)
+            {
+                var b = _blocks[i];
+                if (b.IsFailed && b.PromptRow < beforeAbsoluteRow)
+                {
+                    return b.Snapshot();
+                }
+            }
+            // Wrap around to the most recent failed block if none above.
+            for (var i = _blocks.Count - 1; i >= 0; i--)
+            {
+                if (_blocks[i].IsFailed) return _blocks[i].Snapshot();
+            }
+            return null;
+        }
+    }
+
+    public TerminalCommandBlock? FindPreviousBlock(long beforeAbsoluteRow)
+    {
+        lock (_gate)
+        {
+            for (var i = _blocks.Count - 1; i >= 0; i--)
+            {
+                if (_blocks[i].PromptRow < beforeAbsoluteRow) return _blocks[i].Snapshot();
+            }
+            return null;
+        }
+    }
+
+    public TerminalCommandBlock? FindNextBlock(long afterAbsoluteRow)
+    {
+        lock (_gate)
+        {
+            for (var i = 0; i < _blocks.Count; i++)
+            {
+                if (_blocks[i].PromptRow > afterAbsoluteRow) return _blocks[i].Snapshot();
+            }
+            return null;
+        }
+    }
+
+    public void OnSemanticPrompt(in SemanticPromptEvent e, long currentAbsoluteRow, string? trackerCommandLine = null)
+    {
+        lock (_gate)
+        {
+            switch (e.Kind)
+            {
+                case SemanticPromptKind.PromptStart:
+                {
+                    if (_blocks.Count > 0)
+                    {
+                        var prev = _blocks[^1];
+                        if (prev.State is CommandState.Prompt or CommandState.Input)
+                        {
+                            prev.State = CommandState.Abandoned;
+                            prev.EndRow = Math.Max(prev.PromptRow, currentAbsoluteRow - 1);
+                        }
+                        else if (prev.State == CommandState.Running)
+                        {
+                            prev.EndRow = Math.Max(prev.EndRow, currentAbsoluteRow - 1);
+                        }
+                    }
+
+                    var block = new TerminalCommandBlock
+                    {
+                        Id = _nextId++,
+                        State = CommandState.Prompt,
+                        PromptRow = currentAbsoluteRow,
+                        EndRow = currentAbsoluteRow,
+                        PromptAt = DateTimeOffset.UtcNow,
+                    };
+                    _blocks.Add(block);
+                    if (_blocks.Count > MaxBlocks) _blocks.RemoveAt(0);
+                    break;
+                }
+
+                case SemanticPromptKind.InputStart:
+                {
+                    var current = EnsureCurrentLocked(currentAbsoluteRow);
+                    current.State = CommandState.Input;
+                    current.EndRow = Math.Max(current.EndRow, currentAbsoluteRow);
+                    break;
+                }
+
+                case SemanticPromptKind.OutputStart:
+                {
+                    var current = EnsureCurrentLocked(currentAbsoluteRow);
+                    current.State = CommandState.Running;
+                    current.StartedAt ??= DateTimeOffset.UtcNow;
+                    current.OutputStartRow ??= currentAbsoluteRow;
+                    current.EndRow = Math.Max(current.EndRow, currentAbsoluteRow);
+                    var cmd = !string.IsNullOrWhiteSpace(e.CommandLine)
+                        ? e.CommandLine
+                        : (!string.IsNullOrWhiteSpace(_pendingCommandLine) ? _pendingCommandLine : trackerCommandLine);
+                    if (!string.IsNullOrWhiteSpace(cmd))
+                    {
+                        current.CommandLine = cmd.Trim();
+                    }
+                    _pendingCommandLine = null;
+                    break;
+                }
+
+                case SemanticPromptKind.CommandEnd:
+                {
+                    var current = _blocks.Count > 0 ? _blocks[^1] : null;
+                    if (current is not null)
+                    {
+                        current.State = CommandState.Finished;
+                        current.ExitCode = e.ExitCode;
+                        current.EndedAt = DateTimeOffset.UtcNow;
+                        current.EndRow = Math.Max(current.EndRow, Math.Max(current.PromptRow, currentAbsoluteRow - 1));
+                        if (string.IsNullOrWhiteSpace(current.CommandLine) && !string.IsNullOrWhiteSpace(trackerCommandLine))
+                        {
+                            current.CommandLine = trackerCommandLine.Trim();
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Handles custom OSC 133;E (cmdline) and OSC 633;A/B/C/D/E payloads arriving via <c>UnknownOsc</c>.</summary>
+    public void OnUnknownOsc(ReadOnlySpan<byte> payload, long currentAbsoluteRow)
+    {
+        if (payload.IsEmpty) return;
+        var text = Encoding.UTF8.GetString(payload);
+        if (text.StartsWith("133;E;", StringComparison.Ordinal))
+        {
+            var cmd = text[6..].Trim();
+            if (cmd.Length > 0)
+            {
+                lock (_gate)
+                {
+                    _pendingCommandLine = cmd;
+                    if (_blocks.Count > 0 && _blocks[^1].State is CommandState.Prompt or CommandState.Input or CommandState.Running)
+                    {
+                        _blocks[^1].CommandLine = cmd;
+                    }
+                }
+            }
+            return;
+        }
+
+        if (!text.StartsWith("633;", StringComparison.Ordinal)) return;
+        var rest = text[4..];
+        if (rest.Length == 0) return;
+
+        switch (rest[0])
+        {
+            case 'A':
+                OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.PromptStart, true, null, null, null), currentAbsoluteRow);
+                break;
+            case 'B':
+                OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.InputStart, true, null, null, null), currentAbsoluteRow);
+                break;
+            case 'C':
+                OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.OutputStart, true, null, null, null), currentAbsoluteRow);
+                break;
+            case 'D':
+            {
+                int? exitCode = null;
+                var semi = rest.IndexOf(';');
+                if (semi >= 0 && int.TryParse(rest[(semi + 1)..].Split(';')[0], out var parsed))
+                {
+                    exitCode = parsed;
+                }
+                OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.CommandEnd, true, exitCode, null, null), currentAbsoluteRow);
+                break;
+            }
+            case 'E':
+            {
+                var semi = rest.IndexOf(';');
+                if (semi >= 0)
+                {
+                    var body = rest[(semi + 1)..];
+                    var nonceSep = body.LastIndexOf(';');
+                    var cmd = (nonceSep > 0 ? body[..nonceSep] : body).Trim();
+                    if (cmd.Length > 0)
+                    {
+                        lock (_gate)
+                        {
+                            _pendingCommandLine = cmd;
+                            if (_blocks.Count > 0) _blocks[^1].CommandLine = cmd;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    public void UpdateActiveEndRow(long currentAbsoluteRow)
+    {
+        lock (_gate)
+        {
+            if (_blocks.Count > 0 && _blocks[^1].State == CommandState.Running && currentAbsoluteRow > _blocks[^1].EndRow)
+            {
+                _blocks[^1].EndRow = currentAbsoluteRow;
+            }
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _blocks.Clear();
+            _pendingCommandLine = null;
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private TerminalCommandBlock EnsureCurrentLocked(long currentAbsoluteRow)
+    {
+        if (_blocks.Count > 0) return _blocks[^1];
+        var created = new TerminalCommandBlock
+        {
+            Id = _nextId++,
+            State = CommandState.Prompt,
+            PromptRow = currentAbsoluteRow,
+            EndRow = currentAbsoluteRow,
+        };
+        _blocks.Add(created);
+        return created;
+    }
+}

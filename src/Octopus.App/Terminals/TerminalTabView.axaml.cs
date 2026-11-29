@@ -23,6 +23,7 @@ public partial class TerminalTabView : UserControl, ITabContent
         Terminal.PathActivated += OnPathActivated;
         Terminal.LinkExited += OnLinkExited;
         Terminal.StartFailed += OnStartFailed;
+        Terminal.CommandBlockContextRequested += OnCommandBlockContextRequested;
         // Every run of the process (the first one and each restart) begins the connection's progress.
         Terminal.PropertyChanged += (_, e) =>
         {
@@ -36,6 +37,44 @@ public partial class TerminalTabView : UserControl, ITabContent
                 AppHost.Get<Activity.IItemActivityService>().ReportTitle(model.Item.Id, title);
             }
         };
+    }
+
+    private void OnCommandBlockContextRequested(object? sender, Octopus.Terminal.Avalonia.CommandBlocks.TerminalCommandBlock block)
+    {
+        var menu = new MenuFlyout();
+        var copyItem = new MenuItem { Header = Plugins.PluginText.Get("复制本块输出", "Copy block output") };
+        copyItem.Click += (_, _) => _ = Terminal.CopyBlockOutputAsync(block.Id);
+        menu.Items.Add(copyItem);
+
+        if (!string.IsNullOrWhiteSpace(block.CommandLine))
+        {
+            var rerunItem = new MenuItem { Header = Plugins.PluginText.Get("重跑此命令", "Rerun command") };
+            rerunItem.Click += (_, _) => Terminal.RerunCommandBlock(block.Id);
+            menu.Items.Add(rerunItem);
+        }
+
+        if (block.OutputStartRow is not null)
+        {
+            var foldItem = new MenuItem
+            {
+                Header = block.IsCollapsed
+                    ? Plugins.PluginText.Get("展开此块输出", "Expand block output")
+                    : Plugins.PluginText.Get("折叠此块输出", "Collapse block output"),
+            };
+            foldItem.Click += (_, _) => Terminal.ToggleCommandBlockCollapse(block.Id);
+            menu.Items.Add(foldItem);
+        }
+
+        var searchItem = new MenuItem { Header = Plugins.PluginText.Get("在块内搜索", "Search in block") };
+        searchItem.Click += (_, _) => Terminal.SearchInCommandBlock(block.Id);
+        menu.Items.Add(searchItem);
+
+        menu.Items.Add(new Separator());
+        var jumpFailed = new MenuItem { Header = Plugins.PluginText.Get("跳到上一条失败命令", "Jump to previous failed command") };
+        jumpFailed.Click += (_, _) => Terminal.JumpToPreviousFailedCommand();
+        menu.Items.Add(jumpFailed);
+
+        menu.ShowAt(Terminal, showAtPointer: true);
     }
 
     /// <summary>A file goes to a tab of the workspace, a folder to the system's file manager.</summary>

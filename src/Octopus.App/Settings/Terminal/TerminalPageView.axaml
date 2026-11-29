@@ -92,6 +92,18 @@
                                  Label="{Binding InlineImageMemoryHeader}"
                                  IsLabelVisible="False" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding ShellIntegrationHeader}"
+                             settings:SettingHelp.Tip="{Binding ShellIntegrationHint}">
+                <arc:Switch IsChecked="{Binding EnableShellIntegration, Mode=TwoWay}"
+                            HorizontalAlignment="Right"
+                            AutomationProperties.Name="{Binding ShellIntegrationHeader}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding ShellIntegrationSnippetHeader}"
+                             IsVisible="{Binding EnableShellIntegration}">
+                <SelectableTextBlock Classes="mono"
+                                     Text="{Binding ShellIntegrationSnippet}"
+                                     TextWrapping="Wrap" />
+            </arc:SettingsRow>
         </arc:SettingsGroup>
     </StackPanel>
 </UserControl>

@@ -7,6 +7,7 @@ using Octopus.App.Common;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
+using Octopus.Core.Usage;
 using Octopus.Platform;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -30,7 +31,10 @@ public sealed class ItemLaunchService(
     IAgentAccountService? accounts = null,
     CollabCliMcpInjector? collabInjector = null,
     IAgentBackendResolver? backends = null,
-    ProviderMaterializer? materializer = null) : IItemLaunchService
+    ProviderMaterializer? materializer = null,
+    IUsageBudgetGuard? budgetGuard = null,
+    Octopus.Agents.Mcp.McpConfigInjector? mcpInjector = null,
+    IAppPaths? appPaths = null) : IItemLaunchService
 {
     /// <summary>Points at an <c>octopus-signal</c> build when it is not next to the app (development).</summary>
     public const string ForwarderVariable = "OCTOPUS_SIGNAL_FORWARDER";
@@ -93,7 +97,8 @@ public sealed class ItemLaunchService(
             // The debug log is what the terminal shows of the connection while it is made (see SshConnectProgress).
             if (project.SshHost is not { } host)
             {
-                return new TerminalLaunch(planner.PlanShell(cwd, current.Terminal.Shell));
+                var integrationRoot = appPaths is not null ? Path.Combine(appPaths.CacheDirectory, "shell-integration") : null;
+                return new TerminalLaunch(planner.PlanShell(cwd, current.Terminal.Shell, current.Terminal.EnableShellIntegration, integrationRoot));
             }
             var known = hosts?.Current.Hosts.FirstOrDefault(h => h.Alias == host);
             var shellSpec = known?.Protocol switch
@@ -110,6 +115,16 @@ public sealed class ItemLaunchService(
             throw new InvalidOperationException("Agents do not run in a project on an SSH host.");
         }
         var definition = (item.AgentId is null ? null : catalog.Find(item.AgentId)) ?? throw new InvalidOperationException($"Unknown agent '{item.AgentId}'.");
+        string? budgetModelOverride = null;
+        if (budgetGuard is not null)
+        {
+            var decision = budgetGuard.CheckLaunch(definition.Id, project.Path, isBackground: false, consumeOneTimeBypass: true);
+            if (!decision.Allowed)
+            {
+                throw new InvalidOperationException(decision.BlockedReason ?? "Usage budget limit reached.");
+            }
+            budgetModelOverride = decision.OverrideModelId;
+        }
         // The prompt is for the first start only; a restored tab continues its session instead (when enabled).
         var restored = projects.WasRestored(item.Id);
         var canResume = allowResume && (!restored || current.Terminal.ResumeAgentsOnRestart);
@@ -120,7 +135,7 @@ public sealed class ItemLaunchService(
             && (item.Launch?.Resume == true || (restored && IsContinueLatestOwner(project, item, definition)));
         var launch = new AgentLaunchOptions
         {
-            Model = item.Launch?.Model,
+            Model = !string.IsNullOrWhiteSpace(budgetModelOverride) ? budgetModelOverride : item.Launch?.Model,
             Effort = item.Launch?.Effort,
             Fast = item.Launch?.Fast,
             Permission = item.Launch?.Permission,
@@ -178,9 +193,16 @@ public sealed class ItemLaunchService(
                 ? collabInjector?.PlanLease(definition, item, ResolveForwarderPath(), leaseId)
                 : collabInjector?.Plan(definition, item, ResolveForwarderPath()))
             : null;
+        var userMcp = current.Agents.McpServers.Count > 0 && appPaths is not null
+            ? (mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector()).PlanCliAttachment(
+                definition.Id,
+                current.Agents.McpServers,
+                cwd,
+                appPaths.CacheDirectory)
+            : null;
         try
         {
-            if (signal is not null || collab is not null)
+            if (signal is not null || collab is not null || userMcp is not null)
             {
                 var mergedArgs = new List<string>();
                 var mergedEnv = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -188,6 +210,21 @@ public sealed class ItemLaunchService(
                 {
                     mergedArgs.AddRange(signal.Arguments);
                     foreach (var (k, v) in signal.Environment) mergedEnv[k] = v;
+                }
+                if (userMcp is not null)
+                {
+                    mergedArgs.AddRange(userMcp.Arguments);
+                    foreach (var (k, v) in userMcp.Environment)
+                    {
+                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
+                        {
+                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                        }
+                        else
+                        {
+                            mergedEnv[k] = v;
+                        }
+                    }
                 }
                 if (collab is not null)
                 {

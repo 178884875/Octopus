@@ -318,6 +318,12 @@ public sealed class TerminalInputRouter(
             case TerminalShortcut.SelectAll:
                 session.Use(c => c.Select(SelectionRequest.All()));
                 return true;
+            case TerminalShortcut.PreviousPrompt:
+                return !session.CachedInputModes.AlternateScreen && session.JumpToPreviousPrompt();
+            case TerminalShortcut.NextPrompt:
+                return !session.CachedInputModes.AlternateScreen && session.JumpToNextPrompt();
+            case TerminalShortcut.PreviousFailedCommand:
+                return !session.CachedInputModes.AlternateScreen && session.JumpToPreviousFailedCommand();
             default:
                 return false;
         }

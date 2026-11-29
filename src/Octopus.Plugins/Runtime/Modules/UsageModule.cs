@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
+using Octopus.Core.Usage;
 using Octopus.Plugins.Usage;
 
 namespace Octopus.Plugins.Runtime.Modules;
@@ -11,11 +12,13 @@ namespace Octopus.Plugins.Runtime.Modules;
 public sealed class UsageModule : IPluginApiModule
 {
     private readonly UsageRegistry _registry;
+    private readonly IUsageBudgetGuard? _budgetGuard;
     private readonly ConcurrentDictionary<PluginHost, byte> _listeners = new();
 
-    public UsageModule(UsageRegistry registry)
+    public UsageModule(UsageRegistry registry, IUsageBudgetGuard? budgetGuard = null)
     {
         _registry = registry;
+        _budgetGuard = budgetGuard;
         registry.Changed += (_, change) =>
         {
             var payload = new JsonObject { ["agentId"] = change.AgentId, ["account"] = change.Account };
@@ -73,7 +76,27 @@ public sealed class UsageModule : IPluginApiModule
             result["stale"] = state.IsStale(DateTimeOffset.Now);
             return result.ToJsonString();
         });
+        router.Notify("usage.reportSpend", call =>
+        {
+            if (_budgetGuard is null || call.Plugin.Manifest.Contributes.UsageProviders.Count == 0) return;
+            var today = ReadDouble(call["today"]);
+            var week = ReadDouble(call["week"]);
+            var month = ReadDouble(call["month"]);
+            Dictionary<string, double>? perAgent = null;
+            if (call["perAgentToday"] is JsonObject agentObj)
+            {
+                perAgent = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (k, v) in agentObj)
+                {
+                    if (!string.IsNullOrWhiteSpace(k)) perAgent[k] = ReadDouble(v);
+                }
+            }
+            _budgetGuard.ReportSpend(new UsageSpendSnapshot(today, week, month, perAgent, UpdatedAt: DateTimeOffset.UtcNow));
+        });
     }
+
+    private static double ReadDouble(JsonNode? node) =>
+        node is JsonValue v && v.TryGetValue<double>(out var d) && double.IsFinite(d) ? Math.Max(0, d) : 0;
 
     public void Subscribed(PluginHost plugin, PluginSubscription subscription)
     {

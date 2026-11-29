@@ -12,15 +12,24 @@ public sealed class TerminalLaunchPlanner(
     IExecutableLocator? locator = null) : ITerminalLaunchPlanner
 {
     /// <inheritdoc />
-    public LaunchSpec PlanShell(string? workingDirectory, string? shellPath = null)
+    public LaunchSpec PlanShell(string? workingDirectory, string? shellPath = null) =>
+        PlanShell(workingDirectory, shellPath, enableShellIntegration: false, scriptRoot: null);
+
+    /// <inheritdoc />
+    public LaunchSpec PlanShell(string? workingDirectory, string? shellPath, bool enableShellIntegration, string? scriptRoot)
     {
         var shell = ResolveShell(shellPath);
         var resolvedDirectory = ResolveDirectory(workingDirectory);
-        return new LaunchSpec(
+        var spec = new LaunchSpec(
             shell.Path,
             shells.GetInteractiveArguments(shell, resolvedDirectory),
             resolvedDirectory,
             environment.Build());
+        if (enableShellIntegration && !string.IsNullOrWhiteSpace(scriptRoot))
+        {
+            spec = ShellIntegration.ShellIntegrationPlanner.Enrich(shell, spec, scriptRoot);
+        }
+        return spec;
     }
 
     /// <inheritdoc />

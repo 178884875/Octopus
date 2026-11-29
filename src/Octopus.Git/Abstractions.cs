@@ -241,7 +241,89 @@ public interface IGitService
         string worktreePath,
         string? baseRef = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Detects any in-progress merge, rebase, or cherry-pick operation and all unmerged paths (works in linked worktrees too).</summary>
+    Task<GitOperationState> GetOperationStateAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GitOperationState.Idle);
+
+    /// <summary>Merges <paramref name="branchName"/> into HEAD without spawning an interactive editor.</summary>
+    Task<GitCommandResult> MergeAsync(string repositoryRoot, string branchName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Merge is not supported on this git backend."));
+
+    Task<GitCommandResult> MergeContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Merge continue is not supported on this git backend."));
+
+    Task<GitCommandResult> MergeAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Merge abort is not supported on this git backend."));
+
+    /// <summary>Rebases the current branch onto <paramref name="ontoRef"/>.</summary>
+    Task<GitCommandResult> RebaseAsync(string repositoryRoot, string ontoRef, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Rebase is not supported on this git backend."));
+
+    Task<GitCommandResult> RebaseContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Rebase continue is not supported on this git backend."));
+
+    Task<GitCommandResult> RebaseAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Rebase abort is not supported on this git backend."));
+
+    Task<GitCommandResult> RebaseSkipAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Rebase skip is not supported on this git backend."));
+
+    /// <summary>Applies <paramref name="commitHash"/> onto HEAD via <c>git cherry-pick</c>.</summary>
+    Task<GitCommandResult> CherryPickAsync(string repositoryRoot, string commitHash, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Cherry-pick is not supported on this git backend."));
+
+    Task<GitCommandResult> CherryPickContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Cherry-pick continue is not supported on this git backend."));
+
+    Task<GitCommandResult> CherryPickAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Cherry-pick abort is not supported on this git backend."));
+
+    /// <summary>Reads base (:1:), ours (:2:), theirs (:3:), and current working-tree text for a conflicted file.</summary>
+    Task<GitConflictVersions?> GetConflictVersionsAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
+        Task.FromResult<GitConflictVersions?>(null);
+
+    /// <summary>Resolves a conflicted file by taking our version and staging it.</summary>
+    Task<GitCommandResult> ResolveConflictUseOursAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Conflict resolution is not supported on this git backend."));
+
+    /// <summary>Resolves a conflicted file by taking their version and staging it.</summary>
+    Task<GitCommandResult> ResolveConflictUseTheirsAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Conflict resolution is not supported on this git backend."));
+
+    /// <summary>Marks a manually edited conflicted file as resolved (<c>git add</c>).</summary>
+    Task<GitCommandResult> MarkConflictResolvedAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
+        StageAsync(repositoryRoot, [path], cancellationToken);
 }
+
+public enum GitOperationKind
+{
+    None,
+    Merge,
+    Rebase,
+    CherryPick,
+}
+
+public sealed record GitOperationState(
+    GitOperationKind Kind,
+    string? TargetRef,
+    IReadOnlyList<string> ConflictedPaths,
+    int? RebaseStep = null,
+    int? RebaseTotal = null)
+{
+    public static GitOperationState Idle { get; } = new(GitOperationKind.None, null, []);
+    public bool IsActive => Kind != GitOperationKind.None || ConflictedPaths.Count > 0;
+}
+
+public sealed record GitConflictVersions(
+    string Path,
+    string BaseText,
+    string OursText,
+    string TheirsText,
+    string WorkingText,
+    bool HasBase,
+    bool HasOurs,
+    bool HasTheirs);
 
 /// <param name="GitDirectory">Holds HEAD and index (per worktree).</param>
 /// <param name="CommonDirectory">Holds refs and packed-refs; the same as <paramref name="GitDirectory"/> outside a linked worktree.</param>

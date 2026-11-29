@@ -228,6 +228,28 @@ public partial class GitTabView : UserControl
             HasSeparatorBefore = menu.Items.Count > 0,
         });
         var deletable = model.LocalBranches.Where(b => !b.IsCurrent).ToList();
+        var mergeTargets = model.LocalBranches.Where(b => !b.IsCurrent).Concat(remotes).ToList();
+        if (mergeTargets.Count > 0)
+        {
+            var mergeMenu = new MenuEntry
+            {
+                Header = Plugins.PluginText.Get("合并到此分支…", "Merge into current…"),
+                Icon = ArcIcons.GitBranch,
+                HasSeparatorBefore = true,
+            };
+            var rebaseMenu = new MenuEntry
+            {
+                Header = Plugins.PluginText.Get("变基到…", "Rebase onto…"),
+                Icon = ArcIcons.GitBranch,
+            };
+            foreach (var branch in mergeTargets)
+            {
+                mergeMenu.Items.Add(new MenuEntry { Header = branch.Name, Icon = ArcIcons.GitBranch, Command = model.MergeBranchCommand, CommandParameter = branch });
+                rebaseMenu.Items.Add(new MenuEntry { Header = branch.Name, Icon = ArcIcons.GitBranch, Command = model.RebaseOntoCommand, CommandParameter = branch });
+            }
+            menu.Items.Add(mergeMenu);
+            menu.Items.Add(rebaseMenu);
+        }
         if (deletable.Count > 0)
         {
             var delete = new MenuEntry { Header = AppLangResources.Get(AppLangResourceKind.ExplorerDeleteBranch), Icon = ArcIcons.Trash2 };
