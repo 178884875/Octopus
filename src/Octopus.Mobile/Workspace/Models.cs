@@ -87,7 +87,7 @@ public sealed partial class RemoteHost : ObservableObject
     public ObservableCollection<RemoteProjectGroup> ProjectGroups { get; } = [];
     public ObservableCollection<RemoteBot> Bots { get; } = [];
     public ObservableCollection<RemoteBotGroup> BotGroups { get; } = [];
-    public IReadOnlyList<AgentOption> Agents { get; set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<AgentOption> Agents { get; set; } = [];
 
     public bool IsOnline => Link != HostLink.Offline;
     public bool IsCloudTransitioning => IsCloud && CloudState is "starting" or "provisioning" or "stopping";

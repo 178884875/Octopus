@@ -102,7 +102,7 @@ public class RemoteEndToEndTests
         {
             Workspace = new HostWorkspace(Projects, AppHost.Get<IItemLaunchService>(), Programs, Sessions, AppHost.Get<ITabContentRegistry>(),
                 AppHost.Get<IItemActivityService>(), AppHost.Get<IAgentCatalog>(), AppHost.Get<IAgentScanner>(), AppHost.Get<ISettingsStore>(), AppHost.Get<IShellResolver>(),
-                AppHost.Get<Octopus.FileSystem.IFileTreeService>(), AppHost.Get<Octopus.Git.IGitService>(), AppHost.Get<Octopus.App.Common.PathComparer>());
+                AppHost.Get<Octopus.FileSystem.IFileTreeService>(), AppHost.Get<Octopus.Git.IGitService>(), AppHost.Get<Octopus.App.Common.PathComparer>(), bots: AppHost.Get<Octopus.App.Bots.IBotService>());
             Service = new RemoteHostService(Identity, () => new DeviceDescription("Studio", DeviceKind.Desktop), Devices, Workspace, hello ?? Hello(terminalBuild));
         }
 
@@ -157,6 +157,50 @@ public class RemoteEndToEndTests
             await Task.Delay(5);
         }
         Assert.True(done(), what);
+    }
+
+    [AvaloniaFact]
+    public async Task MobileSettings_RoundTripThroughHostAndBackToAnotherClient()
+    {
+        await using var host = new HostSide();
+        var bots = AppHost.Get<Octopus.App.Bots.IBotService>();
+        var bot = bots.CreateBot(new Octopus.App.Bots.NewBotRequest("Local sandbox", "claude", "#5b5bd6",
+            "blank", null, "local"));
+        var oldId = bot.HomeChatId;
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        using var dock = new BotDockController(bot, bots, tabs,
+            new CloseConfirmation(tabs, AppHost.Get<IDialogService>()), new Avalonia.Controls.Border());
+        Assert.Equal(oldId, dock.Layout.ActivePane?.Id);
+        using var phone = DeviceIdentity.Create();
+        using var other = DeviceIdentity.Create();
+        var mobile = new DeviceDescription("Sandbox phone", DeviceKind.Phone);
+        host.Devices.Add(phone.PublicKey, mobile);
+        host.Devices.Add(other.PublicKey, Laptop);
+        var (a, b) = InMemoryTransport.CreatePair();
+        _ = host.Service.ServeAsync(b);
+        await using var client = await Wait(RemoteHostClient.ConnectAsync(a, phone, mobile,
+            PeerExpectation.Paired(host.Identity.PublicKey), Hello("build-1")));
+        await using var reader = await Connect(host, other);
+
+        var result = await Wait(client.UpdateBotAsync(new UpdateBotMessage { BotId = bot.Id, AgentId = "codex" }));
+        Assert.Equal("codex", result.AgentId);
+        var newId = Assert.IsType<string>(result.HomeChatId);
+        Assert.NotEqual(oldId, newId);
+        Assert.Contains(result.Chats, c => c.Id == newId && c.AgentId == "codex" && c.Kind == "home");
+        Assert.Contains(result.Chats, c => c.Id == oldId && c.AgentId == "claude" && c.Kind == "chat");
+        var desktop = bots.Bots.Single(x => x.Id == bot.Id);
+        Assert.Equal(newId, bots.GetBackingProject(desktop).ActiveItemId);
+        await Until(() => dock.Layout.ActivePane?.Id == newId, "an already-open desktop pane switched to the new Home");
+        var reread = (await Wait(reader.ListBotsAsync())).Single(x => x.Id == bot.Id);
+        Assert.Equal("codex", reread.AgentId);
+        Assert.Equal(newId, reread.HomeChatId);
+
+        bots.UpdateBotSettings(bot.Id, x => x.AgentId = "opencode");
+        var reverse = (await Wait(client.ListBotsAsync())).Single(x => x.Id == bot.Id);
+        Assert.Equal("opencode", reverse.AgentId);
+        Assert.NotEqual(newId, reverse.HomeChatId);
+        Assert.Contains(reverse.Chats, c => c.Id == reverse.HomeChatId && c.AgentId == "opencode");
+        Assert.Contains(reverse.Chats, c => c.Id == newId && c.AgentId == "codex" && c.Kind == "chat");
     }
 
     private static Project AddHostProject(string name = "octopus-remote-") =>

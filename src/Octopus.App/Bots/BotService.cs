@@ -364,15 +364,66 @@ public sealed class BotService : IBotService
     {
         EnsureLoaded();
         if (FindBot(botId) is null) return;
+        BotChat? newHome = null;
+        var activateNewHome = false;
         _store.Update(d =>
         {
-            if (d.Bots.FirstOrDefault(b => b.Id == botId) is { } target)
+            if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return;
+            var previousAgent = target.AgentId;
+            var previousModel = target.Model;
+            mutate(target);
+            var agentChanged = !string.Equals(previousAgent, target.AgentId, StringComparison.OrdinalIgnoreCase);
+            if (agentChanged && string.Equals(previousModel, target.Model, StringComparison.Ordinal))
+                target.Model = null;
+            target.Model = string.IsNullOrWhiteSpace(target.Model) ? null : target.Model.Trim();
+
+            var oldHome = target.Chats.FirstOrDefault(c => c.Id == target.HomeChatId);
+            if (!agentChanged || oldHome is null
+                || string.Equals(oldHome.AgentId, target.AgentId, StringComparison.OrdinalIgnoreCase))
             {
-                mutate(target);
-                target.Model = string.IsNullOrWhiteSpace(target.Model) ? null : target.Model.Trim();
+                return;
             }
+
+            // A provider-native/ACP session belongs to its original harness. Keep the old
+            // Home visible as normal history and start a clean Home for the new harness.
+            foreach (var chat in target.Chats.Where(c => string.IsNullOrWhiteSpace(c.AgentId)))
+                chat.AgentId = previousAgent;
+            if (string.IsNullOrWhiteSpace(oldHome.Model)
+                && string.Equals(oldHome.AgentId, previousAgent, StringComparison.OrdinalIgnoreCase))
+            {
+                oldHome.Model = previousModel;
+            }
+            oldHome.Kind = BotChatKind.Chat;
+            var now = DateTimeOffset.UtcNow;
+            newHome = new BotChat
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Kind = BotChatKind.Home,
+                Title = "Home Chat",
+                Subtitle = AppLangResources.Format(AppLangResourceKind.BotHomeChatSubtitle, target.Name),
+                AgentId = target.AgentId,
+                Surface = ResolveSurface(target.AgentId),
+                Status = BotChatStatus.Idle,
+                IsOpen = true,
+                CreatedAt = now,
+                LastActivityAt = now,
+            };
+            target.Chats.Insert(0, newHome);
+            target.HomeChatId = newHome.Id;
+            if (target.ActiveChatId == oldHome.Id)
+            {
+                target.ActiveChatId = newHome.Id;
+                activateNewHome = true;
+            }
+            if (d.ActiveBotId == target.Id && d.ActiveChatId == oldHome.Id)
+                d.ActiveChatId = newHome.Id;
         });
         var updated = FindBot(botId)!;
+        if (newHome is not null)
+        {
+            var backing = EnsureBackingProject(updated);
+            if (activateNewHome) backing.ActiveItemId = newHome.Id;
+        }
         SyncBackingItemModels(updated);
         Home.SyncManagedFiles(updated);
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, updated));

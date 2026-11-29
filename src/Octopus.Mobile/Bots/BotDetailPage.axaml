@@ -280,7 +280,11 @@
                 <arcm:ListGroup>
                     <arcm:ListItem Icon="{x:Static arc:ArcIcons.Sparkles}" Content="{l:MobileLangResource BotsSettingsAgent}">
                         <arcm:ListItem.Trailing>
-                            <TextBlock Classes="secondary" Text="{Binding AgentName}" VerticalAlignment="Center" />
+                            <ComboBox ItemsSource="{Binding DefaultAgentNames}"
+                                      SelectedIndex="{Binding SelectedDefaultAgentIndex, Mode=TwoWay}"
+                                      PlaceholderText="{Binding AgentName}"
+                                      IsEnabled="{Binding CanSelectDefaultAgent}"
+                                      MaxWidth="200" VerticalAlignment="Center" />
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                     <arcm:ListItem Icon="{x:Static arc:ArcIcons.Monitor}" Content="{l:MobileLangResource BotsSettingsHost}">

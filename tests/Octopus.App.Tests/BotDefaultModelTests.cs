@@ -136,6 +136,42 @@ public sealed class BotDefaultModelTests
     }
 
     [AvaloniaFact]
+    public void UpdateBotSettings_AgentChange_StartsNewHomeAndPreservesOriginalSession()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var bot = bots.CreateBot(new NewBotRequest("Harness switch", "claude", "#5b5bd6", "blank", null,
+            "local", null, "claude-sonnet-4-6"));
+        var original = bot.Chats.Single(c => c.Id == bot.HomeChatId);
+        original.SessionId = "old-native-session";
+        original.AcpSessionId = "old-acp-session";
+
+        bots.UpdateBotSettings(bot.Id, target => target.AgentId = "codex");
+
+        var updated = bots.Bots.Single(b => b.Id == bot.Id);
+        var home = updated.Chats.Single(c => c.Kind == Octopus.Core.Bots.BotChatKind.Home);
+        var history = updated.Chats.Single(c => c.Id == original.Id);
+        var backing = bots.GetBackingProject(updated);
+        Assert.NotEqual(original.Id, home.Id);
+        Assert.Equal(home.Id, updated.HomeChatId);
+        Assert.Equal(home.Id, updated.ActiveChatId);
+        Assert.Equal(home.Id, bots.CurrentChat?.Id);
+        Assert.Equal(home.Id, backing.ActiveItemId);
+        Assert.Equal("codex", home.AgentId);
+        Assert.Equal("codex", backing.Items.Single(i => i.Id == home.Id).AgentId);
+        Assert.Null(home.SessionId);
+        Assert.Null(home.AcpSessionId);
+        Assert.Null(updated.Model);
+        Assert.Equal(Octopus.Core.Bots.BotChatKind.Chat, history.Kind);
+        Assert.Equal("claude", history.AgentId);
+        Assert.Equal("claude-sonnet-4-6", history.Model);
+        Assert.Equal("old-native-session", history.SessionId);
+        Assert.Equal("old-acp-session", history.AcpSessionId);
+
+        bots.UpdateBotSettings(bot.Id, target => target.AgentId = "codex");
+        Assert.Equal(home.Id, bots.Bots.Single(b => b.Id == bot.Id).HomeChatId);
+    }
+
+    [AvaloniaFact]
     public void ShareCodec_AndImportBot_RoundTripDefaultModel()
     {
         var bots = AppHost.Get<IBotService>();

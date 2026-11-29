@@ -305,6 +305,7 @@ internal sealed partial class RemoteWorkspace
 
     private static void SyncBotChatFields(RemoteBotChat chat, BotChatMessage msg)
     {
+        chat.Kind = msg.Kind;
         chat.Title = msg.Title;
         chat.AgentId = msg.AgentId;
         chat.Subtitle = msg.Subtitle;

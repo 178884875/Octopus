@@ -166,7 +166,18 @@ public sealed partial class DemoWorkspace
         if (isPaused.HasValue) bot.IsPaused = isPaused.Value;
         if (lookAroundEnabled.HasValue) bot.LookAroundEnabled = lookAroundEnabled.Value;
         if (tidyUpMemoryEnabled.HasValue) bot.TidyUpMemoryEnabled = tidyUpMemoryEnabled.Value;
-        if (!string.IsNullOrWhiteSpace(agentId)) bot.AgentId = agentId.Trim();
+        if (!string.IsNullOrWhiteSpace(agentId) && !string.Equals(agentId, bot.AgentId, StringComparison.OrdinalIgnoreCase))
+        {
+            var oldHome = bot.Chats.FirstOrDefault(c => c.Id == bot.HomeChatId);
+            bot.AgentId = agentId.Trim();
+            if (oldHome is not null)
+            {
+                oldHome.Kind = "chat";
+                var home = new RemoteBotChat(bot, "bchat-" + _nextId++, "home", "Home Chat") { AgentId = bot.AgentId };
+                bot.HomeChatId = home.Id;
+                bot.Chats.Insert(0, home);
+            }
+        }
         return Task.FromResult(bot);
     }
 

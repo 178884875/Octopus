@@ -57,6 +57,39 @@ public sealed class MobileBotsTests
     }
 
     [AvaloniaFact]
+    public async Task BotSettings_CanSwitchDefaultAgentWithoutRewritingPreviousHome()
+    {
+        using var phone = new Phone();
+        var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
+        var original = bot.Chats.Single(c => c.Id == bot.HomeChatId);
+        var originalAgent = original.AgentId;
+        phone.Shell.ShowBot(bot, BotDetailTab.Settings);
+        var vm = Assert.IsType<BotDetailViewModel>(phone.Top<BotDetailPage>().DataContext);
+        var choice = bot.Host.Agents.Select((a, i) => (a.Id, Index: i)).First(a => a.Id != bot.AgentId);
+        Assert.True(vm.CanSelectDefaultAgent);
+        Assert.InRange(choice.Index, 0, vm.DefaultAgentNames.Count - 1);
+
+        vm.SelectedDefaultAgentIndex = choice.Index;
+
+        Assert.Equal(choice.Id, bot.AgentId);
+        var home = Assert.Single(bot.Chats, c => c.IsHome);
+        Assert.Equal(bot.HomeChatId, home.Id);
+        Assert.Equal(choice.Id, home.ToRemoteSession().AgentId);
+        Assert.NotEqual(original.Id, home.Id);
+        Assert.Contains(original, bot.Chats);
+        Assert.Equal(originalAgent, original.AgentId);
+        Assert.False(original.IsHome);
+        Assert.Null(vm.ErrorMessage);
+        vm.SelectedTab = (int)BotDetailTab.Sessions;
+        Assert.Equal(home.Id, vm.ActiveChats[0].Chat.Id);
+        await vm.ActiveChats[0].OpenCommand.ExecuteAsync(null);
+        var page = phone.Top<Octopus.Mobile.Conversations.ConversationPage>();
+        var conversation = Assert.IsType<Octopus.Mobile.Conversations.ConversationViewModel>(page.DataContext);
+        Assert.Equal(home.Id, conversation.Session.Id);
+        Assert.Equal(choice.Id, conversation.Session.AgentId);
+    }
+
+    [AvaloniaFact]
     public async Task BotDetailPage_FullSessionLifecycle_Connectors_AndSettingsWork()
     {
         using var phone = new Phone();

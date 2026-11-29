@@ -179,6 +179,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         ];
 
         _bot.PropertyChanged += OnBotChanged;
+        _bot.Host.PropertyChanged += OnHostChanged;
         _bot.Chats.CollectionChanged += OnCollectionChanged;
         _bot.Items.CollectionChanged += OnCollectionChanged;
         _bot.Connectors.CollectionChanged += OnCollectionChanged;
@@ -205,6 +206,10 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial IBrush BotAvatarBrush { get; private set; } = SolidColorBrush.Parse("#5B5BD6");
     [ObservableProperty] public partial string HostName { get; private set; } = "";
     [ObservableProperty] public partial string AgentName { get; private set; } = "";
+    [ObservableProperty] public partial IReadOnlyList<string> DefaultAgentNames { get; private set; } = [];
+    [ObservableProperty] public partial int SelectedDefaultAgentIndex { get; set; } = -1;
+    private bool _changingDefaultAgent;
+    public bool CanSelectDefaultAgent => !_changingDefaultAgent && _bot.Host.IsOnline && DefaultAgentNames.Count > 0;
     [ObservableProperty] public partial string SoulSummary { get; private set; } = "";
     [ObservableProperty] public partial bool HasSoul { get; private set; }
     [ObservableProperty] public partial string ShareLinkText { get; private set; } = "";
@@ -267,6 +272,29 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
     partial void OnHasWorkItemsChanged(bool value) => OnPropertyChanged(nameof(HasNoWorkItems));
     partial void OnHasConnectorsChanged(bool value) => OnPropertyChanged(nameof(HasNoConnectors));
+
+    partial void OnSelectedDefaultAgentIndexChanged(int value)
+    {
+        if (_hydrating || !CanSelectDefaultAgent || value < 0 || value >= _bot.Host.Agents.Count) return;
+        var agent = _bot.Host.Agents[value].Id;
+        if (!string.Equals(agent, _bot.AgentId, StringComparison.OrdinalIgnoreCase))
+            _ = ChangeDefaultAgentAsync(agent);
+    }
+
+    private async Task ChangeDefaultAgentAsync(string agent)
+    {
+        _changingDefaultAgent = true;
+        OnPropertyChanged(nameof(CanSelectDefaultAgent));
+        try
+        {
+            await RunAsync(() => _workspace.UpdateBotAsync(_bot, agentId: agent));
+        }
+        finally
+        {
+            _changingDefaultAgent = false;
+            RebuildAll();
+        }
+    }
 
     partial void OnIsBotEnabledChanged(bool value)
     {
@@ -453,7 +481,16 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
             BotSubtitle = MobileLangResources.Format(MobileLangResourceKind.BotsActiveSessionsSubtitle, _bot.Host.Name, openCount);
             BotInitial = _bot.Name.Length > 0 ? _bot.Name[..1].ToUpperInvariant() : "B";
             BotAvatarBrush = BotUiHelpers.ParseBrush(_bot.Color, "#5B5BD6");
-            AgentName = _bot.Host.Agents.FirstOrDefault(a => a.Id == _bot.AgentId)?.Name ?? _bot.AgentId;
+            var agents = _bot.Host.Agents;
+            var selectedDefault = -1;
+            for (var i = 0; i < agents.Count; i++)
+                if (string.Equals(agents[i].Id, _bot.AgentId, StringComparison.OrdinalIgnoreCase)) selectedDefault = i;
+            AgentName = selectedDefault < 0 ? _bot.AgentId : agents[selectedDefault].Name;
+            var names = agents.Select(a => a.Name).ToArray();
+            if (!DefaultAgentNames.SequenceEqual(names))
+                DefaultAgentNames = names;
+            SelectedDefaultAgentIndex = selectedDefault;
+            OnPropertyChanged(nameof(CanSelectDefaultAgent));
             SoulSummary = _bot.SoulSummary?.Trim() ?? "";
             HasSoul = SoulSummary.Length > 0;
             ShareLinkText = _bot.ShareLink ?? "";
@@ -570,11 +607,16 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     }
 
     private void OnBotChanged(object? sender, PropertyChangedEventArgs e) => RebuildAll();
+    private void OnHostChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RemoteHost.IsOnline) or nameof(RemoteHost.Agents)) RebuildAll();
+    }
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildAll();
 
     public void Dispose()
     {
         _bot.PropertyChanged -= OnBotChanged;
+        _bot.Host.PropertyChanged -= OnHostChanged;
         _bot.Chats.CollectionChanged -= OnCollectionChanged;
         _bot.Items.CollectionChanged -= OnCollectionChanged;
         _bot.Connectors.CollectionChanged -= OnCollectionChanged;
