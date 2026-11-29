@@ -1,0 +1,124 @@
+name: Cloud Host Image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/cloud-host/**'
+      - 'src/Octopus.Host/**'
+      - 'src/Octopus.SignalForwarder/**'
+      - 'src/Octopus.Core/**'
+      - 'src/Octopus.Relay.Client/**'
+      - 'Directory.Packages.props'
+      - 'Directory.Build.props'
+      - 'global.json'
+      - '.github/workflows/cloud-host.yml'
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'deploy/cloud-host/**'
+      - 'src/Octopus.Host/**'
+      - 'src/Octopus.SignalForwarder/**'
+      - '.github/workflows/cloud-host.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version embedded in octopus-host (e.g. 1.0.3003, no leading v)'
+        required: false
+        default: ''
+      push_latest:
+        description: 'Also tag as :latest'
+        type: boolean
+        default: true
+
+concurrency:
+  group: cloud-host-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build-and-push:
+    name: Build & Push Cloud Host Image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve image metadata
+        id: meta
+        shell: bash
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="${REGISTRY}/${OWNER_LOWER}/octopus-cloud-host"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+
+          SHOULD_PUSH="false"
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            SHOULD_PUSH="true"
+          fi
+          echo "push=${SHOULD_PUSH}" >> "$GITHUB_OUTPUT"
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAGS=()
+          APP_VERSION="1.0.0-dev.${SHORT_SHA}"
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            RAW_TAG="${GITHUB_REF_NAME}"
+            APP_VERSION="${RAW_TAG#v}"
+            TAGS+=("${IMAGE}:${APP_VERSION}" "${IMAGE}:${RAW_TAG}")
+            if [[ "${RAW_TAG}" != *-preview* ]]; then
+              TAGS+=("${IMAGE}:latest")
+            fi
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${{ inputs.version }}" ]; then
+            APP_VERSION="${{ inputs.version }}"
+            APP_VERSION="${APP_VERSION#v}"
+            TAGS+=("${IMAGE}:${APP_VERSION}" "${IMAGE}:v${APP_VERSION}")
+            if [ "${{ inputs.push_latest }}" = "true" ]; then
+              TAGS+=("${IMAGE}:latest")
+            fi
+          else
+            TAGS+=("${IMAGE}:main" "${IMAGE}:sha-${SHORT_SHA}")
+            if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${{ inputs.push_latest }}" = "true" ]; then
+              TAGS+=("${IMAGE}:latest")
+            fi
+          fi
+
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            printf '%s\n' "${TAGS[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/cloud-host/Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.push == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.app_version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.app_version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

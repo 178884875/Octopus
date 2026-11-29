@@ -3,6 +3,7 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:l="using:Octopus.App.Localization"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Settings.Providers"
              x:Name="Root"
              x:Class="Octopus.App.Settings.Providers.ProvidersPageView"
@@ -318,12 +319,11 @@
                             BorderBrush="{Binding TemplateBrandBorder}"
                             BorderThickness="1"
                             VerticalAlignment="Center">
-                        <TextBlock Text="{Binding TemplateBadge}"
-                                   FontWeight="Bold"
-                                   FontSize="12"
-                                   Foreground="{Binding TemplateBrandForeground}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
+                        <common:AgentIcon AgentId="{Binding TemplateLogoId}"
+                                          AgentName="{Binding TemplateTitle}"
+                                          Size="20"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                         <TextBlock Classes="name" Text="{Binding TemplateTitle}" TextTrimming="CharacterEllipsis" />
@@ -790,12 +790,11 @@
                                             BorderBrush="{Binding BrandBorder}"
                                             BorderThickness="1"
                                             VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Badge}"
-                                                   FontWeight="Bold"
-                                                   FontSize="12"
-                                                   Foreground="{Binding BrandForeground}"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
+                                        <common:AgentIcon AgentId="{Binding LogoId}"
+                                                          AgentName="{Binding Name}"
+                                                          Size="20"
+                                                          HorizontalAlignment="Center"
+                                                          VerticalAlignment="Center" />
                                     </Border>
                                     <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                                         <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />

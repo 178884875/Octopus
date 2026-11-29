@@ -85,6 +85,7 @@ public sealed partial class ProviderTemplateCardViewModel : ObservableObject
             : preset.Description;
         ProtocolLabel = ProviderProtocolNames.DisplayLabel(preset.Protocol);
         Badge = string.IsNullOrWhiteSpace(preset.Badge) ? "AI" : preset.Badge;
+        LogoId = ResolveLogoId(preset.Id);
         (BrandBackground, BrandBorder, BrandForeground) = ProviderBrandPalette.CreateBrushes(preset.AccentHex);
 
         ModelChips = preset.DefaultModels.Take(2).Select(m => m.Id).ToList();
@@ -99,6 +100,7 @@ public sealed partial class ProviderTemplateCardViewModel : ObservableObject
     public string Description { get; }
     public string ProtocolLabel { get; }
     public string Badge { get; }
+    public string LogoId { get; }
     public IBrush BrandBackground { get; }
     public IBrush BrandBorder { get; }
     public IBrush BrandForeground { get; }
@@ -112,6 +114,26 @@ public sealed partial class ProviderTemplateCardViewModel : ObservableObject
 
     [RelayCommand]
     private void Select() => _select(Preset);
+
+    public static string ResolveLogoId(string? presetId) => presetId switch
+    {
+        "deepseek-anthropic" or "deepseek-openai" => "deepseek",
+        "anthropic-official" or "custom-anthropic" => "claude",
+        "openai-official" or "custom-openai-responses" => "codex",
+        "zhipu-anthropic" => "zhipu",
+        "openrouter" => "openrouter",
+        "nextco-work" => "nextco-work",
+        "routin-ai" => "routin-ai",
+        "kimi-anthropic" => "kimi",
+        "google-ai-studio" => "gemini",
+        "ollama-local" => "ollama",
+        "minimax-anthropic" => "minimax",
+        "dashscope-qwen" => "qwen",
+        "volcengine-ark" => "volcengine",
+        "siliconflow" => "siliconflow",
+        "lmstudio-local" => "lmstudio",
+        _ => "ai",
+    };
 }
 
 /// <summary>One clickable effort toggle chip inside a managed model row.</summary>
@@ -315,6 +337,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
 
         var isZh = ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
         TemplateBadge = string.IsNullOrWhiteSpace(preset?.Badge) ? "AI" : preset.Badge;
+        TemplateLogoId = ProviderTemplateCardViewModel.ResolveLogoId(preset?.Id);
         (TemplateBrandBackground, TemplateBrandBorder, TemplateBrandForeground) = ProviderBrandPalette.CreateBrushes(preset?.AccentHex);
         TemplateTitle = preset is not null
             ? (isZh ? preset.NameZh : preset.Name)
@@ -368,6 +391,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     public bool CanChangeTemplate => IsNew && _onChangeTemplate is not null;
     public bool CanDelete => !IsNew && !string.IsNullOrWhiteSpace(Id);
     public string TemplateBadge { get; }
+    public string TemplateLogoId { get; }
     public IBrush TemplateBrandBackground { get; }
     public IBrush TemplateBrandBorder { get; }
     public IBrush TemplateBrandForeground { get; }

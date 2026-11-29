@@ -7,6 +7,7 @@ ARG RUNTIME_BASE_IMAGE=ubuntu:24.04
 
 FROM ${DOTNET_SDK_IMAGE} AS build
 ARG TARGETARCH
+ARG APP_VERSION=1.0.0
 WORKDIR /src
 
 # NativeAOT prerequisites for Octopus.SignalForwarder (clang linker, strip/objcopy, zlib).
@@ -28,6 +29,7 @@ RUN --mount=type=cache,id=octopus-nuget,target=/root/.nuget/packages \
         -r "${RID}" \
         --self-contained true \
         -p:PublishSingleFile=false \
+        -p:Version="${APP_VERSION}" \
         -o /out/host \
     && dotnet publish src/Octopus.SignalForwarder/Octopus.SignalForwarder.csproj \
         -c Release \
