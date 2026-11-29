@@ -253,7 +253,10 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         var agentId = SelectedAgentId;
         var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
         var profile = definition is null ? null : _settings.Current.Agents.ProfileOf(definition.Id);
-        var discovered = definition is not null && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
+        var discovered = definition is not null
+            && (IsLocalHostKey(SelectedHostKey)
+                || !string.Equals(definition.Capabilities.Model?.Discover?.Kind, "acp", StringComparison.OrdinalIgnoreCase))
+            && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
         var compatibleProviders = definition is not null && _providers is not null && IsLocalHostKey(SelectedHostKey)
             ? _providers.ListCompatibleProviders(definition)
             : null;
@@ -288,7 +291,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         _modelDiscoveryCts = null;
 
         if (_disposed || _modelDiscovery is null
-            || !CanDiscoverModels(definition, _scanner, SelectedHostKey, out var executable))
+            || !CanDiscoverModels(definition, _scanner, SelectedHostKey, out var executable, profile))
         {
             return;
         }
@@ -391,7 +394,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             }));
         }
 
-        if (compatibleProviders is not null)
+        // ACP model IDs are opaque to the client. Provider entries may not be valid ACP choices.
+        if (compatibleProviders is not null && !string.Equals(modelCap.Discover?.Kind, "acp", StringComparison.OrdinalIgnoreCase))
         {
             foreach (var provider in compatibleProviders)
             {
@@ -478,7 +482,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         AgentDefinition? definition,
         IAgentScanner? scanner,
         string? hostDeviceKey,
-        out string executable)
+        out string executable,
+        AgentProfile? profile = null)
     {
         executable = "";
         if (!string.IsNullOrWhiteSpace(hostDeviceKey)
@@ -491,7 +496,10 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         {
             return false;
         }
-        executable = scanner?.Find(definition.Id)?.Path ?? "";
+        executable = string.Equals(discover.Kind, "acp", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(profile?.Command)
+            ? profile.Command.Trim()
+            : scanner?.Find(definition.Id)?.Path ?? "";
         if (string.Equals(discover.Kind, "command", StringComparison.OrdinalIgnoreCase)
             && string.IsNullOrWhiteSpace(executable))
         {

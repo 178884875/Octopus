@@ -25,6 +25,10 @@
       }
     },
     "prompt": { "mode": "positional" },
+    "model": {
+      "allowCustom": false,
+      "discover": { "kind": "acp" }
+    },
     "extraArgs": true,
     "env": { "allowCustom": true }
   },

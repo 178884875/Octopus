@@ -246,6 +246,35 @@ public sealed class BotDefaultModelTests
     }
 
     [AvaloniaFact]
+    public async Task HermesBot_UsesDiscoveredModelIdForHomeAndNewGroupSession()
+    {
+        const string choice = "custom:local::provider/model";
+        var bots = AppHost.Get<IBotService>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var scanner = new StubAgentScanner([new AgentInstallation { AgentId = "hermes", Path = "hermes" }]);
+        var discovery = new FakeModelDiscovery(def =>
+            def.Capabilities.Model?.Discover?.Kind == "acp"
+                ? [new AgentOption { Id = choice, Label = "Provider Model" }]
+                : []);
+        var bot = bots.CreateBot(new NewBotRequest("Hermes Picker Test", "hermes", "#5b5bd6", "blank", null));
+
+        using var right = new BotRightPanelViewModel(
+            bots, AppHost.Get<IDialogService>(), catalog, AppHost.Get<IFileOpener>(),
+            AppHost.Get<FileTreeViewModel>(), AppHost.Get<FileSearchViewModel>(),
+            scanner: scanner, settings: AppHost.Get<ISettingsStore>(), modelDiscovery: discovery);
+        right.OpenSettingsCommand.Execute(null);
+        await WaitUntilAsync(() => right.ModelOptions.Any(o => Equals(o.Value, choice)));
+        Assert.Contains(right.ModelOptions, o => Equals(o.Value, choice) && o.Label == "Provider Model");
+
+        right.SelectedModelId = choice;
+        var saved = bots.Bots.Single(b => b.Id == bot.Id);
+        Assert.Equal(choice, saved.Model);
+        Assert.Equal(choice, bots.GetBackingProject(saved).Items.Single(i => i.Id == saved.HomeChatId).Launch?.Model);
+        var groupChat = bots.CreateGroupMemberChat(saved.Id, "hermes-model-test", null, "Room")!;
+        Assert.Equal(choice, bots.GetGroupMemberBackingItem(saved.Id, groupChat.Id)?.Launch?.Model);
+    }
+
+    [AvaloniaFact]
     public void BotRightPanel_HidesModelSelector_WhenAgentHasNoModelCapability()
     {
         var noModelAgent = new AgentDefinition

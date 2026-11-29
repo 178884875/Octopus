@@ -14,6 +14,7 @@ public sealed partial class ModelDiscovery : IModelDiscovery
 
     private static readonly string[] FingerprintEnvVars =
     [
+        "HERMES_HOME", "HERMES_RUNTIME_DIR",
         "CODEX_HOME", "OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY",
         "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
     ];
@@ -24,6 +25,7 @@ public sealed partial class ModelDiscovery : IModelDiscovery
     private readonly ILoginEnvironment _loginEnvironment;
     private readonly ISystemProxy? _systemProxy;
     private readonly HttpClient? _httpClient;
+    private readonly IAcpModelDiscovery? _acp;
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Task<IReadOnlyList<AgentOption>>> _inflight = new(StringComparer.OrdinalIgnoreCase);
 
@@ -31,12 +33,14 @@ public sealed partial class ModelDiscovery : IModelDiscovery
         IProcessRunner runner,
         ILoginEnvironment loginEnvironment,
         ISystemProxy? systemProxy = null,
-        HttpClient? httpClient = null)
+        HttpClient? httpClient = null,
+        IAcpModelDiscovery? acp = null)
     {
         _runner = runner;
         _loginEnvironment = loginEnvironment;
         _systemProxy = systemProxy;
         _httpClient = httpClient;
+        _acp = acp;
     }
 
     public async Task<IReadOnlyList<AgentOption>> DiscoverAsync(
@@ -119,6 +123,21 @@ public sealed partial class ModelDiscovery : IModelDiscovery
             {
                 options = await ThirdPartyModelDiscovery.DiscoverCodexAsync(
                     executable, discover.Args, merged, _httpClient, cancellationToken).ConfigureAwait(false);
+            }
+            else if (string.Equals(kind, "acp", StringComparison.OrdinalIgnoreCase))
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(Timeout);
+                try
+                {
+                    options = _acp is null
+                        ? []
+                        : await _acp.DiscoverAsync(definition, executable, merged, timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return [];
+                }
             }
             else if (string.Equals(kind, "anthropic", StringComparison.OrdinalIgnoreCase))
             {

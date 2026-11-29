@@ -784,7 +784,10 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     {
         var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
         var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
-        var discovered = definition is not null && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
+        var discovered = definition is not null
+            && (NewBotDialogViewModel.IsLocalHostKey(_bots.CurrentBot?.HostDeviceKey)
+                || !string.Equals(definition.Capabilities.Model?.Discover?.Kind, "acp", StringComparison.OrdinalIgnoreCase))
+            && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
         var hostKey = _bots.CurrentBot?.HostDeviceKey;
         var compatibleProviders = definition is not null && _providers is not null && NewBotDialogViewModel.IsLocalHostKey(hostKey)
             ? _providers.ListCompatibleProviders(definition)
@@ -816,7 +819,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             return;
         }
         var definition = _catalog.Find(bot.AgentId);
-        if (!NewBotDialogViewModel.CanDiscoverModels(definition, _scanner, bot.HostDeviceKey, out var executable))
+        var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
+        if (!NewBotDialogViewModel.CanDiscoverModels(definition, _scanner, bot.HostDeviceKey, out var executable, profile))
         {
             CancelModelDiscovery();
             return;
@@ -833,7 +837,6 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         var cts = new CancellationTokenSource();
         _modelDiscoveryCts = cts;
         var ct = cts.Token;
-        var profile = _settings?.Current.Agents.ProfileOf(definition.Id);
         var envOverrides = NewBotDialogViewModel.BuildDiscoveryEnvironmentOverrides(definition, profile);
 
         _ = DiscoverModelsCoreAsync(bot.Id, definition, executable, envOverrides, ct);
