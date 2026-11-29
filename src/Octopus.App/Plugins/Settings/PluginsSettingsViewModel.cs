@@ -152,12 +152,19 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
 
     partial void OnIsSkillInstallingChanged(bool value) => NotifySkillDialogState();
 
-    private string ActiveServerUrl()
+    private string? ConfiguredRelayUrl()
     {
         var configured = _settings.Current.Remote.RelayUrl?.Trim().TrimEnd('/');
-        if (!string.IsNullOrWhiteSpace(configured)) return configured;
-        return ServiceEndpoints.OfficialServiceUrl ?? ServiceEndpoints.DefaultOfficialServiceUrl;
+        return string.IsNullOrWhiteSpace(configured) ? null : configured;
     }
+
+    private (string ServerUrl, bool IsConfiguredRelay) ActiveServerEndpoint()
+    {
+        if (ConfiguredRelayUrl() is { } configured) return (configured, true);
+        return (ServiceEndpoints.OfficialServiceUrl ?? ServiceEndpoints.DefaultOfficialServiceUrl, false);
+    }
+
+    private string ActiveServerUrl() => ActiveServerEndpoint().ServerUrl;
 
     private void InitMarketFilters()
     {
@@ -203,9 +210,11 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         MarketError = null;
         try
         {
+            var (serverUrl, isConfigured) = ActiveServerEndpoint();
             var page = await _marketplace.SearchAsync(
-                ActiveServerUrl(),
-                apiVersion: PluginApi.CurrentVersion);
+                serverUrl,
+                apiVersion: PluginApi.CurrentVersion,
+                trustConfiguredServer: isConfigured);
             var installedMap = _catalog.Packages
                 .Where(p => p.Status != PluginStatus.Shadowed && p.Manifest is not null)
                 .ToDictionary(p => p.Id, p => p, StringComparer.OrdinalIgnoreCase);
@@ -223,7 +232,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
             UpdateCategoryChipCounts();
             ApplyMarketFilters();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or InvalidOperationException)
         {
             MarketError = PluginText.Get($"无法连接插件市场（{ActiveServerUrl()}）：{ex.Message}", $"Could not reach marketplace ({ActiveServerUrl()}): {ex.Message}");
         }
@@ -291,7 +300,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
 
     internal async Task OpenExternalUrlAsync(string? url)
     {
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+        if (!MarketplaceEndpointPolicy.TryValidateExternalUrl(url, out var uri, trustedServerUrl: ConfiguredRelayUrl()) || uri is null) return;
         if (_window.Window is { } owner)
         {
             await owner.Launcher.LaunchUriAsync(uri);
@@ -380,6 +389,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
             Variant = ButtonVariant.Primary,
             Size = ControlSize.Small,
             IsVisible = row.ShowActionButton,
+            IsEnabled = row.CanInstall && !row.IsBusy,
             IsLoading = row.IsBusy,
         };
         var installedBadge = new TKCode.Arc.Badge
@@ -417,6 +427,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
             {
                 installBtn.Content = row.ActionLabel;
                 installBtn.IsVisible = row.ShowActionButton;
+                installBtn.IsEnabled = row.CanInstall && !row.IsBusy;
                 installBtn.IsLoading = row.IsBusy;
                 installedBadge.IsVisible = !row.ShowActionButton;
             });
@@ -442,14 +453,15 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         string? tempFile = null;
         try
         {
-            tempFile = await _marketplace.DownloadVerifiedAsync(ActiveServerUrl(), row.Entry.Latest);
+            var (serverUrl, isConfigured) = ActiveServerEndpoint();
+            tempFile = await _marketplace.DownloadVerifiedAsync(serverUrl, row.Entry.Latest, trustConfiguredServer: isConfigured);
             var installed = await StageConfirmAndInstallAsync(owner, tempFile);
             if (installed)
             {
                 row.UpdateInstalledState(row.Entry.Latest.Version);
             }
         }
-        catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or PluginPackageException or UnauthorizedAccessException)
+        catch (Exception e) when (e is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or PluginPackageException or UnauthorizedAccessException)
         {
             Say(PluginText.Get($"从市场安装失败：{e.Message}", $"Marketplace install failed: {e.Message}"), AlertTone.Danger);
         }
@@ -543,11 +555,13 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         IsSkillInstalling = true;
         try
         {
+            var (serverUrl, isConfigured) = ActiveServerEndpoint();
             var result = await _skillInstaller.InstallOverwriteAsync(
                 selected,
                 CurrentSkillScope(),
                 projectRoot: _projects.Current?.Path,
-                serverBaseUrl: ActiveServerUrl());
+                serverBaseUrl: serverUrl,
+                trustConfiguredServer: isConfigured);
 
             var lines = result.Results.Select(r =>
             {
@@ -725,16 +739,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
     internal void SetPermission(PluginRowViewModel row, PermissionRequest request, bool granted) => _state.Update(d =>
     {
         var record = d.Find(row.Id) ?? (d.Plugins[row.Id] = new PluginRecord { Enabled = row.IsEnabled, Source = row.Package.Source, Version = row.Package.Manifest?.Version });
-        if (granted)
-        {
-            record.Denied.Remove(request.Key);
-            record.Grants[request.Key] = request.Details.FirstOrDefault() ?? "granted";
-        }
-        else
-        {
-            record.Grants.Remove(request.Key);
-            if (!record.Denied.Contains(request.Key)) record.Denied.Add(request.Key);
-        }
+        PluginGrants.SetGrant(record, row.Package.Manifest, request, granted, row.Package.Source);
     });
 
     internal void SetIncludeSensitive(PluginRowViewModel row, bool include) => _state.Update(d =>
@@ -821,21 +826,15 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
             Say(PluginText.Get("插件包无效：", "The package is not valid: ") + string.Join("; ", staged.Result.Errors.Select(i => i.ToString())), AlertTone.Danger);
             return false;
         }
-        var required = manifest.Permissions.Requests.Where(r => !r.Optional).ToList();
-        var lines = required.Count == 0
-            ? PluginText.Get("它不需要任何权限。", "It needs no permissions.")
-            : PluginText.Get("它需要：\n", "It needs:\n") + string.Join("\n", required.Select(r => $"• {PermissionText.Describe(r)}{(r.Risk == PermissionRisk.High ? PluginText.Get("（高风险）", " (high risk)") : "")}"));
         var verb = staged.IsUpgrade ? PluginText.Get("升级", "Upgrade") : PluginText.Get("安装", "Install");
-        var accepted = await Dialog.ConfirmAsync(owner,
-            $"{verb} {manifest.Name} {manifest.Version}？",
-            $"{manifest.Description}\n\n{lines}\n\n{PluginText.Get("只安装你信任的来源的插件。", "Only install plugins from sources you trust.")}",
-            verb, PluginText.Get("取消", "Cancel"), required.Any(r => r.Risk == PermissionRisk.High));
+        var consent = PluginGrants.PlanInstall(manifest, _state.Current.Find(manifest.Id), staged.IsUpgrade, staged.InstalledManifest);
+        var accepted = await PermissionText.ConfirmInstallAsync(owner, consent, staged.IsUpgrade);
         if (!accepted)
         {
             _installer.Discard(staged);
             return false;
         }
-        await PluginDeepLinkInstaller.CommitStagedInstallAsync(_manager, _installer, _state, staged);
+        await PluginDeepLinkInstaller.CommitStagedInstallAsync(_manager, _installer, _state, staged, consent);
         Say(PluginText.Get($"已{verb} {manifest.Name}。", $"{manifest.Name}: {verb.ToLowerInvariant()} done."));
         return true;
     }
@@ -967,7 +966,7 @@ public sealed partial class PluginRowViewModel : ObservableObject
             if (IsDevelopment && !ShowState) (State, StateTone, ShowState) = (PluginText.Get("开发", "Development"), BadgeTone.Info, true);
             LastError = host?.State is PluginHostState.Running ? null : host?.LastError;
             // From the saved state, not the running host: a disabled plugin shows its grants too.
-            var grants = Package.Manifest is { } manifest ? new PluginGrants(manifest, record, Package.Source == PluginSource.Builtin) : null;
+            var grants = Package.Manifest is { } manifest ? new PluginGrants(manifest, record, Package.Source == PluginSource.Builtin, Package.Source) : null;
             foreach (var permission in Permissions) permission.Refresh(grants);
             if (IsLogVisible) RefreshLog();
         }
@@ -1083,11 +1082,16 @@ public sealed partial class PermissionRowViewModel : ObservableObject
     public string Key => _request.Key;
 
     [ObservableProperty] public partial bool IsGranted { get; set; }
+    [ObservableProperty] public partial bool CanToggle { get; private set; } = true;
 
     internal void Refresh(PluginGrants? grants)
     {
         _refreshing = true;
-        try { IsGranted = grants?.Has(_request.Key) ?? false; }
+        try
+        {
+            IsGranted = grants?.IsGranted(_request) ?? false;
+            CanToggle = !(grants?.IsImpliedByAnotherGrant(_request) ?? false);
+        }
         finally { _refreshing = false; }
     }
 

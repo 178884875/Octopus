@@ -19,7 +19,11 @@ public static class PluginInstallLink
         && string.Equals(uri.Host, Host, StringComparison.OrdinalIgnoreCase)
         && string.Equals(uri.AbsolutePath.TrimEnd('/'), Path, StringComparison.OrdinalIgnoreCase);
 
-    public static bool TryParse(Uri? uri, out PluginInstallRequest? request, out string? error)
+    public static bool TryParse(
+        Uri? uri,
+        out PluginInstallRequest? request,
+        out string? error,
+        string? trustedServerUrl = null)
     {
         request = null;
         error = null;
@@ -49,10 +53,10 @@ public static class PluginInstallLink
         string? serverUrl = null;
         if (query.TryGetValue("server", out var rawServer) && !string.IsNullOrWhiteSpace(rawServer))
         {
-            if (!Uri.TryCreate(rawServer.Trim(), UriKind.Absolute, out var serverUri)
-                || (serverUri.Scheme != Uri.UriSchemeHttp && serverUri.Scheme != Uri.UriSchemeHttps))
+            if (!MarketplaceEndpointPolicy.TryValidateServerUrl(rawServer, out var serverUri, out var serverError, trustedServerUrl: trustedServerUrl)
+                || serverUri is null)
             {
-                error = "Invalid server URL.";
+                error = serverError ?? "Invalid server URL.";
                 return false;
             }
             serverUrl = serverUri.GetLeftPart(UriPartial.Authority).TrimEnd('/');

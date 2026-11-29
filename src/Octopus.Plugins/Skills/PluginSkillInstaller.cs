@@ -2,6 +2,8 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Octopus.Plugins.Marketplace;
+using Octopus.Plugins.Packages;
 
 namespace Octopus.Plugins.Skills;
 
@@ -158,7 +160,7 @@ public sealed class PluginSkillInstaller
     {
         _builtinSkillDirectory = builtinSkillDirectory;
         _userHomeDirectory = userHomeDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        _http = httpClient ?? new HttpClient(MarketplaceEndpointPolicy.CreateDefaultHandler()) { Timeout = TimeSpan.FromSeconds(15) };
     }
 
     /// <summary>Inspects all built-in targets on this machine and reads any currently installed Skill version.</summary>
@@ -207,7 +209,8 @@ public sealed class PluginSkillInstaller
         string? projectRoot = null,
         string? serverBaseUrl = null,
         bool preferSymlinkToAgents = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool trustConfiguredServer = false)
     {
         if (targetIdsOrPaths.Count == 0)
         {
@@ -218,7 +221,7 @@ public sealed class PluginSkillInstaller
         Directory.CreateDirectory(stagingRoot);
         try
         {
-            var (sourceDir, version, sourceKind) = await PrepareSourceAsync(stagingRoot, serverBaseUrl, cancellationToken).ConfigureAwait(false);
+            var (sourceDir, version, sourceKind) = await PrepareSourceAsync(stagingRoot, serverBaseUrl, trustConfiguredServer, cancellationToken).ConfigureAwait(false);
             var results = new List<SkillTargetWriteResult>(targetIdsOrPaths.Count);
             string? canonicalAgentsPath = null;
 
@@ -307,36 +310,69 @@ public sealed class PluginSkillInstaller
     private async Task<(string SourceDir, string Version, string SourceKind)> PrepareSourceAsync(
         string stagingRoot,
         string? serverBaseUrl,
+        bool trustConfiguredServer,
         CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(serverBaseUrl))
         {
             try
             {
-                var baseUri = serverBaseUrl.Trim().TrimEnd('/');
-                using var manifestResp = await _http.GetAsync($"{baseUri}/api/skills/{SkillName}/manifest", ct).ConfigureAwait(false);
-                if (manifestResp.IsSuccessStatusCode)
+                if (MarketplaceEndpointPolicy.TryValidateServerUrl(serverBaseUrl, out var baseUri, out _, trustConfiguredServer)
+                    && baseUri is not null)
                 {
-                    var manifestJson = await manifestResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    var manifest = JsonSerializer.Deserialize(manifestJson, SkillInstallerJson.Default.RemoteSkillManifest);
-                    if (manifest is not null && !string.IsNullOrWhiteSpace(manifest.Sha256))
+                    var manifestUri = new Uri($"{baseUri.AbsoluteUri.TrimEnd('/')}/api/skills/{SkillName}/manifest");
+                    using var manifestResp = await MarketplaceEndpointPolicy.GetWithValidatedRedirectsAsync(
+                        _http,
+                        manifestUri,
+                        baseUri,
+                        trustConfiguredServer,
+                        HttpCompletionOption.ResponseHeadersRead,
+                        ct).ConfigureAwait(false);
+                    if (manifestResp.IsSuccessStatusCode)
                     {
-                        var bundleUrl = string.IsNullOrWhiteSpace(manifest.BundleUrl)
-                            ? $"{baseUri}/api/skills/{SkillName}/bundle.zip"
-                            : manifest.BundleUrl;
-                        var zipBytes = await _http.GetByteArrayAsync(bundleUrl, ct).ConfigureAwait(false);
-                        var actualSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
-                        if (string.Equals(actualSha, manifest.Sha256, StringComparison.OrdinalIgnoreCase))
+                        var manifest = await MarketplaceEndpointPolicy.ReadBoundedJsonAsync(
+                            manifestResp,
+                            SkillInstallerJson.Default.RemoteSkillManifest,
+                            MarketplaceEndpointPolicy.MaxMetadataBytes,
+                            ct).ConfigureAwait(false);
+                        if (manifest is not null
+                            && MarketplaceEndpointPolicy.IsValidSha256(manifest.Sha256)
+                            && MarketplaceEndpointPolicy.TryResolveSameOriginUrl(
+                                baseUri,
+                                manifest.BundleUrl,
+                                $"api/skills/{SkillName}/bundle.zip",
+                                out var bundleUri,
+                                out _,
+                                trustConfiguredServer)
+                            && bundleUri is not null)
                         {
-                            var extracted = ExtractSafeZip(zipBytes, Path.Combine(stagingRoot, "remote"));
-                            return (extracted, manifest.Version, "server");
+                            using var bundleResp = await MarketplaceEndpointPolicy.GetWithValidatedRedirectsAsync(
+                                _http,
+                                bundleUri,
+                                baseUri,
+                                trustConfiguredServer,
+                                HttpCompletionOption.ResponseHeadersRead,
+                                ct).ConfigureAwait(false);
+                            if (bundleResp.IsSuccessStatusCode)
+                            {
+                                var zipBytes = await MarketplaceEndpointPolicy.ReadBoundedBytesAsync(
+                                    bundleResp,
+                                    MarketplaceEndpointPolicy.MaxPackageBytes,
+                                    ct).ConfigureAwait(false);
+                                var actualSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
+                                if (string.Equals(actualSha, manifest.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                                {
+                                    var extracted = ExtractSafeZip(zipBytes, Path.Combine(stagingRoot, "remote"));
+                                    return (extracted, manifest.Version, "server");
+                                }
+                            }
                         }
                     }
                 }
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or JsonException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or InvalidOperationException or JsonException)
             {
-                // Fall back to the embedded offline Skill bundle when the server is unreachable.
+                // Fall back to the embedded offline Skill bundle when the server is unreachable or violates policy.
             }
         }
 
@@ -354,9 +390,19 @@ public sealed class PluginSkillInstaller
         Directory.CreateDirectory(destRoot);
         var fullRoot = Path.GetFullPath(destRoot);
         using var zip = new ZipArchive(new MemoryStream(zipBytes, writable: false), ZipArchiveMode.Read);
+        if (zip.Entries.Count > PluginInstaller.MaxEntries)
+        {
+            throw new InvalidDataException($"Skill bundle has more than {PluginInstaller.MaxEntries} entries.");
+        }
+        long totalUnpacked = 0;
+        var buffer = new byte[81920];
         foreach (var entry in zip.Entries)
         {
             var name = entry.FullName.Replace('\\', '/');
+            if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
+            {
+                throw new InvalidDataException($"Skill bundle contains a symbolic link: {name}");
+            }
             if (string.IsNullOrEmpty(name) || name.StartsWith('/') || name.Contains("..", StringComparison.Ordinal) || name.Contains(':'))
             {
                 throw new InvalidDataException($"Unsafe entry in skill bundle: {name}");
@@ -377,7 +423,16 @@ public sealed class PluginSkillInstaller
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             using var input = entry.Open();
             using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
-            input.CopyTo(output);
+            int read;
+            while ((read = input.Read(buffer)) > 0)
+            {
+                totalUnpacked += read;
+                if (totalUnpacked > PluginInstaller.MaxUnpackedBytes)
+                {
+                    throw new InvalidDataException($"Skill bundle unpacks to more than {PluginInstaller.MaxUnpackedBytes / 1024 / 1024} MB.");
+                }
+                output.Write(buffer, 0, read);
+            }
         }
 
         var nested = Path.Combine(fullRoot, SkillName);

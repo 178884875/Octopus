@@ -17,6 +17,14 @@ public class PluginStateStoreTests
             Source = PluginSource.File,
             InstalledAt = new DateTimeOffset(2026, 11, 11, 12, 0, 0, TimeSpan.Zero),
             Grants = { ["fs.project"] = "read", ["agents.signals.claude.statusline"] = "granted" },
+            ScopedGrants =
+            {
+                new PluginPermissionGrant("fs.project", "read", ["src/**"], ["**/node_modules/**"]),
+            },
+            ScopedDenied =
+            {
+                new PluginPermissionGrant("fs.external", "read", ["~/private/**"]),
+            },
             PathGrants = { new PluginPathGrant("agentData", "/Users/张三/.claude", FileAccessKind.Read, "claude") },
             Denied = { "net" },
         });
@@ -28,6 +36,14 @@ public class PluginStateStoreTests
         Assert.True(record.Enabled);
         Assert.Equal(PluginSource.File, record.Source);
         Assert.Equal("read", record.Grants["fs.project"]);
+        var scopedGrant = Assert.Single(record.ScopedGrants);
+        Assert.Equal("fs.project", scopedGrant.Key);
+        Assert.Equal("read", scopedGrant.Access);
+        Assert.Equal(["src/**"], scopedGrant.Details);
+        Assert.Equal(["**/node_modules/**"], scopedGrant.Exclude);
+        var scopedDenied = Assert.Single(record.ScopedDenied);
+        Assert.Equal("fs.external", scopedDenied.Key);
+        Assert.Equal(["~/private/**"], scopedDenied.Details);
         Assert.Equal(new PluginPathGrant("agentData", "/Users/张三/.claude", FileAccessKind.Read, "claude"), Assert.Single(record.PathGrants));
         Assert.Equal(["net"], record.Denied);
         var text = File.ReadAllText(Path.Combine(paths.DataDirectory, "plugins.json"));

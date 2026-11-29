@@ -213,6 +213,121 @@ public sealed class FsModuleTests : IAsyncDisposable
         Assert.Equal(["other.txt"], result["named"]!.AsArray().Select(n => n!.GetValue<string>()));
     }
 
+    [Fact]
+    public async Task ExternalScopes_OnlyExposeGrantedPath_NotSiblingUnconsentedExternalPath()
+    {
+        var allowedDir = Path.Combine(_outside, "allowed");
+        var deniedDir = Path.Combine(_outside, "denied");
+        Directory.CreateDirectory(allowedDir);
+        Directory.CreateDirectory(deniedDir);
+        var allowedFile = Path.Combine(allowedDir, "ok.txt");
+        var deniedFile = Path.Combine(deniedDir, "secret.txt");
+        File.WriteAllText(allowedFile, "allowed-data");
+        File.WriteAllText(deniedFile, "denied-data");
+
+        var catalog = new PluginCatalog(_harness.Paths, _harness.State, PluginHostInfo.Current(new SemanticVersion(1, 0, 0)),
+            new PluginCatalogOptions { BuiltinRoots = [_harness.BuiltinRoot] });
+        _harness.ExtraModules.Add(new FsModule(new FileAccessService(), new PluginAccessPolicy(), new NoTrashService(), _harness.Paths, _harness,
+            new FixedProject(_project), new NoAgents(), catalog));
+
+        var allowedPattern = allowedDir.Replace("\\", "/") + "/**";
+        var deniedPattern = deniedDir.Replace("\\", "/") + "/**";
+        _harness.InstalledPlugin("test.fs", $$"""
+            import { commands, fs } from 'octopus';
+            export function activate(ctx) {
+              ctx.subscriptions.push(commands.register('test.fs.run', async () => {
+                const ok = await fs.readText({{JsonValue.Create(allowedFile).ToJsonString()}});
+                let second;
+                try { await fs.readText({{JsonValue.Create(deniedFile).ToJsonString()}}); second = 'read'; }
+                catch (e) { second = e.code; }
+                return { ok, second };
+              }));
+            }
+            """, Commands + $$"""
+            , "permissions": {
+              "fs": {
+                "external": [
+                  { "path": {{JsonValue.Create(allowedPattern).ToJsonString()}}, "access": "read", "reason": "Allowed" },
+                  { "path": {{JsonValue.Create(deniedPattern).ToJsonString()}}, "access": "read", "optional": true, "reason": "Optional" }
+                ]
+              }
+            }
+            """,
+            new Dictionary<string, string> { ["fs.external"] = allowedPattern });
+
+        var manager = await _harness.StartAsync();
+        var plugin = (await manager.EnsureActiveAsync("test.fs", TestContext.Current.CancellationToken))!;
+        var result = (await CallAsync(plugin, "test.fs.run"))!;
+        Assert.Equal("allowed-data", result["ok"]!.GetValue<string>());
+        Assert.Equal("PermissionDenied", result["second"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task BuiltinPlugin_WithExplicitDenial_IsBlockedAtRuntimeAndDoesNotReprompt()
+    {
+        File.WriteAllText(Path.Combine(_project, "readme.md"), "secret-project-file");
+        var consent = new FixedConsent(answer: true);
+        _harness.Consent = consent;
+        _harness.State.Update(d => d.Plugins["test.fs"] = new Octopus.Core.Plugins.PluginRecord
+        {
+            Enabled = true,
+            Source = Octopus.Core.Plugins.PluginSource.Builtin,
+            Version = "1.0.0",
+            Denied = ["fs.project"],
+        });
+
+        var plugin = await StartAsync($$"""
+            import { commands, fs, path, permissions } from 'octopus';
+            export function activate(ctx) {
+              ctx.subscriptions.push(commands.register('test.fs.run', async () => {
+                const root = {{JsonValue.Create(_project).ToJsonString()}};
+                const hasBefore = permissions.has('fs.project');
+                const requested = await permissions.request('fs.project', 'need project');
+                let readResult;
+                try { await fs.readText(path.join(root, 'readme.md')); readResult = 'read'; }
+                catch (e) { readResult = e.code; }
+                return { hasBefore, requested, readResult };
+              }));
+            }
+            """, Commands + """
+            , "permissions": { "fs": { "project": { "access": "read" } } }
+            """);
+
+        var result = (await CallAsync(plugin, "test.fs.run"))!;
+        Assert.False(result["hasBefore"]!.GetValue<bool>());
+        Assert.False(result["requested"]!.GetValue<bool>());
+        Assert.Equal("PermissionDenied", result["readResult"]!.GetValue<string>());
+        Assert.Empty(consent.Asked);
+    }
+
+    [Fact]
+    public async Task SyncHosts_MigratesInvalidLegacyGrantsOnce_WithoutRepeatedRewrites()
+    {
+        var updates = 0;
+        _harness.State.Changed += (_, _) => updates++;
+        var allowedDir = Path.Combine(_outside, "allowed-migrate");
+        Directory.CreateDirectory(allowedDir);
+        var allowedPattern = allowedDir.Replace("\\", "/") + "/**";
+        _harness.InstalledPlugin("test.fs", "export function activate() {}", Commands + $$"""
+            , "permissions": {
+              "git": "read",
+              "fs": { "external": [{ "path": {{JsonValue.Create(allowedPattern).ToJsonString()}}, "access": "read", "reason": "Allowed" }] }
+            }
+            """,
+            new Dictionary<string, string> { ["git"] = "read", ["fs.external"] = "/stale/path/**" });
+        _harness.State.Update(d => d.Plugins["test.fs"].Denied.Add("git"));
+
+        updates = 0;
+        var manager = await _harness.StartAsync();
+        Assert.Equal(1, updates);
+
+        manager.SyncHosts();
+        manager.SyncHosts();
+        Assert.Equal(1, updates);
+        Assert.Contains("git", _harness.State.Current.Find("test.fs")!.Denied);
+        Assert.Empty(_harness.State.Current.Find("test.fs")!.Grants);
+    }
+
     private sealed class FixedProject(string path) : IPluginProjectContext
     {
         public PluginProjectInfo? Current { get; } = new("p1", "Project", path, null);

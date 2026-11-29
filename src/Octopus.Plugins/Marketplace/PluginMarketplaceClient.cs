@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text.Json;
+using System.Net;
 using System.Text.Json.Serialization;
 
 namespace Octopus.Plugins.Marketplace;
@@ -59,7 +58,10 @@ internal sealed partial class MarketplaceClientJson : JsonSerializerContext;
 /// <summary>HTTP client for the Octopus Server Plugin Marketplace (NativeAOT-safe source-generated JSON).</summary>
 public sealed class PluginMarketplaceClient(HttpClient? httpClient = null)
 {
-    private readonly HttpClient _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+    public const int MaxRedirects = MarketplaceEndpointPolicy.MaxRedirects;
+    public const long MaxPackageBytes = MarketplaceEndpointPolicy.MaxPackageBytes;
+
+    private readonly HttpClient _http = httpClient ?? new HttpClient(MarketplaceEndpointPolicy.CreateDefaultHandler()) { Timeout = TimeSpan.FromSeconds(20) };
 
     public async Task<MarketplaceCatalogPage> SearchAsync(
         string serverBaseUrl,
@@ -67,9 +69,11 @@ public sealed class PluginMarketplaceClient(HttpClient? httpClient = null)
         string? category = null,
         string? sort = null,
         int? apiVersion = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool trustConfiguredServer = false)
     {
-        var baseUrl = serverBaseUrl.Trim().TrimEnd('/');
+        var baseUri = MarketplaceEndpointPolicy.ValidateServerUrl(serverBaseUrl, trustConfiguredServer);
+        var baseUrl = baseUri.AbsoluteUri.TrimEnd('/');
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(query)) parts.Add($"q={Uri.EscapeDataString(query.Trim())}");
         if (!string.IsNullOrWhiteSpace(category) && category != "all") parts.Add($"category={Uri.EscapeDataString(category)}");
@@ -77,10 +81,19 @@ public sealed class PluginMarketplaceClient(HttpClient? httpClient = null)
         if (apiVersion is { } api) parts.Add($"apiVersion={api}");
         var url = $"{baseUrl}/v1/plugins/catalog" + (parts.Count > 0 ? "?" + string.Join("&", parts) : "");
 
-        using var resp = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
+        using var resp = await MarketplaceEndpointPolicy.GetWithValidatedRedirectsAsync(
+            _http,
+            new Uri(url),
+            baseUri,
+            trustConfiguredServer,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return await JsonSerializer.DeserializeAsync(stream, MarketplaceClientJson.Default.MarketplaceCatalogPage, cancellationToken).ConfigureAwait(false)
+        return await MarketplaceEndpointPolicy.ReadBoundedJsonAsync(
+            resp,
+            MarketplaceClientJson.Default.MarketplaceCatalogPage,
+            MarketplaceEndpointPolicy.MaxMetadataBytes,
+            cancellationToken).ConfigureAwait(false)
             ?? new MarketplaceCatalogPage(0, 1, 24, []);
     }
 
@@ -88,15 +101,26 @@ public sealed class PluginMarketplaceClient(HttpClient? httpClient = null)
     public async Task<MarketplacePluginDetail?> GetDetailAsync(
         string serverBaseUrl,
         string pluginId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool trustConfiguredServer = false)
     {
-        var baseUrl = serverBaseUrl.Trim().TrimEnd('/');
+        var baseUri = MarketplaceEndpointPolicy.ValidateServerUrl(serverBaseUrl, trustConfiguredServer);
+        var baseUrl = baseUri.AbsoluteUri.TrimEnd('/');
         var url = $"{baseUrl}/api/plugins/{Uri.EscapeDataString(pluginId.Trim())}";
-        using var resp = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
-        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        using var resp = await MarketplaceEndpointPolicy.GetWithValidatedRedirectsAsync(
+            _http,
+            new Uri(url),
+            baseUri,
+            trustConfiguredServer,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken).ConfigureAwait(false);
+        if (resp.StatusCode == HttpStatusCode.NotFound) return null;
         resp.EnsureSuccessStatusCode();
-        await using var stream = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        return await JsonSerializer.DeserializeAsync(stream, MarketplaceClientJson.Default.MarketplacePluginDetail, cancellationToken).ConfigureAwait(false);
+        return await MarketplaceEndpointPolicy.ReadBoundedJsonAsync(
+            resp,
+            MarketplaceClientJson.Default.MarketplacePluginDetail,
+            MarketplaceEndpointPolicy.MaxMetadataBytes,
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -106,37 +130,43 @@ public sealed class PluginMarketplaceClient(HttpClient? httpClient = null)
     public async Task<string> DownloadVerifiedAsync(
         string serverBaseUrl,
         MarketplacePluginVersion version,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool trustConfiguredServer = false)
     {
-        var downloadUrl = Uri.TryCreate(version.DownloadUrl, UriKind.Absolute, out _)
-            ? version.DownloadUrl
-            : $"{serverBaseUrl.Trim().TrimEnd('/')}/plugins/download/{Uri.EscapeDataString(version.PluginId)}/{Uri.EscapeDataString(version.Version)}.octoplugin";
+        if (!MarketplaceEndpointPolicy.IsValidSha256(version.Sha256))
+        {
+            throw new InvalidDataException("Package metadata is missing a valid SHA-256 checksum.");
+        }
+
+        var expectedSha = version.Sha256.Trim();
+        var baseUri = MarketplaceEndpointPolicy.ValidateServerUrl(serverBaseUrl, trustConfiguredServer);
+        var downloadUri = MarketplaceEndpointPolicy.ResolveDownloadUrl(
+            baseUri,
+            version.DownloadUrl,
+            version.PluginId,
+            version.Version,
+            trustConfiguredServer);
 
         var tempFile = Path.Combine(Path.GetTempPath(), $"octopus-dl-{Guid.NewGuid():N}.octoplugin");
         try
         {
-            using var resp = await _http.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            using var resp = await MarketplaceEndpointPolicy.GetWithValidatedRedirectsAsync(
+                _http,
+                downloadUri,
+                baseUri,
+                trustConfiguredServer,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
-            await using var input = await resp.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[64 * 1024];
+            var actualSha = await MarketplaceEndpointPolicy.DownloadBoundedToFileWithSha256Async(
+                resp,
+                tempFile,
+                MaxPackageBytes,
+                cancellationToken).ConfigureAwait(false);
 
-            await using (var output = new FileStream(tempFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, buffer.Length, useAsync: true))
+            if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
             {
-                while (true)
-                {
-                    var read = await input.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-                    if (read == 0) break;
-                    await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                    hash.AppendData(buffer, 0, read);
-                }
-            }
-
-            var actualSha = Convert.ToHexStringLower(hash.GetHashAndReset());
-            if (!string.IsNullOrWhiteSpace(version.Sha256)
-                && !string.Equals(actualSha, version.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidDataException($"Package checksum mismatch: expected {version.Sha256}, got {actualSha}.");
+                throw new InvalidDataException($"Package checksum mismatch: expected {expectedSha}, got {actualSha}.");
             }
 
             return tempFile;

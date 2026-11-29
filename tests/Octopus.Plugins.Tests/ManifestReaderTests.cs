@@ -121,7 +121,7 @@ public sealed class ManifestReaderTests : IDisposable
 
         Assert.Equal(PermissionRisk.Medium, requests["fs.project"].Risk);
         Assert.Equal(["read"], requests["fs.project"].Details);
-        Assert.Equal(PermissionRisk.Low, requests["git"].Risk);
+        Assert.Equal(PermissionRisk.Medium, requests["git"].Risk);
         Assert.Equal(PermissionRisk.High, requests["terminal.read"].Risk);
         Assert.Equal(PermissionRisk.Medium, requests["agents.signals.claude.statusline"].Risk);
         Assert.Equal(PermissionRisk.High, requests["agents.signals.claude.prompt-submit"].Risk);
@@ -379,7 +379,7 @@ public sealed class ManifestReaderTests : IDisposable
         Assert.Equal(["git"], requests["process.run"].Details);
         Assert.Equal(PermissionRisk.High, requests["fs.agentData.claude"].Risk);
         Assert.Equal(PermissionRisk.High, requests["unsafeEval"].Risk);
-        Assert.Equal(PermissionRisk.Medium, requests["clipboard.read"].Risk);
+        Assert.Equal(PermissionRisk.High, requests["clipboard.read"].Risk);
     }
 
     [Fact]
