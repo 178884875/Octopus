@@ -72,6 +72,26 @@
                             HorizontalAlignment="Right"
                             AutomationProperties.Name="{l:AppLangResource SettingsPasteConfirm}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding InlineImagesHeader}"
+                             settings:SettingHelp.Tip="{Binding InlineImagesHint}">
+                <arc:Switch IsChecked="{Binding EnableInlineImages, Mode=TwoWay}"
+                            HorizontalAlignment="Right"
+                            AutomationProperties.Name="{Binding InlineImagesHeader}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{Binding InlineImageMemoryHeader}"
+                             settings:SettingHelp.Tip="{Binding InlineImageMemoryHint}"
+                             IsVisible="{Binding EnableInlineImages}">
+                <arc:NumberField Value="{Binding InlineImageMaxMemoryMb, Mode=TwoWay}"
+                                 Minimum="4"
+                                 Maximum="256"
+                                 Step="4"
+                                 UseGrouping="False"
+                                 Size="Small"
+                                 HorizontalAlignment="Left"
+                                 Width="140"
+                                 Label="{Binding InlineImageMemoryHeader}"
+                                 IsLabelVisible="False" />
+            </arc:SettingsRow>
         </arc:SettingsGroup>
     </StackPanel>
 </UserControl>

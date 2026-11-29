@@ -1,10 +1,11 @@
+using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Common;
 using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Explorer.Search;
 
 /// <summary>A row of the search results: a name hit, a file heading or a matching line.</summary>
-public sealed class SearchRowViewModel
+public sealed partial class SearchRowViewModel : ObservableObject
 {
     private SearchRowViewModel(SearchRowKind kind, string path, string title)
     {
@@ -33,6 +34,15 @@ public sealed class SearchRowViewModel
     public int HighlightStart { get; private init; }
     public int HighlightLength { get; private init; }
 
+    [ObservableProperty] public partial int MatchCount { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CollapseIcon))]
+    public partial bool IsCollapsed { get; set; }
+
+    public LucideIconKind CollapseIcon => IsCollapsed ? LucideIconKind.ChevronRight : LucideIconKind.ChevronDown;
+    public string MatchCountText => MatchCount > 0 ? MatchCount.ToString() : "";
+    public bool HasMatchCount => IsHeader && MatchCount > 0;
+
     public bool IsName => Kind == SearchRowKind.Name;
     public bool IsHeader => Kind == SearchRowKind.FileHeader;
     public bool IsMatch => Kind == SearchRowKind.Match;
@@ -48,12 +58,14 @@ public sealed class SearchRowViewModel
             IconKind = FileIcons.For(name, isDirectory),
         };
 
-    public static SearchRowViewModel ForHeader(string path, string name, string relativeDirectory) =>
+    public static SearchRowViewModel ForHeader(string path, string name, string relativeDirectory, int matchCount = 0, bool isCollapsed = false) =>
         new(SearchRowKind.FileHeader, path, name)
         {
             Subtitle = relativeDirectory,
             IconKey = FileIcons.KeyFor(name, false),
             IconKind = FileIcons.For(name, false),
+            MatchCount = matchCount,
+            IsCollapsed = isCollapsed,
         };
 
     public static SearchRowViewModel ForMatch(string path, int line, int column, string lineText, int length)

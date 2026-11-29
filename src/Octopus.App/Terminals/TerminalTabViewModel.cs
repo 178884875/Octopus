@@ -103,6 +103,9 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial double TerminalFontSize { get; set; }
     [ObservableProperty] public partial int ScrollbackLines { get; set; }
     [ObservableProperty] public partial bool ConfirmMultilinePaste { get; set; }
+    [ObservableProperty] public partial bool EnableInlineImages { get; set; } = true;
+    [ObservableProperty] public partial int InlineImageMaxMemoryMb { get; set; } = 32;
+    [ObservableProperty] public partial int InlineImageMaxSingleMb { get; set; } = 8;
     /// <summary>Set when the command could not be built (for example the agent is unknown).</summary>
     [ObservableProperty] public partial string? Error { get; set; }
 
@@ -154,5 +157,8 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         TerminalFontSize = terminal.FontSize;
         ScrollbackLines = terminal.ScrollbackLines;
         ConfirmMultilinePaste = terminal.ConfirmMultilinePaste;
+        EnableInlineImages = terminal.EnableInlineImages;
+        InlineImageMaxMemoryMb = terminal.InlineImageMaxMemoryMb;
+        InlineImageMaxSingleMb = terminal.InlineImageMaxSingleMb;
     }
 }

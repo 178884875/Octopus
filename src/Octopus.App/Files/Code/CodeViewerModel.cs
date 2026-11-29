@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.App.Services;
 
 namespace Octopus.App.Files.Code;
@@ -41,6 +42,8 @@ public sealed partial class CodeViewerModel : FileViewerModel
     private string? _baseline;
     private bool _editorLoading;
     private bool _fileIsUtf8;
+    private byte[]? _rawNonUtf8Bytes;
+    private bool _convertedToUtf8PendingSave;
 
     public CodeViewerModel(FileViewerContext context) : base(context)
     {
@@ -97,6 +100,28 @@ public sealed partial class CodeViewerModel : FileViewerModel
     [ObservableProperty] public partial string EditorText { get; private set; } = "";
     [ObservableProperty] public partial int LoadId { get; private set; }
 
+    /// <summary>Current cursor position and multi-cursor count shown quietly in the header.</summary>
+    [ObservableProperty] public partial string CursorStatusText { get; private set; } = "";
+
+    [ObservableProperty] public partial bool IsGoToLineOpen { get; set; }
+    [ObservableProperty] public partial string GoToLineInput { get; set; } = "";
+
+    public bool HasCursorStatus => ShowCodeEditor && CursorStatusText.Length > 0;
+    public bool ShowEditorTools => ShowCodeEditor;
+    public bool CanConvertToUtf8 => Banner == CodeBanner.ReadOnlyNotUtf8 && UseCodeEditor && !_fileIsUtf8;
+
+    public string FindTooltip => PluginText.Get("查找 (⌘F / Ctrl+F)", "Find (⌘F / Ctrl+F)");
+    public string ReplaceTooltip => PluginText.Get("替换 (⌘⌥F / Ctrl+H)", "Replace (⌘⌥F / Ctrl+H)");
+    public string GoToLineTooltip => PluginText.Get("跳转到行 (Ctrl+G)", "Go to line (Ctrl+G)");
+    public string GoToLinePlaceholder => PluginText.Get("输入行号，例如 42 或 42:10", "Line number, e.g. 42 or 42:10");
+    public string GoToLineButtonLabel => PluginText.Get("跳转", "Go");
+    public string ConvertToUtf8Label => PluginText.Get("转换为 UTF-8 并编辑", "Convert to UTF-8 & Edit");
+
+    public event Action? FindRequested;
+    public event Action? ReplaceRequested;
+    public event Action? GoToLineOpened;
+    public event Action<int, int?>? GoToLineRequested;
+
     public bool ShowCodeEditor => HasContent && UseCodeEditor;
     public bool ShowReadOnlyFallback => HasContent && !UseCodeEditor;
     public bool IsReadOnly => !IsEditing;
@@ -112,6 +137,101 @@ public sealed partial class CodeViewerModel : FileViewerModel
     [RelayCommand]
     private void ToggleWrap() => WrapLines = !WrapLines;
 
+    [RelayCommand]
+    private void RequestFind() => FindRequested?.Invoke();
+
+    [RelayCommand]
+    private void RequestReplace() => ReplaceRequested?.Invoke();
+
+    [RelayCommand]
+    private void OpenGoToLine()
+    {
+        if (!ShowCodeEditor) return;
+        IsGoToLineOpen = true;
+        GoToLineOpened?.Invoke();
+    }
+
+    [RelayCommand]
+    private void CloseGoToLine()
+    {
+        IsGoToLineOpen = false;
+        GoToLineInput = "";
+    }
+
+    [RelayCommand]
+    private void SubmitGoToLine()
+    {
+        if (!TryParseGoToLine(GoToLineInput, out var line, out var column)) return;
+        IsGoToLineOpen = false;
+        GoToLineInput = "";
+        GoToLineRequested?.Invoke(line, column);
+    }
+
+    /// <summary>Converts a non-UTF-8 file in memory to UTF-8 and enables editing (writes only when the user saves).</summary>
+    [RelayCommand]
+    private void ConvertToUtf8()
+    {
+        if (!CanConvertToUtf8) return;
+        var decoded = DecodeNonUtf8BestEffort(_rawNonUtf8Bytes, Text);
+        _document = new CodeFileText(decoded, HasBom: false, NewLine: "\n", HasMixedNewLines: false);
+        _fileIsUtf8 = true;
+        _rawNonUtf8Bytes = null;
+        _convertedToUtf8PendingSave = true;
+        IsEditing = UseCodeEditor;
+        SetBanner(CodeBanner.None, "");
+        Text = decoded;
+        EditorText = decoded;
+        LoadId++;
+        IsDirty = true;
+    }
+
+    public void UpdateCursorStatus(int line, int column, int cursorCount)
+    {
+        if (line <= 0 || column <= 0)
+        {
+            CursorStatusText = "";
+            return;
+        }
+        CursorStatusText = cursorCount > 1
+            ? PluginText.Get($"行 {line}, 列 {column} ({cursorCount} 个光标)", $"Ln {line}, Col {column} ({cursorCount} cursors)")
+            : PluginText.Get($"行 {line}, 列 {column}", $"Ln {line}, Col {column}");
+    }
+
+    internal static bool TryParseGoToLine(string? input, out int line, out int? column)
+    {
+        line = 0;
+        column = null;
+        if (string.IsNullOrWhiteSpace(input)) return false;
+        var parts = input.Trim().Split(':', StringSplitOptions.TrimEntries);
+        if (parts.Length is < 1 or > 2) return false;
+        if (!int.TryParse(parts[0], out line) || line < 1) return false;
+        if (parts.Length == 2 && parts[1].Length > 0)
+        {
+            if (!int.TryParse(parts[1], out var col) || col < 1) return false;
+            column = col;
+        }
+        return true;
+    }
+
+    private static string DecodeNonUtf8BestEffort(byte[]? bytes, string fallback)
+    {
+        if (bytes is not { Length: > 0 }) return fallback;
+        string raw;
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        {
+            raw = Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        }
+        else if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+        {
+            raw = Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+        }
+        else
+        {
+            raw = Encoding.Latin1.GetString(bytes);
+        }
+        return raw.Replace("\r\n", "\n").Replace('\r', '\n');
+    }
+
     /// <summary>"C# · 1,204 lines · 34 KB": what the bar says quietly about the file.</summary>
     public string MetaText => CodeMeta.Describe(Language, LineCount, FileSize);
 
@@ -119,17 +239,24 @@ public sealed partial class CodeViewerModel : FileViewerModel
     partial void OnLineCountChanged(int value) => OnPropertyChanged(nameof(MetaText));
     partial void OnFileSizeChanged(long value) => OnPropertyChanged(nameof(MetaText));
 
+    partial void OnCursorStatusTextChanged(string value) => OnPropertyChanged(nameof(HasCursorStatus));
+
     partial void OnUseCodeEditorChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowCodeEditor));
+        OnPropertyChanged(nameof(ShowEditorTools));
+        OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
         OnPropertyChanged(nameof(ShowSave));
         OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(CanConvertToUtf8));
     }
 
     protected override void NoticeChanged()
     {
         OnPropertyChanged(nameof(ShowCodeEditor));
+        OnPropertyChanged(nameof(ShowEditorTools));
+        OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
     }
 
@@ -196,6 +323,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         OnPropertyChanged(nameof(BannerIsInfo));
         OnPropertyChanged(nameof(BannerIsDiskChanged));
         OnPropertyChanged(nameof(BannerIsSaveFailed));
+        OnPropertyChanged(nameof(CanConvertToUtf8));
     }
 
     // ---- loading ------------------------------------------------------------------------------------------------
@@ -280,6 +408,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
         var utf8 = CodeFileText.TryDecode(bytes, out var document);
         _fileIsUtf8 = utf8;
+        _rawNonUtf8Bytes = utf8 ? null : bytes;
         if (!utf8)
         {
             var raw = Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n").Replace('\r', '\n');
@@ -289,6 +418,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         IsEditing = UseCodeEditor && utf8;
         if (!UseCodeEditor || utf8) SetBanner(CodeBanner.None, "");
         else SetBanner(CodeBanner.ReadOnlyNotUtf8, AppLangResources.Get(AppLangResourceKind.MdReadOnlyNotUtf8));
+        OnPropertyChanged(nameof(CanConvertToUtf8));
 
         var changed = !string.Equals(Text, document.Text, StringComparison.Ordinal);
         if (changed) Text = document.Text;
@@ -322,7 +452,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     {
         _baseline = loadedText;
         _editorLoading = false;
-        IsDirty = false;
+        IsDirty = _convertedToUtf8PendingSave;
     }
 
     /// <summary>The editor's content changed (typing, paste, undo, redo).</summary>
@@ -390,7 +520,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         if (!IsEditing || ReadEditor is not { } read || _baseline is null) return true;
         var current = read();
         // Nothing changed (or every change was undone): do not touch the file or its mtime.
-        if (string.Equals(current, _baseline, StringComparison.Ordinal))
+        if (!_convertedToUtf8PendingSave && string.Equals(current, _baseline, StringComparison.Ordinal))
         {
             IsDirty = false;
             return true;
@@ -430,6 +560,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         _diskHash = SHA256.HashData(bytes);
         _diskLength = bytes.Length;
         _pendingDisk = null;
+        _convertedToUtf8PendingSave = false;
         _baseline = current;
         FileSize = bytes.Length;
         Text = current;

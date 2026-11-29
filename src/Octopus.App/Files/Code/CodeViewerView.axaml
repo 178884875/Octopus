@@ -11,13 +11,24 @@
         <files:FileHeaderBar Folder="{Binding Location.Folder}" FileName="{Binding Location.Label}"
                              CopyText="{Binding Path}" RevealPath="{Binding Path}">
             <files:FileHeaderBar.Trailing>
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Classes="headerMeta" Text="{Binding CursorStatusText}" IsVisible="{Binding HasCursorStatus}" />
                     <TextBlock Classes="headerMeta" Text="{Binding MetaText}" IsVisible="{Binding HasContent}" />
                     <arc:Badge Tone="Warning" Size="Small" Content="{l:AppLangResource MdUnsaved}" IsVisible="{Binding ShowUnsaved}" />
                     <arc:Button x:Name="SaveButton" Classes="icon header" IsVisible="{Binding ShowSave}" Command="{Binding SaveDocumentCommand}"
                                 AutomationProperties.Name="{l:AppLangResource MdSave}"
                                 arc:Tooltip.Tip="{l:AppLangResource MdSave}">
                         <lucide:LucideIcon Kind="Save" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="FindButton" Classes="icon header" IsVisible="{Binding ShowEditorTools}" Command="{Binding RequestFindCommand}"
+                                AutomationProperties.Name="{Binding FindTooltip}"
+                                arc:Tooltip.Tip="{Binding FindTooltip}">
+                        <lucide:LucideIcon Kind="Search" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="GoToLineButton" Classes="icon header" IsVisible="{Binding ShowEditorTools}" Command="{Binding OpenGoToLineCommand}"
+                                AutomationProperties.Name="{Binding GoToLineTooltip}"
+                                arc:Tooltip.Tip="{Binding GoToLineTooltip}">
+                        <lucide:LucideIcon Kind="Hash" Size="14" />
                     </arc:Button>
                     <arc:Button Classes="icon header" Classes.active="{Binding WrapLines}" IsVisible="{Binding HasContent}"
                                 Command="{Binding ToggleWrapCommand}"
@@ -29,10 +40,19 @@
             </files:FileHeaderBar.Trailing>
         </files:FileHeaderBar>
 
-        <!-- One strip at a time under the bar: read-only notice, disk conflict, or save failure. -->
-        <Grid Grid.Row="1">
+        <!-- One strip at a time under the bar: read-only notice (with convert to UTF-8), disk conflict, save failure, or Go-To-Line bar. -->
+        <StackPanel Grid.Row="1">
             <arc:Alert Margin="12,8,12,0" Tone="Info" Title="{l:AppLangResource MdReadOnlyTitle}"
-                       Content="{Binding BannerText}" IsVisible="{Binding BannerIsInfo}" />
+                       IsVisible="{Binding BannerIsInfo}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding BannerText}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding CanConvertToUtf8}">
+                        <arc:Button x:Name="ConvertToUtf8Button" Size="Small" Variant="Secondary"
+                                    Command="{Binding ConvertToUtf8Command}"
+                                    Content="{Binding ConvertToUtf8Label}" />
+                    </StackPanel>
+                </StackPanel>
+            </arc:Alert>
             <arc:Alert Margin="12,8,12,0" Tone="Warning" Title="{l:AppLangResource MdDiskChangedTitle}"
                        IsVisible="{Binding BannerIsDiskChanged}">
                 <StackPanel Spacing="8">
@@ -47,7 +67,25 @@
             </arc:Alert>
             <arc:Alert Margin="12,8,12,0" Tone="Danger" Title="{l:AppLangResource MdSaveFailedTitle}"
                        Content="{Binding BannerText}" IsVisible="{Binding BannerIsSaveFailed}" />
-        </Grid>
+            <Border x:Name="GoToLineBar" IsVisible="{Binding IsGoToLineOpen}"
+                    Padding="12,6" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" MaxWidth="360" HorizontalAlignment="Right">
+                    <arc:Input x:Name="GoToLineInputBox" Size="Small" IsLabelVisible="False"
+                               Label="{Binding GoToLineTooltip}"
+                               Placeholder="{Binding GoToLinePlaceholder}"
+                               Text="{Binding GoToLineInput, Mode=TwoWay}"
+                               KeyDown="OnGoToLineKeyDown" />
+                    <arc:Button Grid.Column="1" Size="Small" Variant="Primary"
+                                Command="{Binding SubmitGoToLineCommand}"
+                                Content="{Binding GoToLineButtonLabel}" />
+                    <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost"
+                                Command="{Binding CloseGoToLineCommand}">
+                        <lucide:LucideIcon Kind="X" Size="13" />
+                    </arc:Button>
+                </Grid>
+            </Border>
+        </StackPanel>
 
         <Grid Grid.Row="2">
             <arc:CodeEditor x:Name="Editor"

@@ -1,0 +1,91 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:search="using:Octopus.App.Explorer.Search"
+             x:Class="Octopus.App.Explorer.Search.SearchControlsView"
+             x:DataType="search:FileSearchViewModel">
+    <StackPanel Spacing="6">
+        <arc:SegmentedControl HorizontalAlignment="Stretch" SelectedValue="{Binding ModeKey, Mode=TwoWay}"
+                              AutomationProperties.Name="{l:AppLangResource ExplorerSearchMode}">
+            <arc:SegmentedOption Value="name" Label="{l:AppLangResource ExplorerSearchByName}" />
+            <arc:SegmentedOption Value="content" Label="{l:AppLangResource ExplorerSearchByContent}" />
+        </arc:SegmentedControl>
+
+        <arc:SearchField Size="Small" IsLabelVisible="False"
+                         Label="{Binding Placeholder}" Placeholder="{Binding Placeholder}"
+                         Text="{Binding Query, Mode=TwoWay}" />
+
+        <!-- Content search options bar: Aa / Whole Word / Regex / Globs / Replace toggle -->
+        <Grid IsVisible="{Binding IsContentMode}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+                <arc:Button Classes="ex-icon" Classes.active="{Binding CaseSensitive}" Variant="Ghost"
+                            Command="{Binding ToggleCaseSensitiveCommand}"
+                            AutomationProperties.Name="{Binding CaseSensitiveTooltip}"
+                            arc:Tooltip.Tip="{Binding CaseSensitiveTooltip}">
+                    <TextBlock Text="Aa" FontSize="11" FontWeight="SemiBold" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                </arc:Button>
+                <arc:Button Classes="ex-icon" Classes.active="{Binding WholeWord}" Variant="Ghost"
+                            Command="{Binding ToggleWholeWordCommand}"
+                            AutomationProperties.Name="{Binding WholeWordTooltip}"
+                            arc:Tooltip.Tip="{Binding WholeWordTooltip}">
+                    <TextBlock Text="ab" FontSize="11" FontWeight="SemiBold" TextDecorations="Underline" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                </arc:Button>
+                <arc:Button Classes="ex-icon" Classes.active="{Binding UseRegex}" Variant="Ghost"
+                            Command="{Binding ToggleUseRegexCommand}"
+                            AutomationProperties.Name="{Binding UseRegexTooltip}"
+                            arc:Tooltip.Tip="{Binding UseRegexTooltip}">
+                    <TextBlock Text=".*" FontSize="11" FontWeight="SemiBold" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                </arc:Button>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+                <arc:Button Classes="ex-icon" Classes.active="{Binding ShowFilters}" Variant="Ghost"
+                            Command="{Binding ToggleFiltersCommand}"
+                            AutomationProperties.Name="{Binding FiltersTooltip}"
+                            arc:Tooltip.Tip="{Binding FiltersTooltip}">
+                    <lucide:LucideIcon Kind="Filter" Size="13" />
+                </arc:Button>
+                <arc:Button Classes="ex-icon" Classes.active="{Binding ShowReplace}" Variant="Ghost"
+                            Command="{Binding ToggleReplaceCommand}"
+                            AutomationProperties.Name="{Binding ReplaceToggleTooltip}"
+                            arc:Tooltip.Tip="{Binding ReplaceToggleTooltip}">
+                    <lucide:LucideIcon Kind="ReplaceAll" Size="13" />
+                </arc:Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Glob include/exclude inputs -->
+        <StackPanel IsVisible="{Binding ShowFilters}" Spacing="4">
+            <arc:Input Size="Small" IsLabelVisible="False"
+                       Label="{Binding IncludeGlobPlaceholder}" Placeholder="{Binding IncludeGlobPlaceholder}"
+                       Text="{Binding IncludeGlob, Mode=TwoWay}"
+                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <arc:Input Size="Small" IsLabelVisible="False"
+                       Label="{Binding ExcludeGlobPlaceholder}" Placeholder="{Binding ExcludeGlobPlaceholder}"
+                       Text="{Binding ExcludeGlob, Mode=TwoWay}"
+                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        </StackPanel>
+
+        <!-- Cross-file replace row -->
+        <Grid IsVisible="{Binding ShowReplace}" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+            <arc:Input Size="Small" IsLabelVisible="False"
+                       Label="{Binding ReplacePlaceholder}" Placeholder="{Binding ReplacePlaceholder}"
+                       Text="{Binding ReplaceText, Mode=TwoWay}" />
+            <arc:Button Grid.Column="1" Size="Small" Variant="Primary"
+                        IsEnabled="{Binding CanReplaceAll}"
+                        IsLoading="{Binding IsReplacing}"
+                        Command="{Binding ReplaceAllCommand}"
+                        Content="{Binding ReplaceAllLabel}" />
+        </Grid>
+
+        <!-- Status / Undo strip after replace -->
+        <Grid IsVisible="{Binding HasStatusNotice}" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <TextBlock Classes="ex-hint" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding StatusNotice}" />
+            <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                        IsVisible="{Binding CanUndoReplace}"
+                        Command="{Binding UndoLastReplaceCommand}"
+                        Content="{Binding UndoReplaceLabel}" />
+        </Grid>
+    </StackPanel>
+</UserControl>

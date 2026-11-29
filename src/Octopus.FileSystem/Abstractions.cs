@@ -66,7 +66,24 @@ public interface IFileTreeService
 /// <summary>A line of a file that contains the search text.</summary>
 /// <param name="Line">1-based.</param>
 /// <param name="Column">0-based index of the match in <paramref name="LineText"/>.</param>
-public sealed record ContentMatch(string FilePath, int Line, int Column, string LineText);
+/// <param name="MatchLength">Length of the matched span in <paramref name="LineText"/>; 0 means fall back to query length.</param>
+public sealed record ContentMatch(string FilePath, int Line, int Column, string LineText, int MatchLength = 0);
+
+/// <summary>Options controlling content search and cross-file replacement.</summary>
+public sealed record ContentSearchOptions(
+    bool CaseSensitive = false,
+    bool WholeWord = false,
+    bool UseRegex = false,
+    string? IncludeGlob = null,
+    string? ExcludeGlob = null);
+
+/// <summary>Outcome of a cross-file replace operation.</summary>
+public sealed record FileReplaceSummary(
+    int FilesModified,
+    int ReplacementsMade,
+    IReadOnlyList<string> ModifiedFiles,
+    IReadOnlyList<string> SkippedDirtyFiles,
+    string? BackupDirectory = null);
 
 /// <summary>Searches a project folder by file name or by file content.</summary>
 public interface IFileSearchService
@@ -79,6 +96,31 @@ public interface IFileSearchService
     /// Skips binary files, files over 1 MB and the folders nobody wants searched (.git, node_modules, bin, obj, …).
     /// </summary>
     IAsyncEnumerable<ContentMatch> SearchContentAsync(string root, string query, CancellationToken cancellationToken = default);
+
+    /// <summary>Searches file contents with regex, case-sensitivity, whole-word, and include/exclude glob options.</summary>
+    IAsyncEnumerable<ContentMatch> SearchContentAsync(
+        string root,
+        string query,
+        ContentSearchOptions options,
+        Action<bool>? onTruncated = null,
+        CancellationToken cancellationToken = default) =>
+        SearchContentAsync(root, query, cancellationToken);
+
+    /// <summary>Replaces matching occurrences across files under <paramref name="root"/> with optional backup for undo.</summary>
+    Task<FileReplaceSummary> ReplaceInFilesAsync(
+        string root,
+        string query,
+        string replacement,
+        ContentSearchOptions options,
+        IReadOnlyCollection<string>? targetFiles = null,
+        IReadOnlySet<string>? dirtyFiles = null,
+        string? backupRootDirectory = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Cross-file replacement is not supported by this search service.");
+
+    /// <summary>Restores files from a backup directory created by <see cref="ReplaceInFilesAsync"/>.</summary>
+    Task<int> RestoreReplaceBackupAsync(string backupDirectory, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Restoring replace backups is not supported by this search service.");
 }
 
 /// <summary>One ranked match returned by <see cref="IWorkspaceFileIndex"/>.</summary>

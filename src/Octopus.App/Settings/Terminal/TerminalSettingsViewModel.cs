@@ -2,6 +2,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.Platform;
 using Octopus.Storage;
 using TKCode.Arc;
@@ -193,6 +194,44 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
                 return;
             }
             _settings.Update(s => s.Terminal.ConfirmMultilinePaste = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public string InlineImagesHeader => PluginText.Get("终端内联图片", "Terminal inline images");
+    public string InlineImagesHint => PluginText.Get(
+        "支持 Kitty graphics 与 iTerm2 (OSC 1337) 协议，在终端内直接显示图片；关闭时零开销。",
+        "Render images directly in the terminal via Kitty graphics and iTerm2 (OSC 1337). Zero overhead when off.");
+    public string InlineImageMemoryHeader => PluginText.Get("内联图片缓存上限 (MB)", "Inline image cache limit (MB)");
+    public string InlineImageMemoryHint => PluginText.Get(
+        "单个终端可占用的最大图片内存（超出后按 LRU 自动淘汰，防止大图撑爆内存）。",
+        "Maximum memory per terminal for inline images (oldest images are evicted via LRU).");
+
+    public bool EnableInlineImages
+    {
+        get => _settings.Current.Terminal.EnableInlineImages;
+        set
+        {
+            if (value == _settings.Current.Terminal.EnableInlineImages)
+            {
+                return;
+            }
+            _settings.Update(s => s.Terminal.EnableInlineImages = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public decimal InlineImageMaxMemoryMb
+    {
+        get => _settings.Current.Terminal.InlineImageMaxMemoryMb;
+        set
+        {
+            var clamped = (int)Math.Clamp(value, 4, 256);
+            if (clamped == _settings.Current.Terminal.InlineImageMaxMemoryMb)
+            {
+                return;
+            }
+            _settings.Update(s => s.Terminal.InlineImageMaxMemoryMb = clamped);
             OnPropertyChanged();
         }
     }

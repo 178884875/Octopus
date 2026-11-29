@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -10,6 +11,7 @@ using Octopus.App.Composition;
 using Octopus.App.Files.Lsp;
 using Octopus.App.Services;
 using TKCode.Arc;
+using TKCode.Arc.Editor;
 
 namespace Octopus.App.Files.Code;
 
@@ -34,10 +36,42 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         Editor.TextChanged += OnEditorTextChanged;
         Editor.SizeChanged += OnEditorSizeChanged;
         Editor.LinkOpening += OnLinkOpening;
+        Editor.AddHandler(KeyUpEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
+        Editor.AddHandler(PointerReleasedEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnViewerKeyDown, RoutingStrategies.Bubble);
     }
 
     public CodeEditor EditorControl => Editor;
     public CodeSurface FallbackSurface => Fallback;
+
+    public bool OpenFind() => RunEditorAction(CodeEditorInterop.ActionStartFind);
+    public bool OpenReplace() => RunEditorAction(CodeEditorInterop.ActionStartFindReplace);
+    public bool AddNextSelectionMatch() => RunEditorAction(CodeEditorInterop.ActionAddSelectionToNextFindMatch);
+    public bool SelectAllOccurrences() => RunEditorAction(CodeEditorInterop.ActionSelectAllOccurrences);
+    public bool InsertCursorAbove() => RunEditorAction(CodeEditorInterop.ActionInsertCursorAbove);
+    public bool InsertCursorBelow() => RunEditorAction(CodeEditorInterop.ActionInsertCursorBelow);
+
+    public void GoToLine(int line, int? column = null)
+    {
+        if (_model is not { ShowCodeEditor: true } || line < 1) return;
+        CodeEditorInterop.GoToLine(Editor, line);
+        if (column is { } col and >= 1)
+        {
+            var clamped = new TextSelection(line, col, line, col);
+            CodeEditorInterop.SetSelection(Editor, clamped, "goToLine");
+        }
+        RefreshCursorStatus();
+        Editor.Focus();
+    }
+
+    private bool RunEditorAction(string actionId)
+    {
+        if (_model is not { ShowCodeEditor: true }) return false;
+        Editor.Focus();
+        var ran = CodeEditorInterop.RunAction(Editor, actionId);
+        if (ran) RefreshCursorStatus();
+        return ran;
+    }
 
     public void FocusViewer()
     {
@@ -59,6 +93,10 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         if (_model is not null)
         {
             _model.PropertyChanged -= OnModelPropertyChanged;
+            _model.FindRequested -= OnFindRequested;
+            _model.ReplaceRequested -= OnReplaceRequested;
+            _model.GoToLineOpened -= OnGoToLineOpened;
+            _model.GoToLineRequested -= GoToLine;
             _model.ReadEditor = null;
         }
         _loadedId = 0;
@@ -72,6 +110,10 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         ApplyFont(_model.MonoFontFamily);
         _model.ReadEditor = () => Editor.Text ?? "";
         _model.PropertyChanged += OnModelPropertyChanged;
+        _model.FindRequested += OnFindRequested;
+        _model.ReplaceRequested += OnReplaceRequested;
+        _model.GoToLineOpened += OnGoToLineOpened;
+        _model.GoToLineRequested += GoToLine;
         LoadEditorIfNeeded();
         SyncLanguageServer();
     }
@@ -89,6 +131,96 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     }
 
     private void OnEditorTextChanged(object? sender, EventArgs e) => _model?.EditorChanged();
+
+    private void OnFindRequested() => OpenFind();
+    private void OnReplaceRequested() => OpenReplace();
+
+    private void OnGoToLineOpened()
+    {
+        Dispatcher.UIThread.Post(() => GoToLineInputBox.Focus(), DispatcherPriority.Input);
+    }
+
+    private void OnGoToLineKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            _model?.SubmitGoToLineCommand.Execute(null);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            _model?.CloseGoToLineCommand.Execute(null);
+            Editor.Focus();
+            e.Handled = true;
+        }
+    }
+
+    public void RefreshCursorStatus()
+    {
+        if (_model is null || !_model.ShowCodeEditor) return;
+        var selections = CodeEditorInterop.GetSelections(Editor);
+        if (selections.Count == 0)
+        {
+            if (CodeEditorInterop.GetSelection(Editor) is { } sel)
+            {
+                _model.UpdateCursorStatus(sel.PositionLineNumber, sel.PositionColumn, 1);
+            }
+            return;
+        }
+        var primary = selections[0];
+        _model.UpdateCursorStatus(primary.PositionLineNumber, primary.PositionColumn, selections.Count);
+    }
+
+    private void OnViewerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || _model is not { ShowCodeEditor: true }) return;
+        var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var mods = e.KeyModifiers;
+
+        if (e.Key == Key.F && mods == primary)
+        {
+            e.Handled = OpenFind();
+            return;
+        }
+        if ((OperatingSystem.IsMacOS() && e.Key == Key.F && mods == (KeyModifiers.Meta | KeyModifiers.Alt))
+            || (!OperatingSystem.IsMacOS() && e.Key == Key.H && mods == KeyModifiers.Control))
+        {
+            e.Handled = OpenReplace();
+            return;
+        }
+        if (e.Key == Key.G && mods == KeyModifiers.Control)
+        {
+            _model.OpenGoToLineCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+        if (OperatingSystem.IsMacOS() && e.Key == Key.G && mods == KeyModifiers.Meta
+            && !CodeEditorInterop.IsFindWidgetRevealed(Editor))
+        {
+            _model.OpenGoToLineCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.D && mods == primary)
+        {
+            e.Handled = AddNextSelectionMatch();
+            return;
+        }
+        if (e.Key == Key.L && mods == (primary | KeyModifiers.Shift))
+        {
+            e.Handled = SelectAllOccurrences();
+            return;
+        }
+        if (mods == (KeyModifiers.Alt | KeyModifiers.Shift) && e.Key == Key.Up)
+        {
+            e.Handled = InsertCursorAbove();
+            return;
+        }
+        if (mods == (KeyModifiers.Alt | KeyModifiers.Shift) && e.Key == Key.Down)
+        {
+            e.Handled = InsertCursorBelow();
+        }
+    }
 
     private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -122,6 +254,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         model.BeginEditorLoad();
         Editor.Text = model.EditorText;
         model.EditorLoaded(Editor.Text ?? "");
+        RefreshCursorStatus();
 
         if (reloading)
         {

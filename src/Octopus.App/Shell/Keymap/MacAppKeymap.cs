@@ -12,6 +12,11 @@ public sealed class MacAppKeymap : AppKeymapBase
         Add(AppCommand.ToggleRightPanel, Key.B, cmd | KeyModifiers.Alt);
         Add(AppCommand.NewBot, Key.B, cmd | KeyModifiers.Shift);
         AddHint(AppCommand.FindInTerminal, Key.F, cmd);
+        AddHint(AppCommand.EditorFind, Key.F, cmd);
+        AddHint(AppCommand.EditorReplace, Key.F, cmd | KeyModifiers.Alt);
+        AddHint(AppCommand.EditorGoToLine, Key.G, cmd);
+        AddHint(AppCommand.EditorAddNextOccurrence, Key.D, cmd);
+        AddHint(AppCommand.EditorSelectAllOccurrences, Key.L, cmd | KeyModifiers.Shift);
         Add(AppCommand.NewTerminal, Key.T, cmd);
         Add(AppCommand.NewDefaultAgent, Key.T, cmd | KeyModifiers.Alt);
         Add(AppCommand.CloseTab, Key.W, cmd);

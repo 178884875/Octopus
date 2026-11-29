@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Avalonia.Threading;
 using Octopus.Core.Terminals;
+using Octopus.Terminal.Avalonia.InlineImages;
 using TKCode.Terminal.Core;
 
 namespace Octopus.Terminal.Avalonia;
@@ -137,6 +138,9 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private Task? _disposeTask;
     private Func<bool> _isVisible;
     private readonly List<ITerminalTap> _taps = [];
+    private readonly TerminalInlineImageStore _inlineImages = new();
+    private readonly TerminalInlineImageParser _inlineImageParser;
+    private volatile bool _enableInlineImages = true;
     private TerminalHistoryRing? _history;
     // The place in the output a tap is told: every byte takes one position, a resize or a reset takes one too.
     private ulong _head;
@@ -208,6 +212,35 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         _scrollbackLines = scrollbackLines;
         _isVisible = isVisible;
         _visible = isVisible();
+        _inlineImageParser = new TerminalInlineImageParser(
+            _inlineImages,
+            GetCurrentCursorAnchorLocked,
+            reply =>
+            {
+                if (!IsMirror && reply.Length > 0) Send(reply);
+            });
+    }
+
+    /// <summary>Inline images (Kitty graphics and iTerm2 OSC 1337) attached to this terminal session.</summary>
+    public TerminalInlineImageStore InlineImages => _inlineImages;
+
+    /// <summary>When false, incoming terminal output skips inline image scanning (zero overhead).</summary>
+    public bool EnableInlineImages
+    {
+        get => _enableInlineImages;
+        set
+        {
+            if (_enableInlineImages == value) return;
+            _enableInlineImages = value;
+            if (!value)
+            {
+                lock (_gate)
+                {
+                    _inlineImageParser.Reset();
+                }
+                _inlineImages.Clear();
+            }
+        }
     }
 
     /// <summary>A new frame is ready to show.</summary>
@@ -1010,7 +1043,9 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 _taps.Clear();
                 _claims.Clear();
                 _sizeOwner = null;
+                _inlineImageParser.Reset();
             }
+            _inlineImages.Clear();
         }
         finally
         {
@@ -1245,6 +1280,10 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                     if (!chunk.IsEmpty && _core is not null)
                     {
                         _core.Write(chunk.Span);
+                        if (_enableInlineImages)
+                        {
+                            _inlineImageParser.Feed(chunk.Span);
+                        }
                         _cachedInputModes = _core.ReadInputModes();
                         _history?.AppendOutput(_head, chunk.Span);
                         foreach (var tap in _taps) tap.OnOutput(_head, chunk.Span);
@@ -1290,6 +1329,24 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             Exited?.Invoke(exit);
             LinkExited?.Invoke(link.Generation, link.LinkId, exit);
         });
+    }
+
+    private (long AbsoluteRow, int Col) GetCurrentCursorAnchorLocked()
+    {
+        if (_core is null) return (0, 0);
+        try
+        {
+            var frame = _core.CaptureFrame(force: true);
+            _dirtyWhileHidden = true;
+            if (frame is null) return (0, 0);
+            var (row, col, _, _, _, _, _) = frame.Cursor;
+            var absRow = frame.Scrollbar.Offset + Math.Max(0, row);
+            return (absRow, Math.Max(0, col));
+        }
+        catch
+        {
+            return (0, 0);
+        }
     }
 
     // One UI frame per burst of output, coalesced to ~60 Hz. While hidden or held by Mode 2026 only a dirty flag is kept.

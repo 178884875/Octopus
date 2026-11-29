@@ -33,17 +33,9 @@
             </StackPanel>
         </Grid>
 
-        <!-- Search mode and box. -->
-        <StackPanel Grid.Row="1" Margin="{DynamicResource OctopusExplorerSearchMargin}" Spacing="{DynamicResource OctopusExplorerSearchSpacing}" DataContext="{Binding Search}" x:DataType="search:FileSearchViewModel" IsVisible="{Binding HasRoot}">
-            <arc:SegmentedControl HorizontalAlignment="Stretch" SelectedValue="{Binding ModeKey, Mode=TwoWay}"
-                                  AutomationProperties.Name="{l:AppLangResource ExplorerSearchMode}">
-                <arc:SegmentedOption Value="name" Label="{l:AppLangResource ExplorerSearchByName}" />
-                <arc:SegmentedOption Value="content" Label="{l:AppLangResource ExplorerSearchByContent}" />
-            </arc:SegmentedControl>
-            <arc:SearchField Size="Small" IsLabelVisible="False"
-                             Label="{Binding Placeholder}" Placeholder="{Binding Placeholder}"
-                             Text="{Binding Query, Mode=TwoWay}" />
-        </StackPanel>
+        <!-- Search mode, options, replace, and box. -->
+        <search:SearchControlsView Grid.Row="1" Margin="{DynamicResource OctopusExplorerSearchMargin}"
+                                   DataContext="{Binding Search}" IsVisible="{Binding HasRoot}" />
 
         <!-- On an SSH host the folders are read through the host: a failed read is said above the tree. -->
         <DockPanel Grid.Row="2" IsVisible="{Binding !Search.IsActive}">

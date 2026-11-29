@@ -277,6 +277,12 @@ public sealed class TerminalSettings
     public bool ResumeAgentsOnRestart { get; set; } = true;
     /// <summary>Ask before pasting text with several lines into a program that does not use bracketed paste.</summary>
     public bool ConfirmMultilinePaste { get; set; } = true;
+    /// <summary>Render inline terminal images via Kitty graphics and iTerm2 (OSC 1337) protocols.</summary>
+    public bool EnableInlineImages { get; set; } = true;
+    /// <summary>Per-terminal memory cap (MB) for inline image cache (LRU evicted above this limit).</summary>
+    public int InlineImageMaxMemoryMb { get; set; } = 32;
+    /// <summary>Maximum decoded size (MB) allowed for a single inline image.</summary>
+    public int InlineImageMaxSingleMb { get; set; } = 8;
 }
 
 public sealed class AgentSettings

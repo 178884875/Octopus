@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Octopus.Core.Terminals;
+using Octopus.Terminal.Avalonia.InlineImages;
 using TKCode.Terminal.Avalonia;
 using TKCode.Terminal.Core;
 using Cursor = Avalonia.Input.Cursor;
@@ -64,6 +65,15 @@ public sealed class TerminalControl : Decorator
     public static readonly StyledProperty<bool> ConfirmMultilinePasteProperty =
         AvaloniaProperty.Register<TerminalControl, bool>(nameof(ConfirmMultilinePaste), true);
 
+    public static readonly StyledProperty<bool> EnableInlineImagesProperty =
+        AvaloniaProperty.Register<TerminalControl, bool>(nameof(EnableInlineImages), true);
+
+    public static readonly StyledProperty<int> InlineImageMaxMemoryMbProperty =
+        AvaloniaProperty.Register<TerminalControl, int>(nameof(InlineImageMaxMemoryMb), 32);
+
+    public static readonly StyledProperty<int> InlineImageMaxSingleMbProperty =
+        AvaloniaProperty.Register<TerminalControl, int>(nameof(InlineImageMaxSingleMb), 8);
+
     public static readonly StyledProperty<Control?> SearchBarProperty =
         AvaloniaProperty.Register<TerminalControl, Control?>(nameof(SearchBar));
 
@@ -77,6 +87,8 @@ public sealed class TerminalControl : Decorator
         AvaloniaProperty.RegisterDirect<TerminalControl, int?>(nameof(ExitCode), o => o.ExitCode);
 
     private readonly TerminalView _view = new() { Padding = 8, ClipToBounds = true };
+    private readonly TerminalInlineImageLayer _inlineImagesBelow;
+    private readonly TerminalInlineImageLayer _inlineImagesAbove;
     private readonly ScrollBar _scrollBar = new()
     {
         Orientation = Orientation.Vertical,
@@ -142,6 +154,10 @@ public sealed class TerminalControl : Decorator
     public TerminalControl()
     {
         _view.GlyphProviders.Add(RecordCircleGlyph.Instance);
+        _inlineImagesBelow = new TerminalInlineImageLayer(TerminalLayerPlacement.BelowText, () => _session?.InlineImages, () => EnableInlineImages);
+        _inlineImagesAbove = new TerminalInlineImageLayer(TerminalLayerPlacement.AboveText, () => _session?.InlineImages, () => EnableInlineImages);
+        _view.Layers.Add(_inlineImagesBelow);
+        _view.Layers.Add(_inlineImagesAbove);
         _overlay = new SelectionOverlay(_view);
         _messageBar = new Border
         {
@@ -245,6 +261,15 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>Ask before pasting text with more than one line (not needed when the program uses bracketed paste).</summary>
     public bool ConfirmMultilinePaste { get => GetValue(ConfirmMultilinePasteProperty); set => SetValue(ConfirmMultilinePasteProperty, value); }
+
+    /// <summary>Whether Kitty graphics and iTerm2 (OSC 1337) inline images are rendered.</summary>
+    public bool EnableInlineImages { get => GetValue(EnableInlineImagesProperty); set => SetValue(EnableInlineImagesProperty, value); }
+
+    /// <summary>Per-terminal memory cap (MB) for inline image LRU cache.</summary>
+    public int InlineImageMaxMemoryMb { get => GetValue(InlineImageMaxMemoryMbProperty); set => SetValue(InlineImageMaxMemoryMbProperty, value); }
+
+    /// <summary>Maximum decoded size (MB) allowed for a single inline image.</summary>
+    public int InlineImageMaxSingleMb { get => GetValue(InlineImageMaxSingleMbProperty); set => SetValue(InlineImageMaxSingleMbProperty, value); }
 
     /// <summary>
     /// Shows the confirmation for a multi-line paste and returns true to paste. Without one the text is pasted
@@ -621,7 +646,31 @@ public sealed class TerminalControl : Decorator
             _view.FontSize = FontSize;
             RefitGrid();
         }
+        else if (change.Property == EnableInlineImagesProperty
+            || change.Property == InlineImageMaxMemoryMbProperty
+            || change.Property == InlineImageMaxSingleMbProperty)
+        {
+            ApplyInlineImageSettings();
+        }
     }
+
+    private void ApplyInlineImageSettings()
+    {
+        if (_session is { } session)
+        {
+            session.InlineImages.MaxMemoryBytes = Math.Clamp(InlineImageMaxMemoryMb, 4, 256) * 1024L * 1024L;
+            session.InlineImages.MaxSingleImageBytes = Math.Clamp(InlineImageMaxSingleMb, 1, 64) * 1024L * 1024L;
+            session.EnableInlineImages = EnableInlineImages;
+        }
+        if (!EnableInlineImages)
+        {
+            _inlineImagesBelow.ClearBitmaps();
+            _inlineImagesAbove.ClearBitmaps();
+        }
+        _view.InvalidateVisual();
+    }
+
+    private void OnInlineImagesChanged() => Dispatcher.UIThread.Post(() => _view.InvalidateVisual(), DispatcherPriority.Render);
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -762,7 +811,9 @@ public sealed class TerminalControl : Decorator
         session.LinkExited += linkExitedHandler;
         session.SizeOwnerChanged += OnSizeOwnerChanged;
         session.PendingInputRecoveryChanged += OnPendingInputRecoveryChanged;
+        session.InlineImages.Changed += OnInlineImagesChanged;
         _session = session;
+        ApplyInlineImageSettings();
         _router = new TerminalInputRouter(session, () => Keymap, GetClipboardTextAsync, SaveClipboardImageAsync, SetClipboardTextAsync, AllowPasteAsync, OpenSearch, FocusRecovery);
         IsRunning = session.IsRunning;
         UpdateRecoveryBar();
@@ -793,8 +844,11 @@ public sealed class TerminalControl : Decorator
             }
             session.SizeOwnerChanged -= OnSizeOwnerChanged;
             session.PendingInputRecoveryChanged -= OnPendingInputRecoveryChanged;
+            session.InlineImages.Changed -= OnInlineImagesChanged;
             session.SetViewer(null);
         }
+        _inlineImagesBelow.ClearBitmaps();
+        _inlineImagesAbove.ClearBitmaps();
         _router?.Dispose();
         _router = null;
         _session = null;
