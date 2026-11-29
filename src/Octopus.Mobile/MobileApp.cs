@@ -217,6 +217,26 @@ public static class MobileSetup
     private static extern ArcThemeAsset CreateSkeletonThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
 
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ElasticSliderTheme")]
+    private static extern ArcThemeAsset CreateElasticSliderThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "UsageMeterTheme")]
+    private static extern ArcThemeAsset CreateUsageMeterThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassTabBarTheme")]
+    private static extern ArcThemeAsset CreateGlassTabBarThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassCardTheme")]
+    private static extern ArcThemeAsset CreateGlassCardThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassSegmentedTheme")]
+    private static extern ArcThemeAsset CreateGlassSegmentedThemeAsset(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
+
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "MarkdownTheme")]
     private static extern ArcThemeAsset CreateMarkdownThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcMarkdown.ArcGeneratedThemeAssets, TKCode.Arc.Markdown")] object? target);
@@ -237,6 +257,13 @@ public static class MobileSetup
                            CopyButtonTokens.Descriptor,
                            ButtonTokens.Descriptor,
                            SkeletonTokens.Descriptor,
+                           ElasticSliderTokens.Descriptor,
+                           UsageMeterTokens.Descriptor,
+                           GlassTabBarTokens.Descriptor,
+                           GlassTabTokens.Descriptor,
+                           GlassCardTokens.Descriptor,
+                           GlassSegmentedTokens.Descriptor,
+                           GlassSegmentTokens.Descriptor,
                            MarkdownTokens.Descriptor,
                        ])
                        .AddThemes([
@@ -245,6 +272,11 @@ public static class MobileSetup
                            CreateEmptyStateThemeAsset(null),
                            CreateCopyButtonThemeAsset(null),
                            CreateSkeletonThemeAsset(null),
+                           CreateElasticSliderThemeAsset(null),
+                           CreateUsageMeterThemeAsset(null),
+                           CreateGlassTabBarThemeAsset(null),
+                           CreateGlassCardThemeAsset(null),
+                           CreateGlassSegmentedThemeAsset(null),
                            CreateMarkdownThemeAsset(null),
                        ]))
                    // The app's own package: its text (Localization/).

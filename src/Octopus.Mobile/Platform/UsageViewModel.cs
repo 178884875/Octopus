@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Platform;
 
@@ -14,6 +15,15 @@ public sealed class UsageWindowRowViewModel(RemoteUsageWindow window)
     public string PercentText => window.Reset ? "0%" : $"{Math.Round(Percent):0}%";
     public bool IsWarning => !window.Reset && Percent >= 70 && Percent < 90;
     public bool IsDanger => !window.Reset && Percent >= 90;
+    public IReadOnlyList<UsageSegment> Segments { get; } =
+    [
+        new UsageSegment
+        {
+            Id = string.IsNullOrWhiteSpace(window.Tag) ? window.Label : $"{window.Label}:{window.Tag}",
+            Label = string.IsNullOrWhiteSpace(window.Tag) ? window.Label : $"{window.Label} · {window.Tag}",
+            Value = window.Reset ? 0 : Math.Max(0, window.UsedPercent),
+        },
+    ];
     public string ResetText => window.Reset
         ? MobileLangResources.Get(MobileLangResourceKind.UsageWindowReset)
         : window.ResetsAt is { } at

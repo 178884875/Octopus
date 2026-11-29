@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common;
 using Octopus.App.Common.Mentions;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
@@ -21,6 +22,17 @@ namespace Octopus.Mobile.Conversations;
 
 /// <summary>One choice in a composer option sheet (model, permission mode, or effort).</summary>
 public sealed record ConversationOptionChoice(ConversationOptionKind Kind, string Value);
+
+/// <summary>One model row rendered inside the unified mobile model &amp; reasoning settings sheet.</summary>
+public sealed record ComposerModelRowViewModel(
+    string Id,
+    string Label,
+    string? Detail,
+    string? IconKey,
+    bool IsSelected)
+{
+    public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
+}
 
 /// <summary>One uploaded image or file staged in the mobile composer before sending.</summary>
 public sealed record ConversationAttachmentItem(string Name, string RemotePath, bool IsImage)
@@ -71,6 +83,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             PrimaryActionCommand = ReloadCommand,
         };
         Voice = new VoiceComposerViewModel(MobileHost.Voice, InsertDictation, SendDictationAsync, navigator.ShowVoiceSettings, Actions.ShowNotice, CollectHotwords);
+        Voice.PropertyChanged += OnVoicePropertyChanged;
         PendingAttachments.CollectionChanged += OnPendingAttachmentsChanged;
         session.PropertyChanged += OnSessionChanged;
         _workspace.ResumingChanged += OnWorkspaceResumingChanged;
@@ -146,7 +159,53 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(ShowComposerStop))]
     [NotifyPropertyChangedFor(nameof(ShowComposerSend))]
     [NotifyPropertyChangedFor(nameof(CanSendNow))]
+    [NotifyPropertyChangedFor(nameof(IsComposerExpanded))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleRowModelTrigger))]
+    [NotifyPropertyChangedFor(nameof(ShowExpandedToolbarRow))]
     public partial string PromptText { get; set; } = "";
+
+    private bool _syncingComposerSheet;
+
+    /// <summary>True while the unified model, Codex-style effort slider, and mode sheet is open.</summary>
+    [ObservableProperty] public partial bool IsComposerSettingsOpen { get; set; }
+
+    /// <summary>Search filter inside the unified model &amp; reasoning sheet.</summary>
+    [ObservableProperty] public partial string ModelSearchQuery { get; set; } = "";
+
+    /// <summary>Discrete stop index for the Codex-style reasoning effort <c>arc:ElasticSlider</c>.</summary>
+    [ObservableProperty] public partial double EffortSliderIndex { get; set; }
+
+    /// <summary>Selected index for the collaboration/permission mode <c>arcm:Segmented</c>.</summary>
+    [ObservableProperty] public partial int SelectedModeIndex { get; set; } = -1;
+
+    /// <summary>Filtered models displayed inside the unified composer settings sheet.</summary>
+    public ObservableCollection<ComposerModelRowViewModel> FilteredModelItems { get; } = [];
+
+    /// <summary>Raised when <see cref="Composer"/> effort/model choices change so the view refreshes slider marks.</summary>
+    public event Action? ComposerOptionsSynced;
+
+    partial void OnModelSearchQueryChanged(string value) => RebuildFilteredModels();
+
+    partial void OnEffortSliderIndexChanged(double value)
+    {
+        if (_syncingComposerSheet || Composer.Efforts.Count == 0) return;
+        var idx = Math.Clamp((int)Math.Round(value), 0, Composer.Efforts.Count - 1);
+        var chosen = Composer.Efforts[idx];
+        if (!string.Equals(Composer.Effort, chosen.Id, StringComparison.Ordinal))
+        {
+            _ = SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Effort, chosen.Id));
+        }
+    }
+
+    partial void OnSelectedModeIndexChanged(int value)
+    {
+        if (_syncingComposerSheet || value < 0 || value >= Composer.Modes.Count) return;
+        var chosen = Composer.Modes[value];
+        if (!string.Equals(Composer.Mode, chosen.Id, StringComparison.Ordinal))
+        {
+            _ = SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, chosen.Id));
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSend))]
@@ -229,6 +288,30 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedDetails;
     public string QueuedText => HasQueued ? string.Format(Text(MobileLangResourceKind.ConversationQueued), QueuedCount) : "";
     public bool ShowComposerTopRow => Composer.HasChoices;
+    public string? SelectedModelIconKey => ModelIcons.KeyFor(Composer.Model, Composer.ModelLabel, null, Session.AgentId);
+    public string CompactModelLabel => FormatCompactModelName(Composer.HasModels ? Composer.ModelLabel : (Composer.HasModes ? Composer.ModeLabel : Composer.EffortLabel));
+    public string CompactEffortLabel => Composer.HasEfforts ? Composer.EffortLabel : "";
+    public bool HasCompactEffortLabel => Composer.HasModels && !string.IsNullOrEmpty(CompactEffortLabel);
+    public bool HasActiveModeBadge => Composer.HasModes && Composer.Modes.Count > 1
+        && !string.IsNullOrEmpty(Composer.Mode)
+        && !string.Equals(Composer.Mode, Composer.Modes[0].Id, StringComparison.Ordinal);
+    public bool ShowInlineModelTrigger => Composer.HasChoices && !Voice.IsVoiceMode;
+    public bool IsComposerExpanded => !Voice.IsVoiceMode && (HasPendingAttachments || HasActiveModeBadge || PromptText.Contains('\n') || PromptText.Length > 20);
+    public bool ShowSingleRowModelTrigger => ShowInlineModelTrigger && !IsComposerExpanded;
+    public bool ShowExpandedToolbarRow => ShowInlineModelTrigger && IsComposerExpanded;
+    public bool ShowModelSearch => Composer.Models.Count > 5;
+    public double EffortSliderMaximum => Math.Max(1d, Composer.Efforts.Count - 1);
+    public IReadOnlyList<string> ModeOptionLabels => [.. Composer.Modes.Select(m => m.Label)];
+    public string EffortSliderHint
+    {
+        get
+        {
+            if (Composer.Efforts.Count == 0) return "";
+            var current = Composer.Efforts.FirstOrDefault(e => string.Equals(e.Id, Composer.Effort, StringComparison.Ordinal))
+                          ?? Composer.Efforts[0];
+            return !string.IsNullOrWhiteSpace(current.Detail) ? current.Detail! : current.Label;
+        }
+    }
     public bool HasPendingAttachments => PendingAttachments.Count > 0;
     public bool HasComposerInput => !string.IsNullOrWhiteSpace(PromptText) || HasPendingAttachments;
     public bool CanAttach => IsLoaded && _workspace.SupportsUpload(Session.Project.Host);
@@ -468,6 +551,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowComposerStop));
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
+        OnPropertyChanged(nameof(IsComposerExpanded));
+        OnPropertyChanged(nameof(ShowSingleRowModelTrigger));
+        OnPropertyChanged(nameof(ShowExpandedToolbarRow));
     }
 
     /// <summary>
@@ -886,6 +972,29 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
+    private void OpenComposerSettings()
+    {
+        ModelSearchQuery = "";
+        SyncComposerSheetState();
+        IsComposerSettingsOpen = true;
+    }
+
+    [RelayCommand]
+    private async Task SelectModelRowAsync(ComposerModelRowViewModel? row)
+    {
+        if (row is null) return;
+        await SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Model, row.Id));
+        SyncComposerSheetState();
+    }
+
+    [RelayCommand]
+    private async Task ResetModeAsync()
+    {
+        if (Composer.Modes.Count == 0) return;
+        await SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, Composer.Modes[0].Id));
+    }
+
+    [RelayCommand]
     private void OpenModelPicker() => RequestPicker(ConversationOptionKind.Model, MobileLangResourceKind.ConversationModel);
 
     [RelayCommand]
@@ -918,6 +1027,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         MobileHost.Backgrounded -= OnAppBackgrounded;
         MobileHost.Foregrounded -= OnAppForegrounded;
         _workspace.ResumingChanged -= OnWorkspaceResumingChanged;
+        Voice.PropertyChanged -= OnVoicePropertyChanged;
         Voice.Dispose();
         StopStatusPhraseTimer();
         _lifetime.Cancel();
@@ -1109,8 +1219,125 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(TaskTrayHeadline));
     }
 
-    private void OnComposerChanged(object? sender, PropertyChangedEventArgs e) =>
+    private void OnComposerChanged(object? sender, PropertyChangedEventArgs e) => SyncComposerSheetState();
+
+    private void OnVoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(VoiceComposerViewModel.IsVoiceMode))
+        {
+            OnPropertyChanged(nameof(ShowInlineModelTrigger));
+            OnPropertyChanged(nameof(IsComposerExpanded));
+            OnPropertyChanged(nameof(ShowSingleRowModelTrigger));
+            OnPropertyChanged(nameof(ShowExpandedToolbarRow));
+        }
+    }
+
+    private void SyncComposerSheetState()
+    {
+        _syncingComposerSheet = true;
+        try
+        {
+            if (Composer.Efforts.Count > 0)
+            {
+                var idx = 0;
+                for (var i = 0; i < Composer.Efforts.Count; i++)
+                {
+                    if (string.Equals(Composer.Efforts[i].Id, Composer.Effort, StringComparison.Ordinal))
+                    {
+                        idx = i;
+                        break;
+                    }
+                }
+                EffortSliderIndex = idx;
+            }
+            else
+            {
+                EffortSliderIndex = 0;
+            }
+
+            if (Composer.Modes.Count > 0)
+            {
+                var idx = 0;
+                for (var i = 0; i < Composer.Modes.Count; i++)
+                {
+                    if (string.Equals(Composer.Modes[i].Id, Composer.Mode, StringComparison.Ordinal))
+                    {
+                        idx = i;
+                        break;
+                    }
+                }
+                SelectedModeIndex = idx;
+            }
+            else
+            {
+                SelectedModeIndex = -1;
+            }
+        }
+        finally
+        {
+            _syncingComposerSheet = false;
+        }
+
+        RebuildFilteredModels();
         OnPropertyChanged(nameof(ShowComposerTopRow));
+        OnPropertyChanged(nameof(SelectedModelIconKey));
+        OnPropertyChanged(nameof(CompactModelLabel));
+        OnPropertyChanged(nameof(CompactEffortLabel));
+        OnPropertyChanged(nameof(HasCompactEffortLabel));
+        OnPropertyChanged(nameof(HasActiveModeBadge));
+        OnPropertyChanged(nameof(ShowInlineModelTrigger));
+        OnPropertyChanged(nameof(IsComposerExpanded));
+        OnPropertyChanged(nameof(ShowSingleRowModelTrigger));
+        OnPropertyChanged(nameof(ShowExpandedToolbarRow));
+        OnPropertyChanged(nameof(ShowModelSearch));
+        OnPropertyChanged(nameof(EffortSliderMaximum));
+        OnPropertyChanged(nameof(ModeOptionLabels));
+        OnPropertyChanged(nameof(EffortSliderHint));
+        ComposerOptionsSynced?.Invoke();
+    }
+
+    private void RebuildFilteredModels()
+    {
+        var query = ModelSearchQuery.Trim();
+        var currentId = Composer.Model ?? Composer.Models.FirstOrDefault()?.Id;
+        FilteredModelItems.Clear();
+        foreach (var option in Composer.Models)
+        {
+            if (query.Length > 0
+                && !option.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !option.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && (option.Detail is null || !option.Detail.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+            var iconKey = ModelIcons.KeyFor(option.Id, option.Label, option.Detail, Session.AgentId);
+            FilteredModelItems.Add(new ComposerModelRowViewModel(
+                option.Id,
+                option.Label,
+                option.Detail,
+                iconKey,
+                string.Equals(option.Id, currentId, StringComparison.Ordinal)));
+        }
+    }
+
+    private static string FormatCompactModelName(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return "";
+        var trimmed = label.Trim();
+        // Strip verbose vendor prefixes so narrow mobile inline pills read cleanly like "4 Neon" / "Opus 4.6".
+        ReadOnlySpan<string> prefixes = ["Gemini ", "Claude ", "OpenAI ", "Anthropic ", "DeepSeek "];
+        foreach (var prefix in prefixes)
+        {
+            if (trimmed.Length > prefix.Length + 2 && trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed[prefix.Length..].TrimStart();
+                break;
+            }
+        }
+        var paren = trimmed.IndexOf('(');
+        if (paren > 3) trimmed = trimmed[..paren].TrimEnd();
+        return trimmed;
+    }
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -1153,7 +1380,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
         OnPropertyChanged(nameof(QueuedText));
         if (!HasQueued && IsQueueExpanded) IsQueueExpanded = false;
-        OnPropertyChanged(nameof(ShowComposerTopRow));
+        SyncComposerSheetState();
         OnPropertyChanged(nameof(CanAttach));
         OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(CanSend));

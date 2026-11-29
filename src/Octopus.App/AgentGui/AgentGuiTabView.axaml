@@ -1924,24 +1924,6 @@
                         <!-- Compact Dynamic Agent-Driven Toolbar -->
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <arc:Button x:Name="SlashCommandsButton"
-                                            Classes="icon" Variant="Ghost" Margin="0,0,2,0"
-                                            IsVisible="{Binding Composer.SupportsSlashCommands}"
-                                            Command="{Binding ToggleCommandPopupCommand}"
-                                            AutomationProperties.Name="{l:AppLangResource AgentGuiSlashCommands}"
-                                            arc:Tooltip.Tip="{l:AppLangResource AgentGuiSlashCommands}">
-                                    <lucide:LucideIcon Kind="Slash" Size="13" />
-                                </arc:Button>
-
-                                <arc:Button x:Name="FileMentionButton"
-                                            Classes="icon" Variant="Ghost" Margin="0,0,2,0"
-                                            IsVisible="{Binding Composer.SupportsFileMentions}"
-                                            Command="{Binding ToggleFilePopupCommand}"
-                                            AutomationProperties.Name="{l:AppLangResource AgentGuiMentionFile}"
-                                            arc:Tooltip.Tip="{l:AppLangResource AgentGuiMentionFile}">
-                                    <lucide:LucideIcon Kind="AtSign" Size="13" />
-                                </arc:Button>
-
                                 <Button x:Name="CollabRouteModeButton"
                                         Classes="composerChip"
                                         Classes.active="{Binding IsDirectRelayMode}"

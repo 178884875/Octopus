@@ -917,4 +917,9 @@ public enum MobileLangResourceKind
     SettingsCacheClear,
     SettingsCacheClearHint,
     SettingsCacheCleared,
+    // Conversation message long-press confirmation sheet & free text selection.
+    ConversationMessageActions,
+    ConversationCopyMessage,
+    ConversationSelectText,
+    ConversationCopyAll,
 }

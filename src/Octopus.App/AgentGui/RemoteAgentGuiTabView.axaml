@@ -374,14 +374,6 @@
                             <!-- Composer Toolbar -->
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                 <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <arc:Button Classes="icon" Variant="Ghost" Margin="0,0,2,0"
-                                                IsVisible="{Binding SupportsMentions}"
-                                                Command="{Binding ToggleMentionPopupCommand}"
-                                                AutomationProperties.Name="{l:AppLangResource AgentGuiMentionFile}"
-                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiMentionFile}">
-                                        <lucide:LucideIcon Kind="AtSign" Size="13" />
-                                    </arc:Button>
-
                                     <arc:Button Classes="icon" Variant="Ghost" Margin="0,0,4,0"
                                                 IsVisible="{Binding SupportsUpload}"
                                                 Command="{Binding PickImageCommand}"

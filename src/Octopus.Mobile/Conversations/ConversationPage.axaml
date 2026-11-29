@@ -7,6 +7,7 @@
            xmlns:vm="using:Octopus.Mobile.Conversations"
            xmlns:ws="using:Octopus.Mobile.Workspace"
            xmlns:common="using:Octopus.Mobile.Common"
+           xmlns:appCommon="using:Octopus.App.Common"
            xmlns:ticker="using:Octopus.Ticker"
            xmlns:mentions="using:Octopus.App.Common.Mentions"
            xmlns:voice="using:Octopus.Mobile.Voice"
@@ -341,7 +342,132 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
         </Style>
 
-        <!-- Composer option chips above the prompt field. -->
+        <!-- Floating Liquid Glass composer capsule (single-row pill -> multi-line glass card) & unified model/effort sheet styles. -->
+        <Style Selector="arc|GlassCard.composerGlass">
+            <Setter Property="CornerRadius" Value="26" />
+            <Setter Property="Padding" Value="8,5,8,5" />
+        </Style>
+        <Style Selector="arc|GlassCard.composerGlass.expanded">
+            <Setter Property="CornerRadius" Value="20" />
+            <Setter Property="Padding" Value="10,8,10,7" />
+        </Style>
+        <Style Selector="arcm|TextField.composerPromptField">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="4,6" />
+        </Style>
+        <Style Selector="Button.inlineModelPill">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="7,6" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.inlineModelPill:pressed">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Button.activeModeBadge">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.activeModeBadge:pressed">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="Button.scrollDownCircle">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="CornerRadius" Value="17" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            BoxShadow="0 6 18 0 #26000000">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.scrollDownCircle:pressed">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="Border.effortSliderCard">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="18" />
+            <Setter Property="Padding" Value="14,12,14,10" />
+        </Style>
+        <Style Selector="Border.effortActiveBadge">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="8,2" />
+        </Style>
+        <Style Selector="Border.modelSheetGroup">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="CornerRadius" Value="18" />
+            <Setter Property="Padding" Value="4" />
+        </Style>
+        <Style Selector="Button.modelSheetRow">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Padding" Value="11,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.modelSheetRow:pressed">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        </Style>
+        <Style Selector="Button.modelSheetRow.selected">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        </Style>
+
+        <!-- Composer option chips above the prompt field (retained for mention suggestions). -->
         <Style Selector="Button.optionChip">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
@@ -361,7 +487,8 @@
         <Style Selector="Border.queueTray">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
-            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="16" />
         </Style>
         <Style Selector="Border.queueRow">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
@@ -470,7 +597,8 @@
         <Style Selector="Border.taskTray">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
-            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="16" />
         </Style>
         <Style Selector="ProgressBar.taskHairline">
             <Setter Property="Height" Value="2" />
@@ -753,17 +881,17 @@
     </arcm:Page.Header>
 
     <!--
-        The composer sits inside the page content (not Page.Footer) so AvoidKeyboard shrinks the timeline and keeps the
-        composer directly above the keyboard, matching TerminalPage.axaml (K-A).
+        The floating Liquid Glass composer sits over the timeline inside the page content (not Page.Footer) so
+        AvoidKeyboard shrinks the entire viewport and keeps the composer directly above the keyboard while messages
+        scroll cleanly behind the frosted glass surface.
     -->
-    <Grid RowDefinitions="*,Auto,Auto,Auto">
-        <!-- Timeline: pinned to the bottom until the person scrolls up. -->
+    <Panel arc:GlassBackdrop.Mode="Native">
+        <!-- Timeline: pinned to the bottom until the person scrolls up; bottom margin clears the floating glass composer. -->
         <ScrollViewer Name="TimelineScroll"
-                      Grid.Row="0"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled"
                       BringIntoViewOnFocusChange="False">
-            <StackPanel Margin="12,10,12,14" Spacing="12">
+            <StackPanel Margin="14,10,14,104" Spacing="12">
                 <!-- Non-blocking foreground resume sync indicator when returning directly into an open conversation -->
                 <Border Name="ConversationResumeSyncPill"
                         Classes="resumeSyncPill"
@@ -1265,8 +1393,21 @@
             </StackPanel>
         </ScrollViewer>
 
-        <!-- Docked workflow task list tray above the composer (collapsed to 1-line progress bar by default on mobile). -->
-        <Border Name="TaskListTray" Grid.Row="1" Classes="taskTray" IsVisible="{Binding HasTasks}">
+        <!-- Floating bottom dock: scroll-to-bottom button, collapsible trays, and Liquid Glass capsule composer. -->
+        <StackPanel VerticalAlignment="Bottom" Spacing="6" Margin="10,0,10,8">
+            <Button Name="ScrollToBottomButton"
+                    Classes="scrollDownCircle"
+                    HorizontalAlignment="Right"
+                    Margin="0,0,4,2"
+                    IsVisible="False"
+                    AutomationProperties.Name="Scroll to bottom">
+                <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}"
+                              Size="16"
+                              Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+            </Button>
+
+            <!-- Docked workflow task list tray above the composer (collapsed to 1-line progress bar by default on mobile). -->
+            <Border Name="TaskListTray" Classes="taskTray" IsVisible="{Binding HasTasks}">
             <StackPanel Spacing="0">
                 <Button Name="TaskListToggle"
                         Classes="plainHit"
@@ -1415,7 +1556,7 @@
         </Border>
 
         <!-- Docked queued prompts tray above the composer: shows count + preview when collapsed, expands for full management. -->
-        <Border Name="QueuedPromptsTray" Grid.Row="2" Classes="queueTray" IsVisible="{Binding HasQueued}">
+        <Border Name="QueuedPromptsTray" Classes="queueTray" IsVisible="{Binding HasQueued}">
             <StackPanel Spacing="0">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="12,6,10,6">
                     <Button Name="QueueToggle"
@@ -1601,119 +1742,75 @@
             </StackPanel>
         </Border>
 
-        <!-- Bottom composer: option chips, prompt field, and merged stop/send action button. -->
-        <Border Name="ComposerBar" Grid.Row="3" Classes="bar" Padding="10,8">
-            <StackPanel Spacing="8">
-                <ScrollViewer HorizontalScrollBarVisibility="Hidden"
-                              VerticalScrollBarVisibility="Disabled"
-                              IsVisible="{Binding ShowComposerTopRow}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Button Name="ModelChip"
-                                Classes="optionChip"
-                                IsVisible="{Binding Composer.HasModels}"
-                                Command="{Binding OpenModelPickerCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <TextBlock Text="{Binding Composer.ModelLabel}"
-                                           Classes="secondary"
-                                           FontSize="12"
-                                           VerticalAlignment="Center" />
-                                <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}" Size="11"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                              VerticalAlignment="Center" />
+        <!-- @ suggestions for the query before the caret, floating right above the glass capsule; a tap writes the token. -->
+        <ScrollViewer Name="MentionStrip"
+                      HorizontalScrollBarVisibility="Hidden"
+                      VerticalScrollBarVisibility="Disabled"
+                      IsVisible="{Binding IsMentionStripOpen}">
+            <ItemsControl ItemsSource="{Binding MentionSuggestions}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="ws:ConversationMentionTarget">
+                        <Button Classes="optionChip"
+                                Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertMentionCommand}"
+                                CommandParameter="{Binding}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" />
+                                <TextBlock Text="{Binding Subtitle}" Classes="secondary" FontSize="11"
+                                           IsVisible="{Binding Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                             </StackPanel>
                         </Button>
-                        <Button Name="ModeChip"
-                                Classes="optionChip"
-                                IsVisible="{Binding Composer.HasModes}"
-                                Command="{Binding OpenModePickerCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <TextBlock Text="{Binding Composer.ModeLabel}"
-                                           Classes="secondary"
-                                           FontSize="12"
-                                           VerticalAlignment="Center" />
-                                <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}" Size="11"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                              VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Name="EffortChip"
-                                Classes="optionChip"
-                                IsVisible="{Binding Composer.HasEfforts}"
-                                Command="{Binding OpenEffortPickerCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <TextBlock Text="{Binding Composer.EffortLabel}"
-                                           Classes="secondary"
-                                           FontSize="12"
-                                           VerticalAlignment="Center" />
-                                <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}" Size="11"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                              VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </ScrollViewer>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
 
-                <!-- @ suggestions for the query before the caret, just above the keyboard; a tap writes the token. -->
-                <ScrollViewer Name="MentionStrip"
-                              HorizontalScrollBarVisibility="Hidden"
-                              VerticalScrollBarVisibility="Disabled"
-                              IsVisible="{Binding IsMentionStripOpen}">
-                    <ItemsControl ItemsSource="{Binding MentionSuggestions}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" Spacing="6" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="ws:ConversationMentionTarget">
-                                <Button Classes="optionChip"
-                                        Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertMentionCommand}"
-                                        CommandParameter="{Binding}">
-                                    <StackPanel Spacing="1">
-                                        <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" />
-                                        <TextBlock Text="{Binding Subtitle}" Classes="secondary" FontSize="11"
-                                                   IsVisible="{Binding Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                    </StackPanel>
-                                </Button>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
+        <!-- Why the microphone cannot be used right now, with the way to the voice settings. -->
+        <Border Name="VoiceProblemBanner" Classes="voiceProblem" IsVisible="{Binding Voice.HasProblem}">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                <TextBlock Name="VoiceProblemText"
+                           Text="{Binding Voice.ProblemText}"
+                           TextWrapping="Wrap"
+                           FontSize="12.5"
+                           VerticalAlignment="Center" />
+                <Button Name="VoiceProblemSettings"
+                        Grid.Column="1"
+                        Classes="inlineLinkBtn"
+                        Content="{l:MobileLangResource VoiceOpenSettings}"
+                        Command="{Binding Voice.OpenSettingsCommand}" />
+                <Button Grid.Column="2"
+                        Classes="inlineLinkBtn"
+                        Content="✕"
+                        Command="{Binding Voice.DismissProblemCommand}"
+                        AutomationProperties.Name="{l:MobileLangResource Cancel}" />
+            </Grid>
+        </Border>
 
-                <!-- Why the microphone cannot be used right now, with the way to the voice settings. -->
-                <Border Name="VoiceProblemBanner" Classes="voiceProblem" IsVisible="{Binding Voice.HasProblem}">
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                        <TextBlock Name="VoiceProblemText"
-                                   Text="{Binding Voice.ProblemText}"
-                                   TextWrapping="Wrap"
-                                   FontSize="12.5"
-                                   VerticalAlignment="Center" />
-                        <Button Name="VoiceProblemSettings"
-                                Grid.Column="1"
-                                Classes="inlineLinkBtn"
-                                Content="{l:MobileLangResource VoiceOpenSettings}"
-                                Command="{Binding Voice.OpenSettingsCommand}" />
-                        <Button Grid.Column="2"
-                                Classes="inlineLinkBtn"
-                                Content="✕"
-                                Command="{Binding Voice.DismissProblemCommand}"
-                                AutomationProperties.Name="{l:MobileLangResource Cancel}" />
-                    </Grid>
-                </Border>
+        <!-- Upload progress indicator while sending an image or file to the host. -->
+        <StackPanel Name="UploadStatusRow"
+                    Orientation="Horizontal"
+                    Spacing="6"
+                    Margin="6,0"
+                    IsVisible="{Binding IsUploading}">
+            <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" />
+            <TextBlock Name="UploadStatusText"
+                       Classes="secondary"
+                       FontSize="12"
+                       Text="{Binding UploadText}"
+                       VerticalAlignment="Center" />
+        </StackPanel>
 
-                <!-- Upload progress indicator while sending an image or file to the host. -->
-                <StackPanel Name="UploadStatusRow"
-                            Orientation="Horizontal"
-                            Spacing="6"
-                            IsVisible="{Binding IsUploading}">
-                    <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" />
-                    <TextBlock Name="UploadStatusText"
-                               Classes="secondary"
-                               FontSize="12"
-                               Text="{Binding UploadText}"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-
+        <!-- Floating Liquid Glass capsule composer: single-row pill at rest, expands cleanly for multi-line / attachments. -->
+        <arc:GlassCard Name="ComposerBar"
+                       Classes="composerGlass"
+                       Classes.expanded="{Binding IsComposerExpanded}"
+                       MaxTilt="0"
+                       SheenIntensity="0.22">
+            <StackPanel Spacing="6">
                 <!-- Staged image & file attachment chips waiting to go out with the next prompt. -->
                 <ScrollViewer Name="PendingAttachmentsStrip"
                               HorizontalScrollBarVisibility="Hidden"
@@ -1753,9 +1850,19 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
-                    <!-- Microphone / keyboard: switches the field for the "hold to talk" bar and back. -->
-                    <Panel Grid.Column="0" VerticalAlignment="Bottom" IsVisible="{Binding Voice.IsSupported}">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="4">
+                    <!-- Left '+' unified attach action (hidden in voice mode). -->
+                    <Panel Grid.Column="0" VerticalAlignment="Bottom" IsVisible="{Binding !Voice.IsVoiceMode}">
+                        <arcm:IconButton Name="AttachButton"
+                                         Variant="Plain"
+                                         Icon="{x:Static arc:ArcIcons.Plus}"
+                                         Command="{Binding OpenAttachPickerCommand}"
+                                         IsVisible="{Binding CanAttach}"
+                                         IsEnabled="{Binding !IsUploading}"
+                                         AutomationProperties.Name="{l:MobileLangResource ConversationAttach}" />
+                    </Panel>
+                    <!-- Microphone / keyboard toggle (hidden when voice is unsupported on this head). -->
+                    <Panel Grid.Column="1" VerticalAlignment="Bottom" IsVisible="{Binding Voice.IsSupported}">
                         <arcm:IconButton Name="VoiceModeButton"
                                          Variant="Plain"
                                          Icon="{StaticResource MicGlyph}"
@@ -1769,18 +1876,9 @@
                                          IsVisible="{Binding Voice.IsVoiceMode}"
                                          AutomationProperties.Name="{l:MobileLangResource VoiceSwitchToKeyboard}" />
                     </Panel>
-                    <!-- Attach image or file (typing '@' in the field triggers inline @mentions directly). -->
-                    <Panel Grid.Column="1" VerticalAlignment="Bottom" IsVisible="{Binding !Voice.IsVoiceMode}">
-                        <arcm:IconButton Name="AttachButton"
-                                         Variant="Plain"
-                                         Icon="{StaticResource ClipGlyph}"
-                                         Command="{Binding OpenAttachPickerCommand}"
-                                         IsVisible="{Binding CanAttach}"
-                                         IsEnabled="{Binding !IsUploading}"
-                                         AutomationProperties.Name="{l:MobileLangResource ConversationAttach}" />
-                    </Panel>
-                    <!-- Multi-line composer: grows up to ~5 lines and scrolls internally; '@' triggers inline mention strip. -->
+                    <!-- Borderless multi-line composer inside the frosted glass capsule; '@' triggers inline mention strip. -->
                     <arcm:TextField Name="PromptField"
+                                    Classes="composerPromptField"
                                     Grid.Column="2"
                                     Text="{Binding PromptText, Mode=TwoWay}"
                                     CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
@@ -1789,22 +1887,48 @@
                                     AcceptsReturn="True"
                                     TextWrapping="Wrap"
                                     Height="NaN"
-                                    MinHeight="44"
-                                    MaxHeight="132"
+                                    MinHeight="40"
+                                    MaxHeight="128"
                                     PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
                                     IsVisible="{Binding !Voice.IsVoiceMode}"
                                     VerticalAlignment="Center" />
                     <!-- Pressed, held, dragged and released: ConversationPage.axaml.cs reports the finger to Voice. -->
                     <Border Name="HoldToTalkBar"
                             Grid.Column="2"
+                            Grid.ColumnSpan="2"
                             Classes="holdToTalk"
                             Classes.pressed="{Binding Voice.IsRecording}"
                             IsVisible="{Binding Voice.IsVoiceMode}"
                             AutomationProperties.Name="{l:MobileLangResource VoiceHoldToTalk}">
                         <TextBlock Text="{Binding Voice.HoldText}" />
                     </Border>
-                    <!-- Merged right-side primary action: Stop when active & empty; Send (queue when active) when input has text/attachments or idle. -->
-                    <Panel Grid.Column="3" VerticalAlignment="Bottom">
+                    <!-- Inline compact Model + Effort composite trigger (single-row state, matching reference Image 2). -->
+                    <Button Name="ModelEffortTrigger"
+                            Grid.Column="3"
+                            Classes="inlineModelPill"
+                            IsVisible="{Binding ShowSingleRowModelTrigger}"
+                            Command="{Binding OpenComposerSettingsCommand}"
+                            AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <appCommon:ModelIconView IconKey="{Binding SelectedModelIconKey}"
+                                                     Size="14"
+                                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CompactModelLabel}"
+                                       FontSize="12.5"
+                                       FontWeight="Medium"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       MaxWidth="88"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CompactEffortLabel}"
+                                       FontSize="11.5"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       IsVisible="{Binding HasCompactEffortLabel}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <!-- Merged right-side primary circular action: Stop when active & empty; Send (queue when active) otherwise. -->
+                    <Panel Grid.Column="4" VerticalAlignment="Bottom">
                         <arcm:IconButton Name="StopButton"
                                          Variant="Tinted"
                                          Icon="{StaticResource StopGlyph}"
@@ -1822,9 +1946,55 @@
                         </Panel>
                     </Panel>
                 </Grid>
+
+                <!-- Expanded bottom row inside the same glass card when typing multi-line / attachments / non-default mode. -->
+                <Grid Name="ComposerExpandedRow"
+                      ColumnDefinitions="Auto,*,Auto"
+                      ColumnSpacing="6"
+                      IsVisible="{Binding ShowExpandedToolbarRow}">
+                    <Button Grid.Column="0"
+                            Classes="activeModeBadge"
+                            IsVisible="{Binding HasActiveModeBadge}"
+                            Command="{Binding ResetModeCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Composer.ModeLabel}"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource Accent}" />
+                            <TextBlock Text="×"
+                                       FontSize="11.5"
+                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                       Opacity="0.7" />
+                        </StackPanel>
+                    </Button>
+                    <Button Name="ModelEffortTriggerExpanded"
+                            Grid.Column="2"
+                            Classes="inlineModelPill"
+                            Command="{Binding OpenComposerSettingsCommand}"
+                            AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <appCommon:ModelIconView IconKey="{Binding SelectedModelIconKey}"
+                                                     Size="14"
+                                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CompactModelLabel}"
+                                       FontSize="12.5"
+                                       FontWeight="Medium"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       MaxWidth="140"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CompactEffortLabel}"
+                                       FontSize="11.5"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       IsVisible="{Binding HasCompactEffortLabel}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
             </StackPanel>
-        </Border>
-    </Grid>
+        </arc:GlassCard>
+        </StackPanel>
+    </Panel>
 
     <arcm:Page.Overlay>
         <Panel>
@@ -1877,6 +2047,148 @@
                                Margin="0,36,0,0" />
                 </Border>
             </Grid>
+            <!-- Unified Model + Codex-style Reasoning Effort ElasticSlider + Mode Bottom Sheet -->
+            <arcm:Sheet Name="ComposerSettingsSheet"
+                        IsOpen="{Binding IsComposerSettingsOpen, Mode=TwoWay}"
+                        MaxHeightFraction="0.82"
+                        Title="{l:MobileLangResource ConversationModel}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="16,4,16,24" Spacing="14">
+                        <!-- Codex-style stepped Reasoning Effort slider (arc:ElasticSlider + SliderMark detents) -->
+                        <Border Name="EffortSliderCard"
+                                Classes="effortSliderCard"
+                                IsVisible="{Binding Composer.HasEfforts}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                                    <TextBlock Grid.Column="0"
+                                               Text="{l:MobileLangResource ConversationEffort}"
+                                               FontSize="13.5"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Classes="effortActiveBadge" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Composer.EffortLabel}"
+                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                    </Border>
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding EffortSliderHint}"
+                                               Classes="muted"
+                                               FontSize="11.5"
+                                               HorizontalAlignment="Right"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                                <arc:ElasticSlider Name="EffortSlider"
+                                                   Minimum="0"
+                                                   Maximum="{Binding EffortSliderMaximum}"
+                                                   SmallChange="1"
+                                                   LargeChange="1"
+                                                   Value="{Binding EffortSliderIndex, Mode=TwoWay}"
+                                                   IsValueVisible="False"
+                                                   IsBubbleVisible="True"
+                                                   HorizontalAlignment="Stretch" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Collaboration / permission mode switcher -->
+                        <StackPanel Spacing="6" IsVisible="{Binding Composer.HasModes}">
+                            <TextBlock Text="{l:MobileLangResource ConversationMode}"
+                                       Classes="sectionHeader"
+                                       Margin="4,0" />
+                            <arcm:Segmented Name="ModeSegmented"
+                                            ItemsSource="{Binding ModeOptionLabels}"
+                                            SelectedIndex="{Binding SelectedModeIndex, Mode=TwoWay}" />
+                        </StackPanel>
+
+                        <!-- Searchable model picker list -->
+                        <StackPanel Spacing="8" IsVisible="{Binding Composer.HasModels}">
+                            <arcm:Searchbar Name="ModelSheetSearch"
+                                            Text="{Binding ModelSearchQuery, Mode=TwoWay}"
+                                            IsVisible="{Binding ShowModelSearch}" />
+                            <Border Classes="modelSheetGroup">
+                                <ItemsControl Name="ModelSheetList" ItemsSource="{Binding FilteredModelItems}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="2" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="vm:ComposerModelRowViewModel">
+                                            <Button Classes="modelSheetRow"
+                                                    Classes.selected="{Binding IsSelected}"
+                                                    Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).SelectModelRowCommand}"
+                                                    CommandParameter="{Binding}">
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                                    <Border Grid.Column="0"
+                                                            Width="28" Height="28"
+                                                            CornerRadius="8"
+                                                            Background="{arc:ArcDesignTokenResource Surface}"
+                                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                            BorderThickness="1"
+                                                            VerticalAlignment="Center">
+                                                        <appCommon:ModelIconView IconKey="{Binding IconKey}"
+                                                                                 Size="16"
+                                                                                 HorizontalAlignment="Center"
+                                                                                 VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Label}"
+                                                                   FontSize="13.5"
+                                                                   FontWeight="SemiBold"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Detail}"
+                                                                   Classes="muted"
+                                                                   FontSize="11.5"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   IsVisible="{Binding HasDetail}" />
+                                                    </StackPanel>
+                                                    <arc:ArcGlyph Grid.Column="2"
+                                                                  Data="{x:Static arc:ArcIcons.Check}"
+                                                                  Size="16"
+                                                                  Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                  IsVisible="{Binding IsSelected}"
+                                                                  VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </arcm:Sheet>
+
+            <!-- Free text selection sheet opened from message long-press popup ("Select text") for partial copying. -->
+            <arcm:Sheet Name="SelectTextSheet"
+                        MaxHeightFraction="0.82"
+                        Title="{l:MobileLangResource ConversationSelectText}">
+                <Grid RowDefinitions="*,Auto" Margin="16,4,16,20" RowSpacing="12">
+                    <TextBox Name="SelectTextField"
+                             Grid.Row="0"
+                             IsReadOnly="True"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             FontSize="14.5"
+                             LineHeight="22"
+                             Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                             BorderThickness="1"
+                             CornerRadius="16"
+                             Padding="14,12"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                    <arcm:Button Name="SelectTextCopyAllButton"
+                                 Grid.Row="1"
+                                 Variant="Tinted"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource ConversationCopyAll}" />
+                </Grid>
+            </arcm:Sheet>
+
             <arcm:ActionSheet Name="OptionSheet" CancelText="{l:MobileLangResource Cancel}" />
             <common:SessionWorkspaceOverlay Name="WorkspaceOverlay" DataContext="{Binding WorkspaceMenu}" />
             <arcm:Toast Name="CopyToast" />

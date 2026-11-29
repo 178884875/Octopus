@@ -90,20 +90,12 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:UsageWindowRowViewModel">
                                         <StackPanel Spacing="4">
-                                            <Grid ColumnDefinitions="*,Auto">
-                                                <TextBlock Grid.Column="0" FontSize="12.5" Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="1"
-                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                           FontSize="12"
-                                                           FontWeight="SemiBold"
-                                                           Text="{Binding PercentText}" />
-                                            </Grid>
-                                            <ProgressBar Classes="usageBar"
-                                                         Classes.warn="{Binding IsWarning}"
-                                                         Classes.danger="{Binding IsDanger}"
-                                                         Minimum="0"
-                                                         Maximum="100"
-                                                         Value="{Binding Percent}" />
+                                            <arc:UsageMeter Label="{Binding Label}"
+                                                            ItemsSource="{Binding Segments}"
+                                                            Limit="100"
+                                                            Unit="%"
+                                                            Decimals="0"
+                                                            WarnThreshold="0.85" />
                                             <TextBlock Classes="muted"
                                                        FontSize="11"
                                                        Text="{Binding ResetText}"

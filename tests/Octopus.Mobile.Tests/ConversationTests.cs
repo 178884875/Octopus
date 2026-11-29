@@ -1334,4 +1334,98 @@ public class ConversationTests
             MobileHost.PickFile = savedPickFile;
         }
     }
+
+    [AvaloniaFact]
+    public void Floating_glass_composer_expands_and_Codex_effort_slider_updates_effort()
+    {
+        using var phone = new Phone();
+        var (page, vm, _) = OpenDemoConversation(phone);
+
+        var composerBar = page.FindControl<TKCode.Arc.GlassCard>("ComposerBar");
+        var inlineTrigger = page.FindControl<Control>("ModelEffortTrigger");
+        var expandedRow = page.FindControl<Control>("ComposerExpandedRow");
+        var effortSlider = page.FindControl<TKCode.Arc.ElasticSlider>("EffortSlider");
+
+        Assert.NotNull(composerBar);
+        Assert.NotNull(inlineTrigger);
+        Assert.NotNull(expandedRow);
+        Assert.NotNull(effortSlider);
+
+        // Default empty state: compact single-row capsule with inline Model + Effort trigger.
+        Assert.False(vm.IsComposerExpanded);
+        Assert.True(inlineTrigger!.IsVisible);
+        Assert.False(expandedRow!.IsVisible);
+
+        // Multi-line input smoothly expands the glass capsule and moves Model + Effort to the bottom row.
+        vm.PromptText = "第一行\n第二行";
+        Phone.Pump();
+        Assert.True(vm.IsComposerExpanded);
+        Assert.False(inlineTrigger.IsVisible);
+        Assert.True(expandedRow.IsVisible);
+
+        // Opening the unified sheet populates Codex-style ElasticSlider marks and updates Effort when slid.
+        vm.OpenComposerSettingsCommand.Execute(null);
+        Phone.Pump();
+        Assert.True(page.IsComposerSettingsOpen);
+        Assert.Equal(vm.Composer.Efforts.Count, effortSlider!.Marks.Count);
+        Assert.True(vm.FilteredModelItems.Count > 0);
+
+        vm.EffortSliderIndex = 0;
+        Assert.True(Phone.Until(() => vm.Composer.Effort == vm.Composer.Efforts[0].Id));
+        Assert.Equal(vm.Composer.Efforts[0].Label, vm.CompactEffortLabel);
+    }
+
+    [AvaloniaFact]
+    public void Home_scheme_a_uses_floating_GlassTabBar_with_badges_and_contextual_FAB()
+    {
+        using var phone = new Phone();
+        var hostsPage = phone.Top<Hosts.HostsPage>();
+        var hostsVm = (Hosts.HostsViewModel)hostsPage.DataContext!;
+
+        var tabBar = hostsPage.FindControl<TKCode.Arc.GlassTabBar>("MainTabbar");
+        var fab = hostsPage.FindControl<Avalonia.Controls.Button>("HomeContextFab");
+        Assert.NotNull(tabBar);
+        Assert.NotNull(fab);
+        Assert.Equal(4, tabBar!.Items.Count);
+        Assert.Equal("2", hostsVm.ActivityTabBadge);
+
+        // Contextual FAB switches icon across Activity -> Bots -> Computers -> Me.
+        var activityIcon = hostsVm.HomeFabIcon;
+        hostsVm.SelectedTab = Hosts.HostsViewModel.TabBots;
+        Phone.Pump();
+        var botsIcon = hostsVm.HomeFabIcon;
+        Assert.NotSame(activityIcon, botsIcon);
+
+        hostsVm.SelectedTab = Hosts.HostsViewModel.TabAccount;
+        Phone.Pump();
+        var meIcon = hostsVm.HomeFabIcon;
+        Assert.NotSame(botsIcon, meIcon);
+
+        // Tapping FAB on Me opens the Usage page.
+        hostsVm.RunHomeFabCommand.Execute(null);
+        Phone.Pump();
+        Assert.IsType<Platform.UsagePage>(phone.Shell.Top);
+    }
+
+    [AvaloniaFact]
+    public void Message_long_press_opens_action_sheet_and_free_text_selection_sheet()
+    {
+        using var phone = new Phone();
+        var (page, _, _) = OpenDemoConversation(phone);
+
+        page.ShowMessageActionsPopup("第一行\n需要局部复制的文本");
+        Phone.Pump();
+
+        Assert.True(page.IsOptionSheetOpen);
+        Assert.Equal(2, page.OptionSheetLabels.Count);
+
+        var sheet = page.FindControl<ActionSheet>("OptionSheet")!;
+        sheet.Actions[1].Command!.Execute(null);
+        Phone.Pump();
+
+        Assert.True(page.IsSelectTextSheetOpen);
+        var selectField = page.FindControl<TextBox>("SelectTextField")!;
+        Assert.True(selectField.IsReadOnly);
+        Assert.Equal("第一行\n需要局部复制的文本", selectField.Text);
+    }
 }

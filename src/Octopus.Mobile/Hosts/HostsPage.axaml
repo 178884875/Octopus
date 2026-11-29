@@ -10,7 +10,7 @@
            xmlns:vm="using:Octopus.Mobile.Hosts"
            x:Class="Octopus.Mobile.Hosts.HostsPage"
            x:DataType="vm:HostsViewModel"
-           IsScrollable="True">
+           IsScrollable="False">
     <arcm:Page.Styles>
         <shell:MobileMarkdownStyles />
         <shell:MobileCardStyles />
@@ -176,7 +176,11 @@
         </arcm:Navbar>
     </arcm:Page.Header>
 
-    <StackPanel Margin="0,4,0,24" Spacing="14">
+    <Panel arc:GlassBackdrop.Mode="Native">
+        <ScrollViewer Name="HomeFeedScroll"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Name="HomeFeed" Margin="0,4,0,106" Spacing="14">
         <!-- Non-blocking foreground resume sync capsule -->
         <Border Name="ResumeSyncPill"
                 Classes="resumeSyncPill"
@@ -1309,25 +1313,54 @@
             </Panel>
         </StackPanel>
         </Panel>
-    </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
 
-    <!-- Scheme A bottom 4-tab navigation bar (Activity | Bots | Computers | Me) -->
-    <arcm:Page.Footer>
-        <arcm:Tabbar Name="MainTabbar" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}">
-            <arcm:TabbarItem Name="ActivityTab"
-                             Icon="{x:Static arc:ArcIcons.Sparkles}"
-                             Content="{Binding ActivityTabLabel}" />
-            <arcm:TabbarItem Name="BotsTab"
-                             Icon="{x:Static arc:ArcIcons.MessageSquare}"
-                             Content="{Binding BotsTabLabel}" />
-            <arcm:TabbarItem Name="HostsTab"
-                             Icon="{x:Static arc:ArcIcons.Monitor}"
-                             Content="{l:MobileLangResource TabHosts}" />
-            <arcm:TabbarItem Name="AccountTab"
-                             Icon="{x:Static arc:ArcIcons.User}"
-                             Content="{Binding MeTabLabel}" />
-        </arcm:Tabbar>
-    </arcm:Page.Footer>
+        <!-- Scheme A floating Liquid Glass bottom navigation: arc:GlassTabBar (4 tabs with native badges) + detached contextual glass FAB. -->
+        <Grid Name="HomeBottomDock"
+              VerticalAlignment="Bottom"
+              HorizontalAlignment="Center"
+              ColumnDefinitions="*,Auto"
+              ColumnSpacing="10"
+              Margin="14,0,14,12">
+            <arc:GlassTabBar Name="MainTabbar"
+                             Grid.Column="0"
+                             SelectedIndex="{Binding SelectedTab, Mode=TwoWay}">
+                <arc:GlassTab Name="ActivityTab"
+                              Icon="{x:Static arc:ArcIcons.Sparkles}"
+                              Content="{l:MobileLangResource TabActivity}"
+                              Badge="{Binding ActivityTabBadge}" />
+                <arc:GlassTab Name="BotsTab"
+                              Icon="{x:Static arc:ArcIcons.MessageSquare}"
+                              Content="{l:MobileLangResource TabBots}"
+                              Badge="{Binding BotsTabBadge}" />
+                <arc:GlassTab Name="HostsTab"
+                              Icon="{x:Static arc:ArcIcons.Monitor}"
+                              Content="{l:MobileLangResource TabHosts}" />
+                <arc:GlassTab Name="AccountTab"
+                              Icon="{x:Static arc:ArcIcons.User}"
+                              Content="{l:MobileLangResource TabMe}"
+                              Badge="{Binding MeTabBadge}" />
+            </arc:GlassTabBar>
+
+            <arc:GlassCard Grid.Column="1"
+                           Classes="homeFabGlass"
+                           MaxTilt="0"
+                           SheenIntensity="0.25"
+                           VerticalAlignment="Center">
+                <Button Name="HomeContextFab"
+                        Classes="homeFabBtn"
+                        Command="{Binding RunHomeFabCommand}"
+                        AutomationProperties.Name="{Binding HomeFabAutomationName}">
+                    <arc:ArcGlyph Data="{Binding HomeFabIcon}"
+                                  Size="20"
+                                  Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                </Button>
+            </arc:GlassCard>
+        </Grid>
+    </Panel>
 
     <arcm:Page.Overlay>
         <Panel>

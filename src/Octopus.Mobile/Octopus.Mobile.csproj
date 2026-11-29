@@ -21,6 +21,11 @@
         <AvaloniaResource Include="../Octopus.App/Assets/PixelIcons/pixel-icons.json" Link="Assets/PixelIcons/pixel-icons.json" />
         <Compile Include="../Octopus.App/Common/PixelIcons.cs" Link="Common/PixelIcons.cs" />
         <Compile Include="../Octopus.App/Common/PixelIconView.cs" Link="Common/PixelIconView.cs" />
+        <!-- Built-in AI model/provider brand icons shared with desktop so model pills & sheets match desktop. -->
+        <AvaloniaResource Include="../Octopus.App/Assets/ModelIcons/model-icons.json" Link="Assets/ModelIcons/model-icons.json" />
+        <Compile Include="../Octopus.App/Common/ModelIcons.cs" Link="Common/ModelIcons.cs" />
+        <Compile Include="../Octopus.App/Common/ModelIconStore.cs" Link="Common/ModelIconStore.cs" />
+        <Compile Include="../Octopus.App/Common/ModelIconView.cs" Link="Common/ModelIconView.cs" />
         <!-- Shared clipped spring-animated 3-line work ticker so desktop and mobile motion stay identical. -->
         <Compile Include="../Octopus.App/AgentGui/WorkTickerViewport.cs" Link="Conversations/WorkTickerViewport.cs" />
         <!-- Inline @session / @agent tokens: the same plain-text rules and TextBox behaviour as the desktop composer. -->
@@ -31,9 +36,10 @@
     <ItemGroup>
         <PackageReference Include="Avalonia" />
         <PackageReference Include="Avalonia.Fonts.Inter" />
-        <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
+        <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton, ElasticSlider, UsageMeter), Special glass controls (GlassTabBar, GlassCard, GlassSegmented) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
         <PackageReference Include="TKCode.Arc" />
         <PackageReference Include="TKCode.Arc.Markdown" />
+        <PackageReference Include="TKCode.Arc.Special" />
         <PackageReference Include="TKCode.Arc.Mobile" />
         <PackageReference Include="TKCode.Arc.Fonts" />
         <PackageReference Include="TKCode.Arc.Icons.Lucide" />

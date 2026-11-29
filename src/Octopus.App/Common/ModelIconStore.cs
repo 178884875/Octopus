@@ -40,7 +40,8 @@ internal sealed partial class ModelIconStore
     {
         try
         {
-            var uri = new Uri("avares://Octopus/Assets/ModelIcons/model-icons.json");
+            var assemblyName = typeof(ModelIconStore).Assembly.GetName().Name ?? "Octopus";
+            var uri = new Uri($"avares://{assemblyName}/Assets/ModelIcons/model-icons.json");
             if (!AssetLoader.Exists(uri)) return;
             using var stream = AssetLoader.Open(uri);
             var bundle = JsonSerializer.Deserialize(stream, ModelIconJsonContext.Default.RawBundle);

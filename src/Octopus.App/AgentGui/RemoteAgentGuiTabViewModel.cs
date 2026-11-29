@@ -414,23 +414,6 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
     }
 
-    [RelayCommand]
-    private void ToggleMentionPopup()
-    {
-        if (!SupportsMentions) return;
-        if (IsMentionPopupOpen)
-        {
-            IsMentionPopupOpen = false;
-            return;
-        }
-        var insertAt = Math.Clamp(ComposerCaretIndex, 0, InputText.Length);
-        var needsSpace = insertAt > 0 && !char.IsWhiteSpace(InputText[insertAt - 1]);
-        var prefix = needsSpace ? " @" : "@";
-        InputText = InputText.Insert(insertAt, prefix);
-        ComposerCaretIndex = insertAt + prefix.Length;
-        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
-    }
-
     public async Task AttachFilePathsAsync(IReadOnlyList<string> paths)
     {
         if (paths.Count == 0 || !SupportsUpload) return;

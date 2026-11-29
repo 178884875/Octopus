@@ -50,11 +50,10 @@
         <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style Selector="Border.usageCard">
-        <Setter Property="CornerRadius" Value="16" />
-        <Setter Property="Padding" Value="14,13" />
-        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
-        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
-        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="20" />
+        <Setter Property="Padding" Value="16,15" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector="ProgressBar.usageBar">
         <Setter Property="Height" Value="7" />

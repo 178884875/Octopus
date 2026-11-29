@@ -2798,36 +2798,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     [RelayCommand]
-    private void ToggleCommandPopup()
-    {
-        if (!Composer.SupportsSlashCommands) return;
-        IsFilePopupOpen = false;
-        IsCommandPopupOpen = !IsCommandPopupOpen;
-        if (IsCommandPopupOpen) FilterCommands("");
-    }
-
-    /// <summary>
-    /// The composer's <c>@</c> button: types an <c>@</c> at the caret (which opens the picker through the normal query
-    /// path, so the picker and the text never disagree), or closes an open picker.
-    /// </summary>
-    [RelayCommand]
-    private void ToggleFilePopup()
-    {
-        IsCommandPopupOpen = false;
-        if (IsFilePopupOpen)
-        {
-            IsFilePopupOpen = false;
-            return;
-        }
-        var text = InputText;
-        var caret = Math.Clamp(_caretForPickers, 0, text.Length);
-        var lead = caret > 0 && !char.IsWhiteSpace(text[caret - 1]) ? " " : "";
-        InputText = string.Concat(text.AsSpan(0, caret), lead + "@", text.AsSpan(caret));
-        ComposerCaretIndex = caret + lead.Length + 1;
-        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    [RelayCommand]
     private void ToggleDiagnostics() => ShowDiagnostics = !ShowDiagnostics;
 
     [RelayCommand]

@@ -889,5 +889,9 @@
     <unit id="SettingsCacheClear"><segment><source>Clear image cache</source><target state="translated">清空图片缓存</target></segment></unit>
     <unit id="SettingsCacheClearHint"><segment><source>Remove cached Markdown &amp; remote-host images from disk and memory</source><target state="translated">清除已缓存的 Markdown 与远程主机图片，释放存储空间</target></segment></unit>
     <unit id="SettingsCacheCleared"><segment><source>Image cache cleared</source><target state="translated">已清空图片缓存</target></segment></unit>
+    <unit id="ConversationMessageActions"><segment><source>Message</source><target state="translated">消息操作</target></segment></unit>
+    <unit id="ConversationCopyMessage"><segment><source>Copy message</source><target state="translated">复制整条消息</target></segment></unit>
+    <unit id="ConversationSelectText"><segment><source>Select text</source><target state="translated">自由选择文本</target></segment></unit>
+    <unit id="ConversationCopyAll"><segment><source>Copy all</source><target state="translated">复制全部</target></segment></unit>
   </file>
 </xliff>

@@ -130,6 +130,59 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         ? MobileLangResources.Format(MobileLangResourceKind.TabActivityBadge, AttentionSessions.Count)
         : MobileLangResources.Get(MobileLangResourceKind.TabActivity);
 
+    /// <summary>Native badge text for <c>arc:GlassTab</c> on the Activity tab (null hides, "99+" caps).</summary>
+    public string? ActivityTabBadge => AttentionSessions.Count > 0
+        ? (AttentionSessions.Count > 99 ? "99+" : AttentionSessions.Count.ToString())
+        : null;
+
+    /// <summary>Native badge text for <c>arc:GlassTab</c> on the Bots tab.</summary>
+    public string? BotsTabBadge => Bots.TotalNeedsCount > 0
+        ? (Bots.TotalNeedsCount > 99 ? "99+" : Bots.TotalNeedsCount.ToString())
+        : null;
+
+    /// <summary>Dot badge (<c>""</c>) for <c>arc:GlassTab</c> on the Me tab when an update is available.</summary>
+    public string? MeTabBadge => Updater.HasNews ? "" : null;
+
+    private static readonly Geometry UsageBarsIcon = StreamGeometry.Parse("M18 20V10 M12 20V4 M6 20v-6");
+
+    /// <summary>Contextual icon for Scheme A's detached floating glass FAB beside the bottom <c>GlassTabBar</c>.</summary>
+    public Geometry HomeFabIcon => SelectedTab switch
+    {
+        TabBots => ArcIcons.Plus,
+        TabHosts => ArcIcons.Plus,
+        TabAccount => UsageBarsIcon,
+        _ => ArcIcons.Search,
+    };
+
+    /// <summary>Contextual accessible name for Scheme A's detached floating glass FAB.</summary>
+    public string HomeFabAutomationName => SelectedTab switch
+    {
+        TabBots => MobileLangResources.Get(MobileLangResourceKind.BotsNewButton),
+        TabHosts => MobileLangResources.Get(MobileLangResourceKind.AddHost),
+        TabAccount => MobileLangResources.Get(MobileLangResourceKind.UsageTitle),
+        _ => MobileLangResources.Get(MobileLangResourceKind.GlobalSearchTitle),
+    };
+
+    [RelayCommand]
+    private void RunHomeFab()
+    {
+        switch (SelectedTab)
+        {
+            case TabBots:
+                if (Bots.OpenNewBotCommand.CanExecute(null)) Bots.OpenNewBotCommand.Execute(null);
+                break;
+            case TabHosts:
+                if (AddHostCommand.CanExecute(null)) AddHostCommand.Execute(null);
+                break;
+            case TabAccount:
+                if (OpenUsageCommand.CanExecute(null)) OpenUsageCommand.Execute(null);
+                break;
+            default:
+                if (OpenQuickSearchCommand.CanExecute(null)) OpenQuickSearchCommand.Execute(null);
+                break;
+        }
+    }
+
     public ObservableCollection<ActivitySessionRowViewModel> AttentionSessions { get; } = [];
     public ObservableCollection<ActivitySessionRowViewModel> WorkingSessions { get; } = [];
     public ObservableCollection<HostRowViewModel> Online { get; } = [];
@@ -332,6 +385,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowSearchAction));
         OnPropertyChanged(nameof(CurrentTabTitle));
         OnPropertyChanged(nameof(ShowUpdateBanner));
+        OnPropertyChanged(nameof(HomeFabIcon));
+        OnPropertyChanged(nameof(HomeFabAutomationName));
     }
 
     partial void OnActiveWorkspaceHostChanged(RemoteHost? value)
@@ -749,7 +804,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private void OnResumingChanged(bool resuming) => IsResuming = resuming;
 
-    private void OnBotsSummaryChanged() => OnPropertyChanged(nameof(BotsTabLabel));
+    private void OnBotsSummaryChanged()
+    {
+        OnPropertyChanged(nameof(BotsTabLabel));
+        OnPropertyChanged(nameof(BotsTabBadge));
+    }
 
     private void OnHostsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildAll();
 
@@ -765,7 +824,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private void OnUpdaterChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MobileUpdater.HasNews) or nameof(MobileUpdater.State)) OnPropertyChanged(nameof(MeTabLabel));
+        if (e.PropertyName is nameof(MobileUpdater.HasNews) or nameof(MobileUpdater.State))
+        {
+            OnPropertyChanged(nameof(MeTabLabel));
+            OnPropertyChanged(nameof(MeTabBadge));
+        }
         if (e.PropertyName is nameof(MobileUpdater.IsBannerVisible) or nameof(MobileUpdater.State)) OnPropertyChanged(nameof(ShowUpdateBanner));
     }
 
@@ -942,6 +1005,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         HasWorking = WorkingSessions.Count > 0;
         OnPropertyChanged(nameof(AttentionCount));
         OnPropertyChanged(nameof(ActivityTabLabel));
+        OnPropertyChanged(nameof(ActivityTabBadge));
         OnPropertyChanged(nameof(IsActivityAllClear));
         RebuildActiveWorkspace();
     }
