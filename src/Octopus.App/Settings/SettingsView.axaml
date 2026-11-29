@@ -15,6 +15,7 @@
              xmlns:appearance="using:Octopus.App.Settings.Appearance"
              xmlns:shortcuts="using:Octopus.App.Settings.Shortcuts"
              xmlns:workspaces="using:Octopus.App.Settings.Workspaces"
+             xmlns:sandboxes="using:Octopus.App.Settings.Sandboxes"
              xmlns:experiments="using:Octopus.App.Settings.Experiments"
              xmlns:about="using:Octopus.App.Settings.About"
              xmlns:pluginSettings="using:Octopus.App.Plugins.Settings"
@@ -77,6 +78,9 @@
         </DataTemplate>
         <DataTemplate DataType="workspaces:WorkspaceCleanupSettingsViewModel">
             <workspaces:WorkspaceCleanupPageView />
+        </DataTemplate>
+        <DataTemplate DataType="sandboxes:SandboxesSettingsViewModel">
+            <sandboxes:SandboxesPageView />
         </DataTemplate>
         <DataTemplate DataType="terminal:TerminalSettingsViewModel">
             <terminal:TerminalPageView />

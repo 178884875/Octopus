@@ -1908,5 +1908,20 @@
     <unit id="TerminalCollabPasteCancelled"><segment><source>Collaboration paste was cancelled before submit. Clear the terminal prompt or restart, then confirm when input is clean.</source><target state="translated">协作粘贴在提交前被取消。请先清空终端输入或重启终端，再确认输入已清空。</target></segment></unit>
     <unit id="TerminalCollabMarkInputClean"><segment><source>Input is clean</source><target state="translated">输入已清空</target></segment></unit>
     <unit id="TerminalCollabRecoveryFocusHint"><segment><source>Press {0} to focus actions.</source><target state="translated">按 {0} 聚焦操作。</target></segment></unit>
+    <unit id="SettingsNavSandboxes"><segment><source>Sandboxes</source><target state="translated">沙盒</target></segment></unit>
+    <unit id="SandboxProviderAppleContainer"><segment><source>Apple Container (macOS)</source><target state="translated">Apple Container (macOS)</target></segment></unit>
+    <unit id="SandboxProviderRemoteDocker"><segment><source>Remote Docker</source><target state="translated">远程 Docker (Remote Docker)</target></segment></unit>
+    <unit id="SandboxProviderOpenSandbox"><segment><source>OpenSandbox (Self-hosted Cloud)</source><target state="translated">自建 OpenSandbox 云端</target></segment></unit>
+    <unit id="SandboxProviderOctopusCloud"><segment><source>Octopus Cloud (Managed Host)</source><target state="translated">Octopus Cloud (官方免费云主机)</target></segment></unit>
+    <unit id="SandboxNetworkAllow"><segment><source>Allow network (default)</source><target state="translated">允许联网（默认，可安装依赖）</target></segment></unit>
+    <unit id="SandboxNetworkEgressOnly"><segment><source>Egress only (block LAN &amp; metadata)</source><target state="translated">仅出站访问（隔离内网与元数据）</target></segment></unit>
+    <unit id="SandboxNetworkDeny"><segment><source>Deny network (offline)</source><target state="translated">完全断网（高安全隔离）</target></segment></unit>
+    <unit id="SandboxGitWorktreeEnabled"><segment><source>Enable Git in container (scoped .git mount)</source><target state="translated">允许容器内 Git 操作（受控挂载 .git）</target></segment></unit>
+    <unit id="SandboxGitHostOnly"><segment><source>Host Git only (do not mount .git)</source><target state="translated">仅宿主机 Git（容器内禁止访问 .git）</target></segment></unit>
+    <unit id="SandboxLifecycleEphemeral"><segment><source>Ephemeral (destroy on worktree removal)</source><target state="translated">一次性（删除 Worktree / 空闲后销毁）</target></segment></unit>
+    <unit id="SandboxLifecycleReusable"><segment><source>Reusable (stop and keep until reset)</source><target state="translated">可复用（停止后保留，手动重置）</target></segment></unit>
+    <unit id="SandboxWorktreeModePerWorktree"><segment><source>One sandbox per Git worktree (recommended)</source><target state="translated">每个 Worktree 独立一个沙盒（推荐）</target></segment></unit>
+    <unit id="SandboxWorktreeModeShared"><segment><source>Shared sandbox across project</source><target state="translated">整个项目共享一个沙盒</target></segment></unit>
+    <unit id="SandboxCloudNoPerWorktreeNotice"><segment><source>Official Octopus Cloud currently provides a single managed cloud host and does not support per-worktree sandboxes. Use a local container provider (Docker, Podman, Apple Container) or self-hosted OpenSandbox for 1-worktree-1-sandbox isolation.</source><target state="translated">官方免费 Octopus Cloud 当前为单实例云主机工作区，暂不支持「每个 Worktree 对应一个独立沙盒」。如需多 Worktree 并发容器隔离，请使用本机 Docker / Podman / Apple Container 或自建 OpenSandbox 后端。</target></segment></unit>
   </file>
 </xliff>

@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:dialogs="using:Octopus.App.Dialogs"
+             x:Class="Octopus.App.Dialogs.ProjectSandboxView"
+             x:DataType="dialogs:ProjectSandboxViewModel"
+             MinWidth="460">
+    <StackPanel Spacing="14">
+        <arc:Alert Tone="Warning" IsVisible="{Binding ShowCloudWarning}" Content="{Binding CloudNotice}" />
+
+        <StackPanel Spacing="10" IsVisible="{Binding CanConfigureLocalSandbox}">
+            <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" Content="{Binding EnableLabel}" />
+
+            <Border IsVisible="{Binding HasDevContainer}"
+                    Padding="10,8"
+                    CornerRadius="8"
+                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="hint" Text="{Binding DevContainerSummary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                    IsVisible="{Binding HasDevContainerDockerfile}"
+                                    IsEnabled="{Binding !IsBuildingDevContainer}"
+                                    Content="{Binding BuildDevContainerLabel}"
+                                    Command="{Binding BuildDevContainerCommand}" />
+                        <arc:Button Grid.Column="2" Variant="Secondary" Size="Small"
+                                    Content="{Binding ImportDevContainerLabel}"
+                                    Command="{Binding ImportDevContainerCommand}" />
+                    </Grid>
+                    <TextBlock Classes="hint"
+                               IsVisible="{Binding HasBuildStatus}"
+                               Text="{Binding BuildStatusText}"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <arc:Alert Tone="Info" IsVisible="{Binding HasNoProfiles}" Content="{Binding NoProfilesNotice}" />
+
+            <StackPanel Spacing="12" IsVisible="{Binding ShowOptions}">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="caption" Text="{Binding ProfileLabel}" />
+                    <arc:Select Size="Small"
+                                ItemsSource="{Binding ProfileOptions}"
+                                SelectedValue="{Binding SelectedProfileId, Mode=TwoWay}" />
+                </StackPanel>
+
+                <StackPanel Spacing="4" IsVisible="{Binding CanChoosePerWorktree}">
+                    <TextBlock Classes="caption" Text="{Binding WorktreeModeLabel}" />
+                    <arc:Select Size="Small"
+                                ItemsSource="{Binding WorktreeModeOptions}"
+                                SelectedValue="{Binding SelectedWorktreeMode, Mode=TwoWay}" />
+                    <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding PerWorktreeHint}" />
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="caption" Text="{Binding ImageOverrideLabel}" />
+                    <TextBox Text="{Binding ImageOverride, Mode=TwoWay}" PlaceholderText="node:22-bookworm" />
+                </StackPanel>
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="caption" Text="{Binding NetworkOverrideLabel}" />
+                        <arc:Select Size="Small"
+                                    ItemsSource="{Binding NetworkOverrideOptions}"
+                                    SelectedValue="{Binding SelectedNetworkOverride, Mode=TwoWay}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Classes="caption" Text="{Binding GitMountOverrideLabel}" />
+                        <arc:Select Size="Small"
+                                    ItemsSource="{Binding GitMountOverrideOptions}"
+                                    SelectedValue="{Binding SelectedGitMountOverride, Mode=TwoWay}" />
+                    </StackPanel>
+                </Grid>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="caption" Text="{Binding ExtraPortsLabel}" />
+                    <TextBox Text="{Binding ExtraPorts, Mode=TwoWay}" PlaceholderText="3000, 5173" />
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

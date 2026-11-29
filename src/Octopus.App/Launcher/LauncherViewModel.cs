@@ -521,6 +521,37 @@ public sealed partial class LauncherViewModel : ObservableObject
             allowGui = false;
             defaultSurface = AgentSurface.Terminal;
         }
+        string? sandboxNotice = null;
+        if (currentProject is not null && ProjectLocation.IsOnThisComputer(currentProject))
+        {
+            if (Composition.AppHost.Services.GetService(typeof(Octopus.Sandbox.ISandboxManager))
+                is Octopus.Sandbox.ISandboxManager sandboxMgr)
+            {
+                var targetWs = !string.IsNullOrEmpty(_targetWorkspaceId)
+                    ? currentProject.Workspaces.FirstOrDefault(w => w.Id == _targetWorkspaceId)
+                    : null;
+                if (sandboxMgr.IsSandboxed(currentProject, targetWs))
+                {
+                    var sbxProfile = sandboxMgr.ResolveProfile(currentProject, targetWs);
+                    var providerLabel = sbxProfile is not null
+                        ? Settings.Sandboxes.SandboxText.ProviderName(sbxProfile.ProviderKind)
+                        : "Sandbox";
+                    var scopeLabel = targetWs is not null
+                        ? Settings.Sandboxes.SandboxText.Get($"Worktree 独立沙盒 ({targetWs.DisplayName})", $"Per-Worktree Sandbox ({targetWs.DisplayName})")
+                        : Settings.Sandboxes.SandboxText.Get("项目沙盒", "Project Sandbox");
+                    var canUseSandboxGui = definition.SupportsAcp && sandboxMgr.SupportsAcpStdio(currentProject, targetWs);
+                    var modeHint = canUseSandboxGui
+                        ? Settings.Sandboxes.SandboxText.Get("支持 GUI/终端", "GUI & Terminal")
+                        : Settings.Sandboxes.SandboxText.Get("仅终端", "Terminal Only");
+                    sandboxNotice = $"{providerLabel} · {scopeLabel} ({modeHint})";
+                    if (!canUseSandboxGui)
+                    {
+                        allowGui = false;
+                        defaultSurface = AgentSurface.Terminal;
+                    }
+                }
+            }
+        }
         var panel = new AgentLaunchViewModel(
             definition,
             profile,
@@ -542,7 +573,8 @@ public sealed partial class LauncherViewModel : ObservableObject
             isRemoteHostProject: isRemoteHost,
             onPin: _providers is null ? null : preset => _providers.PinPreset(preset),
             onOpenProviders: OpenProviderSettings,
-            requireTunnelProvider: isCloudHost);
+            requireTunnelProvider: isCloudHost,
+            sandboxNotice: sandboxNotice);
         _panels[agent.Id] = panel;
         return panel;
     }

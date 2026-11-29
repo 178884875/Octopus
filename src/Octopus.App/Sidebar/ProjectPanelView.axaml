@@ -122,10 +122,24 @@
                     </Grid>
                 </Border>
             </Panel>
-            <TextBlock Grid.Row="2" Margin="{DynamicResource OctopusPanelPathMargin}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                       FontSize="{arc:ArcDesignTokenResource TypeXS}" Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                       Text="{Binding ProjectPath}" TextTrimming="PathSegmentEllipsis"
-                       arc:Tooltip.Tip="{Binding ProjectPath}" />
+            <StackPanel Grid.Row="2" Margin="{DynamicResource OctopusPanelPathMargin}" Spacing="4">
+                <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                           FontSize="{arc:ArcDesignTokenResource TypeXS}" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                           Text="{Binding ProjectPath}" TextTrimming="PathSegmentEllipsis"
+                           arc:Tooltip.Tip="{Binding ProjectPath}" />
+                <Button Classes="row" HorizontalAlignment="Left" Padding="6,2"
+                        IsVisible="{Binding HasProjectSandbox}"
+                        Command="{Binding ConfigureProjectSandboxCommand}"
+                        arc:Tooltip.Tip="{Binding ProjectSandboxTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <lucide:LucideIcon Kind="Box" Size="11" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="Medium"
+                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                   Text="{Binding ProjectSandboxBadge}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
             <arc:SearchField Grid.Row="3" Margin="{DynamicResource OctopusPanelSearchMargin}" Size="Small" IsLabelVisible="False"
                              Label="{l:AppLangResource SearchInProject}"
                              Placeholder="{l:AppLangResource SearchInProject}"

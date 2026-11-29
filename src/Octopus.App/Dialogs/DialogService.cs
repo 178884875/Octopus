@@ -9,9 +9,12 @@ using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
+using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 using Octopus.FileSystem;
 using Octopus.Ssh;
+using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
 
@@ -27,7 +30,8 @@ public sealed class DialogService(
     ISshHostTester? sshTester = null,
     RemoteFiles? remoteFiles = null,
     IProjectService? projects = null,
-    PathComparer? pathComparer = null) : IDialogService
+    PathComparer? pathComparer = null,
+    ISandboxStore? sandboxStore = null) : IDialogService
 {
     public async Task<Octopus.Core.Projects.TunnelSpec?> AskTunnelAsync(Octopus.Core.Projects.TunnelSpec? initial, string host)
     {
@@ -248,7 +252,7 @@ public sealed class DialogService(
         string? error = null;
         while (true)
         {
-            var form = new NewProjectView(pickers, typed, hosts, remoteHosts, CreateBrowser);
+            var form = new NewProjectView(pickers, typed, hosts, remoteHosts, CreateBrowser, sandboxStore?.Current.Profiles);
             form.ShowError(error);
 
             var formActions = Dialog.BuildActions(
@@ -333,7 +337,7 @@ public sealed class DialogService(
             {
                 return null;
             }
-            typed = new NewProjectChoice(form.FolderPath, form.ProjectName, form.SshHost, form.RemoteHost);
+            typed = new NewProjectChoice(form.FolderPath, form.ProjectName, form.SshHost, form.RemoteHost, form.BuildSandboxConfig());
             error = NewProjectView.Validate(typed.Path, typed.SshHost, typed.RemoteHost);
             if (error is null)
             {
@@ -362,6 +366,85 @@ public sealed class DialogService(
         // Thumbnails made while choosing and then not kept (or the whole dialog dismissed) are not left behind.
         form.DiscardUnused(choice?.Image);
         return choice;
+    }
+
+    public async Task<ProjectSandboxConfig?> AskProjectSandboxAsync(Project project)
+    {
+        if (windows.Window is null)
+        {
+            return null;
+        }
+        var sandboxManager = Composition.AppHost.Services.GetService(typeof(Octopus.Sandbox.ISandboxManager)) as Octopus.Sandbox.ISandboxManager;
+        var model = new ProjectSandboxViewModel(project, sandboxStore, sandboxManager);
+        var view = new ProjectSandboxView { DataContext = model };
+        var result = await Dialog.ShowAsync(
+            windows.Window,
+            SandboxText.Get($"沙盒配置 · {project.Name}", $"Sandbox · {project.Name}"),
+            view,
+            SandboxText.Get("选择该项目使用的沙盒后端与 Git Worktree 隔离策略。", "Configure sandbox provider and Git worktree isolation for this project."),
+            new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), false),
+            new DialogAction(AppLangResources.Get(AppLangResourceKind.Save), true, ButtonVariant.Primary));
+        return result is true ? model.BuildConfig() : null;
+    }
+
+    public async Task ShowSandboxLogsAsync(string title, Func<Task<string>> loadLogs)
+    {
+        if (windows.Window is null)
+        {
+            return;
+        }
+
+        var logBox = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+            MinWidth = 600,
+            MinHeight = 340,
+            MaxHeight = 460,
+            FontFamily = new Avalonia.Media.FontFamily("JetBrains Mono, Cascadia Mono, Menlo, monospace"),
+            FontSize = 12,
+            Text = SandboxText.Get("正在读取沙盒日志…", "Loading sandbox logs…"),
+        };
+
+        async Task RefreshAsync()
+        {
+            try
+            {
+                var content = await loadLogs();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    logBox.Text = string.IsNullOrWhiteSpace(content)
+                        ? SandboxText.Get("（暂无日志输出）", "(No log output yet)")
+                        : content;
+                });
+            }
+            catch (Exception e)
+            {
+                Dispatcher.UIThread.Post(() => logBox.Text = SandboxText.Get($"读取失败：{e.Message}", $"Failed to load logs: {e.Message}"));
+            }
+        }
+
+        var refreshBtn = new TKCode.Arc.Button
+        {
+            Content = SandboxText.Get("刷新日志", "Refresh"),
+            Variant = ButtonVariant.Secondary,
+            Size = ControlSize.Small,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        refreshBtn.Click += (_, _) => _ = RefreshAsync();
+
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(refreshBtn);
+        body.Children.Add(logBox);
+
+        _ = RefreshAsync();
+        await Dialog.ShowAsync(
+            windows.Window,
+            title,
+            body,
+            SandboxText.Get("最近 200 行容器 stdout / stderr 日志", "Last 200 lines of sandbox stdout / stderr"),
+            new DialogAction(AppLangResources.Get(AppLangResourceKind.CloseItem), true, ButtonVariant.Primary));
     }
 
     public async Task<ProjectAppearanceChoice?> AskDeviceAppearanceAsync(
@@ -483,7 +566,8 @@ public sealed class DialogService(
                 defaultAgentName,
                 initial,
                 initialError,
-                pickFolder: () => pickers.PickFolderAsync());
+                pickFolder: () => pickers.PickFolderAsync(),
+                sandboxStore: sandboxStore);
             var projectDir = Path.GetDirectoryName(computePath("branch"))
                 ?? WorkspacePaths.ProjectWorkspacesDirectory(project.Name, project.Path, homeDirectory);
             var displayProjectDir = WorkspacePaths.FormatHomePath(projectDir, homeDirectory).TrimEnd('/', '\\') + Path.DirectorySeparatorChar;

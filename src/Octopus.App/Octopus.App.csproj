@@ -85,6 +85,7 @@
         <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
         <ProjectReference Include="../Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
         <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+        <ProjectReference Include="../Octopus.Sandbox/Octopus.Sandbox.csproj" />
         <ProjectReference Include="../Octopus.Plugins/Octopus.Plugins.csproj" />
         <ProjectReference Include="../Octopus.Plugins.Jaunt/Octopus.Plugins.Jaunt.csproj" />
         <!-- Built with the app, not referenced: the signal forwarder is a separate executable (design/plugins/11 §1.5). -->

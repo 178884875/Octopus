@@ -10,6 +10,7 @@ using Octopus.App.Settings.Experiments;
 using Octopus.App.Settings.General;
 using Octopus.App.Settings.Mcp;
 using Octopus.App.Settings.Providers;
+using Octopus.App.Settings.Sandboxes;
 using Octopus.App.Settings.Shortcuts;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Terminal;
@@ -38,6 +39,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         [
             new("general", LucideIconKind.SlidersHorizontal, AppLangResourceKind.SettingsNavGeneral, () => ActivatorUtilities.CreateInstance<GeneralSettingsViewModel>(services)),
             new("workspace-cleanup", LucideIconKind.FolderGit2, AppLangResourceKind.SettingsNavWorkspaces, () => ActivatorUtilities.CreateInstance<WorkspaceCleanupSettingsViewModel>(services)),
+            new("sandboxes", LucideIconKind.Box, AppLangResourceKind.SettingsNavSandboxes, () => ActivatorUtilities.CreateInstance<SandboxesSettingsViewModel>(services)),
             new("terminal", LucideIconKind.SquareTerminal, AppLangResourceKind.SettingsNavTerminal, () => ActivatorUtilities.CreateInstance<TerminalSettingsViewModel>(services)),
             new("ssh", LucideIconKind.Server, AppLangResourceKind.SettingsNavSsh, () => ActivatorUtilities.CreateInstance<SshSettingsViewModel>(services)),
             new("account-devices", LucideIconKind.User, AppLangResourceKind.SettingsNavAccountDevices, () => ActivatorUtilities.CreateInstance<Remote.AccountDevicesSettingsViewModel>(services)),

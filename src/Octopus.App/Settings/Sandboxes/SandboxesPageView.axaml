@@ -1,0 +1,295 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:vm="using:Octopus.App.Settings.Sandboxes"
+             x:Class="Octopus.App.Settings.Sandboxes.SandboxesPageView"
+             x:DataType="vm:SandboxesSettingsViewModel">
+    <Panel>
+        <!-- ==================== MAIN LIST VIEW ==================== -->
+        <StackPanel Spacing="16" IsVisible="{Binding ShowMainList}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="title" Text="{Binding TitleText}" />
+                    <TextBlock Classes="subtitle" Text="{Binding SubtitleText}" />
+                </StackPanel>
+                <arc:Button Grid.Column="1"
+                            Variant="Primary"
+                            Size="Small"
+                            VerticalAlignment="Center"
+                            Command="{Binding StartAddCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <lucide:LucideIcon Kind="Plus" Size="14" />
+                        <TextBlock Text="{Binding AddButtonText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </Grid>
+
+            <!-- Local Container Runtimes Detection Card -->
+            <Border Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Cpu" Size="15" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                            <TextBlock Classes="name" Text="{Binding RuntimesHeadingText}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <arc:Button Grid.Column="1"
+                                    Variant="Ghost"
+                                    Size="Small"
+                                    IsEnabled="{Binding !IsDetecting}"
+                                    Command="{Binding DetectRuntimesCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <lucide:LucideIcon Kind="RefreshCw" Size="13" />
+                                <TextBlock Text="{Binding RefreshRuntimesText}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </arc:Button>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding DetectedRuntimes}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RuntimeStatusItem">
+                                <Border Margin="0,0,8,6"
+                                        Padding="10,6"
+                                        CornerRadius="8"
+                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                        BorderThickness="1"
+                                        arc:Tooltip.Tip="{Binding Detail}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
+                                        <arc:Badge Size="Small" Tone="Success" IsVisible="{Binding Available}" Content="{Binding BadgeText}" />
+                                        <arc:Badge Size="Small" Tone="Neutral" IsVisible="{Binding !Available}" Content="{Binding BadgeText}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Empty State -->
+            <Border IsVisible="{Binding IsEmpty}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="24,28">
+                <StackPanel Spacing="8" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="Box" Size="24"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                    <TextBlock Classes="name" HorizontalAlignment="Center" Text="{Binding EmptyTitleText}" />
+                    <TextBlock Classes="hint" HorizontalAlignment="Center" MaxWidth="460" TextAlignment="Center" Text="{Binding EmptyHintText}" />
+                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,6,0,0">
+                        <arc:Button Variant="Primary" Size="Small" Margin="4"
+                                    Content="{Binding QuickDockerLabel}" Command="{Binding QuickCreateDockerCommand}" />
+                        <arc:Button Variant="Secondary" Size="Small" Margin="4"
+                                    Content="{Binding QuickOfflineLabel}" Command="{Binding QuickCreateOfflineCommand}" />
+                        <arc:Button Variant="Secondary" Size="Small" Margin="4"
+                                    Content="{Binding QuickOpenSandboxLabel}" Command="{Binding QuickOpenSandboxEditorCommand}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Configured Profiles List -->
+            <ItemsControl ItemsSource="{Binding Profiles}" IsVisible="{Binding !IsEmpty}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="10" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SandboxProfileRowViewModel">
+                        <Border Background="{arc:ArcDesignTokenResource Surface}"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="14">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                    <StackPanel Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Info" Content="{Binding ProviderLabel}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Success" IsVisible="{Binding IsDefault}" Content="{Binding DefaultBadgeText}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding PerWorktreeBadge}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="hint" Text="{Binding Summary}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <arc:Button Variant="Ghost" Size="Small" IsVisible="{Binding !IsDefault}"
+                                                    Content="{Binding SetDefaultLabel}" Command="{Binding SetDefaultCommand}" />
+                                        <arc:Button Variant="Secondary" Size="Small" IsEnabled="{Binding !IsTesting}"
+                                                    Content="{Binding TestLabel}" Command="{Binding TestCommand}" />
+                                        <arc:Button Variant="Secondary" Size="Small"
+                                                    Content="{Binding EditLabel}" Command="{Binding EditCommand}" />
+                                        <arc:Button Variant="Ghost" Size="Small"
+                                                    Content="{Binding DuplicateLabel}" Command="{Binding DuplicateCommand}" />
+                                        <arc:Button Variant="Ghost" Size="Small"
+                                                    Content="{Binding DeleteLabel}" Command="{Binding DeleteCommand}" />
+                                    </StackPanel>
+                                </Grid>
+                                <arc:Alert Tone="Info" IsVisible="{Binding HasTestResult}" Content="{Binding TestResult}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- ==================== PROFILE EDITOR VIEW ==================== -->
+        <StackPanel Spacing="14" IsVisible="{Binding IsEditing}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                <arc:Button Variant="Ghost" Size="Small" Command="{Binding CancelEditCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
+                        <TextBlock Text="{Binding BackLabel}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+                <TextBlock Grid.Column="1" Classes="title" Text="{Binding EditorTitle}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <arc:Button Variant="Secondary" Size="Small" IsEnabled="{Binding !IsTestingEditor}"
+                                Content="{Binding TestConnectionLabel}" Command="{Binding TestEditorCommand}" />
+                    <arc:Button Variant="Primary" Size="Small"
+                                Content="{Binding SaveLabel}" Command="{Binding SaveEditorCommand}" />
+                </StackPanel>
+            </Grid>
+
+            <arc:Alert Tone="Info" IsVisible="{Binding HasEditorStatus}" Content="{Binding EditorStatusMessage}" />
+
+            <Border Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="16">
+                <StackPanel Spacing="12">
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="label" Text="{Binding NameLabel}" />
+                            <TextBox Text="{Binding EditName, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Classes="label" Text="{Binding ProviderLabel}" />
+                            <arc:Select Size="Small"
+                                        ItemsSource="{Binding ProviderOptions}"
+                                        SelectedValue="{Binding EditProviderKind, Mode=TwoWay}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <arc:Alert Tone="Warning" IsVisible="{Binding IsCloudProvider}" Content="{Binding CloudNoticeText}" />
+
+                    <StackPanel Spacing="4" IsVisible="{Binding NeedsSshHost}">
+                        <TextBlock Classes="label" Text="{Binding SshHostLabel}" />
+                        <TextBox Text="{Binding EditSshHost, Mode=TwoWay}" PlaceholderText="dev-server" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="4" IsVisible="{Binding NeedsEndpoint}">
+                        <TextBlock Classes="label" Text="{Binding EndpointLabel}" />
+                        <TextBox Text="{Binding EditEndpoint, Mode=TwoWay}" PlaceholderText="{Binding EndpointPlaceholder}" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="4" IsVisible="{Binding NeedsCloudPool}">
+                        <TextBlock Classes="label" Text="{Binding CloudPoolLabel}" />
+                        <TextBox Text="{Binding EditCloudPool, Mode=TwoWay}" PlaceholderText="default" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="4" IsVisible="{Binding NeedsApiKey}">
+                        <TextBlock Classes="label" Text="{Binding ApiKeyLabel}" />
+                        <TextBox Text="{Binding EditApiKey, Mode=TwoWay}" PasswordChar="•" PlaceholderText="OPEN-SANDBOX-API-KEY" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="12" IsVisible="{Binding ShowContainerFields}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding ImageLabel}" />
+                                <TextBox Text="{Binding EditImage, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4" Width="180">
+                                <TextBlock Classes="label" Text="{Binding ShellLabel}" />
+                                <TextBox Text="{Binding EditShell, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <arc:Button Variant="Ghost" Size="Small" Content="ghcr.io/aidotnet/octopus-sandbox:latest"
+                                        Command="{Binding ApplyImagePresetCommand}" CommandParameter="ghcr.io/aidotnet/octopus-sandbox:latest" />
+                            <arc:Button Variant="Ghost" Size="Small" Content="node:22-bookworm"
+                                        Command="{Binding ApplyImagePresetCommand}" CommandParameter="node:22-bookworm" />
+                            <arc:Button Variant="Ghost" Size="Small" Content="ubuntu:24.04"
+                                        Command="{Binding ApplyImagePresetCommand}" CommandParameter="ubuntu:24.04" />
+                            <arc:Button Variant="Ghost" Size="Small" Content="python:3.12-bookworm"
+                                        Command="{Binding ApplyImagePresetCommand}" CommandParameter="python:3.12-bookworm" />
+                        </StackPanel>
+
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding NetworkLabel}" />
+                                <arc:Select Size="Small"
+                                            ItemsSource="{Binding NetworkPolicyOptions}"
+                                            SelectedValue="{Binding EditNetworkPolicy, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding GitMountLabel}" />
+                                <arc:Select Size="Small"
+                                            ItemsSource="{Binding GitMountModeOptions}"
+                                            SelectedValue="{Binding EditGitMountMode, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding LifecycleLabel}" />
+                                <arc:Select Size="Small"
+                                            ItemsSource="{Binding LifecycleOptions}"
+                                            SelectedValue="{Binding EditLifecyclePolicy, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding CpuLabel}" />
+                                <TextBox Text="{Binding EditCpuMilli, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding MemoryLabel}" />
+                                <TextBox Text="{Binding EditMemoryMb, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding PidsLabel}" />
+                                <TextBox Text="{Binding EditPidsLimit, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding PortsLabel}" />
+                                <TextBox Text="{Binding EditPorts, Mode=TwoWay}" PlaceholderText="3000, 5173, 8080" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Classes="label" Text="{Binding EnvAllowlistLabel}" />
+                                <TextBox Text="{Binding EditEnvAllowlist, Mode=TwoWay}" PlaceholderText="HTTP_PROXY, HTTPS_PROXY, NO_PROXY" />
+                            </StackPanel>
+                        </Grid>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="label" Text="{Binding AllowedDomainsLabel}" />
+                            <TextBox Text="{Binding EditAllowedDomains, Mode=TwoWay}" PlaceholderText="github.com, *.npmjs.org, api.anthropic.com, api.openai.com" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="label" Text="{Binding InitCommandsLabel}" />
+                            <TextBox Text="{Binding EditInitCommands, Mode=TwoWay}" AcceptsReturn="True" MinHeight="64" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <TextBlock Classes="hint" Text="{Binding SecurityHintText}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Panel>
+</UserControl>

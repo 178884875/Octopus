@@ -3,7 +3,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
 using Octopus.App.Services;
+using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 
 namespace Octopus.App.Sidebar;
 
@@ -18,6 +20,12 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
     private readonly Action<WorkspaceGroupViewModel>? _openTask;
     private readonly Action<WorkspaceGroupViewModel, bool>? _togglePin;
     private readonly Func<WorkspaceGroupViewModel, Task>? _remove;
+    private readonly Func<WorkspaceGroupViewModel, Task>? _startSandbox;
+    private readonly Func<WorkspaceGroupViewModel, Task>? _stopSandbox;
+    private readonly Func<WorkspaceGroupViewModel, Task>? _resetSandbox;
+    private readonly Func<WorkspaceGroupViewModel, Task>? _viewSandboxLogs;
+    private readonly Func<WorkspaceGroupViewModel, Task>? _pushBranch;
+    private readonly Action<string>? _openUrl;
 
     public WorkspaceGroupViewModel(
         ProjectWorkspace? workspace,
@@ -30,7 +38,16 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
         Action<WorkspaceGroupViewModel> reveal,
         Action<WorkspaceGroupViewModel>? openTask = null,
         Func<WorkspaceGroupViewModel, Task>? remove = null,
-        Action<WorkspaceGroupViewModel, bool>? togglePin = null)
+        Action<WorkspaceGroupViewModel, bool>? togglePin = null,
+        bool hasSandbox = false,
+        Func<WorkspaceGroupViewModel, Task>? startSandbox = null,
+        Func<WorkspaceGroupViewModel, Task>? stopSandbox = null,
+        Func<WorkspaceGroupViewModel, Task>? resetSandbox = null,
+        Action<string>? openUrl = null,
+        Func<WorkspaceGroupViewModel, Task>? viewSandboxLogs = null,
+        SandboxInstanceState? sandboxStateOverride = null,
+        IReadOnlyList<SandboxPortMapping>? sandboxPortsOverride = null,
+        Func<WorkspaceGroupViewModel, Task>? pushBranch = null)
     {
         Workspace = workspace;
         IsDefault = workspace is null;
@@ -43,11 +60,20 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
         TaskUrl = workspace?.Task?.Url;
         IsPinned = workspace?.IsPinned == true;
         IsExpanded = isExpanded;
+        HasSandbox = hasSandbox || workspace?.Sandbox is not null;
+        SandboxState = sandboxStateOverride ?? workspace?.Sandbox?.State ?? SandboxInstanceState.NotCreated;
+        SandboxPorts = sandboxPortsOverride ?? workspace?.Sandbox?.PortMappings ?? [];
         _onCollapsedChanged = onCollapsedChanged;
         _reveal = reveal;
         _openTask = openTask;
         _togglePin = togglePin;
         _remove = remove;
+        _startSandbox = startSandbox;
+        _stopSandbox = stopSandbox;
+        _resetSandbox = resetSandbox;
+        _viewSandboxLogs = viewSandboxLogs;
+        _pushBranch = pushBranch;
+        _openUrl = openUrl;
         foreach (var item in items)
         {
             Items.Add(item);
@@ -71,6 +97,27 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
     public bool IsPinned { get; }
     public bool CanPin => IsWorktree && _togglePin is not null;
     public bool CanRemove => IsWorktree && _remove is not null;
+    public bool HasSandbox { get; }
+    public SandboxInstanceState SandboxState { get; }
+    public IReadOnlyList<SandboxPortMapping> SandboxPorts { get; }
+    public bool CanManageSandbox => HasSandbox && _startSandbox is not null;
+    public string SandboxBadgeText => SandboxState switch
+    {
+        SandboxInstanceState.Running => SandboxText.Get("沙盒运行中", "SBX"),
+        SandboxInstanceState.Starting => SandboxText.Get("启动中", "SBX…"),
+        SandboxInstanceState.Error => SandboxText.Get("沙盒异常", "SBX!"),
+        _ => SandboxText.Get("沙盒", "SBX"),
+    };
+    public string SandboxTip => SandboxPorts.Count > 0
+        ? $"{SandboxBadgeText}\n" + string.Join("\n", SandboxPorts.Select(p => p.PreviewUrl is not null ? $"{p.ContainerPort} → {p.PreviewUrl}" : $"{p.ContainerPort} → :{p.HostPort}"))
+        : SandboxBadgeText;
+    public string StartSandboxLabel => SandboxText.Get("启动沙盒", "Start Sandbox");
+    public string StopSandboxLabel => SandboxText.Get("停止沙盒", "Stop Sandbox");
+    public string ResetSandboxLabel => SandboxText.Get("重置沙盒（重建容器）", "Reset Sandbox");
+    public string ViewSandboxLogsLabel => SandboxText.Get("查看沙盒日志", "View Sandbox Logs");
+    public bool CanViewSandboxLogs => _viewSandboxLogs is not null;
+    public string PushBranchLabel => SandboxText.Get("推送分支到远端（宿主机凭据）", "Push Branch (Host Credentials)");
+    public bool CanPushBranch => HasSandbox && _pushBranch is not null;
 
     public string HeaderTip => HasTask && !string.IsNullOrWhiteSpace(TaskTitle)
         ? $"{DisplayName} ({TaskKey}: {TaskTitle})\n{ShortPath}"
@@ -106,4 +153,28 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
 
     [RelayCommand]
     private Task RemoveAsync() => _remove is null ? Task.CompletedTask : _remove(this);
+
+    [RelayCommand]
+    private Task StartSandboxAsync() => _startSandbox is null ? Task.CompletedTask : _startSandbox(this);
+
+    [RelayCommand]
+    private Task StopSandboxAsync() => _stopSandbox is null ? Task.CompletedTask : _stopSandbox(this);
+
+    [RelayCommand]
+    private Task ResetSandboxAsync() => _resetSandbox is null ? Task.CompletedTask : _resetSandbox(this);
+
+    [RelayCommand]
+    private Task ViewSandboxLogsAsync() => _viewSandboxLogs is null ? Task.CompletedTask : _viewSandboxLogs(this);
+
+    [RelayCommand]
+    private Task PushBranchAsync() => _pushBranch is null ? Task.CompletedTask : _pushBranch(this);
+
+    [RelayCommand]
+    private void OpenPreviewUrl(string? url)
+    {
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            _openUrl?.Invoke(url);
+        }
+    }
 }

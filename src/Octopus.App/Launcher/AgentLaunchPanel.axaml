@@ -46,6 +46,24 @@
     </UserControl.Styles>
 
     <StackPanel Spacing="0">
+        <!-- Sandbox execution banner when the target project/worktree runs inside an isolated sandbox -->
+        <Border Margin="8,8,8,2"
+                Padding="8,5"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                IsVisible="{Binding HasSandboxNotice}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <lucide:LucideIcon Kind="Box" Size="12" VerticalAlignment="Center"
+                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                <TextBlock FontSize="11"
+                           FontWeight="Medium"
+                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                           TextWrapping="Wrap"
+                           Text="{Binding SandboxNotice}"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
         <!-- Scheme C: unified Source selector (Accounts / Managed Providers / Local Tunnel) sits at the TOP -->
         <StackPanel Margin="8,8,8,2" Spacing="4" IsVisible="{Binding HasBackends}">
             <Grid ColumnDefinitions="*,Auto">

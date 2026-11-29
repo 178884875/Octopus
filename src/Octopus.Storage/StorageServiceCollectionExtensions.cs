@@ -12,6 +12,7 @@ public static class StorageServiceCollectionExtensions
         services.AddSingleton<ISettingsStore, JsonSettingsStore>();
         services.AddSingleton<IAccountStore, JsonAccountStore>();
         services.AddSingleton<IProviderStore, JsonProviderStore>();
+        services.AddSingleton<ISandboxStore, JsonSandboxStore>();
         services.AddSingleton<IBotStore, JsonBotStore>();
         services.AddSingleton<IBotGroupStore, JsonBotGroupStore>();
         return services;

@@ -50,6 +50,8 @@ public sealed class ProjectWorkspace
     public string? InitialHead { get; set; }
     /// <summary>Last observed activity in this workspace (null falls back to <see cref="CreatedAt"/>).</summary>
     public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Dedicated sandbox binding when the project runs with per-worktree sandboxes (design/22-沙盒与Worktree隔离执行环境.md §3.1).</summary>
+    public Sandboxes.WorkspaceSandboxBinding? Sandbox { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public string DisplayName => !string.IsNullOrWhiteSpace(Branch) ? Branch : Name;

@@ -335,6 +335,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
     }
 
+    public void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox)
+    {
+        var project = Find(projectId);
+        if (project is null)
+        {
+            return;
+        }
+        project.Sandbox = sandbox;
+        Raise(ProjectChangeKind.ProjectSandbox, project);
+    }
+
     public void SetCurrent(string projectId)
     {
         var project = Find(projectId);
@@ -978,6 +989,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             Tunnels = [.. project.Tunnels],
             AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal),
             AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal),
+            Sandbox = project.Sandbox,
             CreatedAt = project.CreatedAt,
         };
     }

@@ -5,6 +5,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 using Octopus.Core.Settings;
 
 namespace Octopus.Storage;
@@ -17,12 +18,13 @@ namespace Octopus.Storage;
     ReadCommentHandling = JsonCommentHandling.Skip,
     AllowTrailingCommas = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
-    Converters = [typeof(OctopusJsonContext.KindConverter), typeof(OctopusJsonContext.PluginSourceConverter), typeof(OctopusJsonContext.FileAccessConverter), typeof(OctopusJsonContext.TunnelKindConverter), typeof(OctopusJsonContext.AccountOriginConverter), typeof(OctopusJsonContext.ProviderProtocolConverter), typeof(OctopusJsonContext.ModelSlotTierConverter), typeof(OctopusJsonContext.WorkspaceTaskKindConverter), typeof(OctopusJsonContext.AgentSurfaceConverter), typeof(OctopusJsonContext.AcpAdapterPolicyConverter), typeof(OctopusJsonContext.CollabIsolationModeConverter), typeof(OctopusJsonContext.BotChatKindConverter), typeof(OctopusJsonContext.BotChatStatusConverter), typeof(OctopusJsonContext.BotWorkItemStatusConverter), typeof(OctopusJsonContext.BotGroupReplyModeKindConverter), typeof(OctopusJsonContext.BotGroupTurnStatusConverter)])]
+    Converters = [typeof(OctopusJsonContext.KindConverter), typeof(OctopusJsonContext.PluginSourceConverter), typeof(OctopusJsonContext.FileAccessConverter), typeof(OctopusJsonContext.TunnelKindConverter), typeof(OctopusJsonContext.AccountOriginConverter), typeof(OctopusJsonContext.ProviderProtocolConverter), typeof(OctopusJsonContext.ModelSlotTierConverter), typeof(OctopusJsonContext.WorkspaceTaskKindConverter), typeof(OctopusJsonContext.AgentSurfaceConverter), typeof(OctopusJsonContext.AcpAdapterPolicyConverter), typeof(OctopusJsonContext.CollabIsolationModeConverter), typeof(OctopusJsonContext.BotChatKindConverter), typeof(OctopusJsonContext.BotChatStatusConverter), typeof(OctopusJsonContext.BotWorkItemStatusConverter), typeof(OctopusJsonContext.BotGroupReplyModeKindConverter), typeof(OctopusJsonContext.BotGroupTurnStatusConverter), typeof(OctopusJsonContext.SandboxProviderKindConverter), typeof(OctopusJsonContext.SandboxNetworkPolicyConverter), typeof(OctopusJsonContext.SandboxLifecyclePolicyConverter), typeof(OctopusJsonContext.SandboxWorktreeModeConverter), typeof(OctopusJsonContext.SandboxGitMountModeConverter), typeof(OctopusJsonContext.SandboxInstanceStateConverter)])]
 [JsonSerializable(typeof(ProjectsDocument))]
 [JsonSerializable(typeof(AppSettingsModel))]
 [JsonSerializable(typeof(PluginsDocument))]
 [JsonSerializable(typeof(AccountsDocument))]
 [JsonSerializable(typeof(ProvidersDocument))]
+[JsonSerializable(typeof(SandboxesDocument))]
 [JsonSerializable(typeof(BotsDocument))]
 [JsonSerializable(typeof(BotGroupsDocument))]
 [JsonSerializable(typeof(BotGroupRoomDocument))]
@@ -63,6 +65,18 @@ public sealed partial class OctopusJsonContext : JsonSerializerContext
     public sealed class BotGroupReplyModeKindConverter() : JsonStringEnumConverter<BotGroupReplyModeKind>(JsonNamingPolicy.CamelCase);
 
     public sealed class BotGroupTurnStatusConverter() : JsonStringEnumConverter<BotGroupTurnStatus>(JsonNamingPolicy.CamelCase);
+
+    public sealed class SandboxProviderKindConverter() : JsonStringEnumConverter<SandboxProviderKind>(JsonNamingPolicy.CamelCase);
+
+    public sealed class SandboxNetworkPolicyConverter() : JsonStringEnumConverter<SandboxNetworkPolicy>(JsonNamingPolicy.CamelCase);
+
+    public sealed class SandboxLifecyclePolicyConverter() : JsonStringEnumConverter<SandboxLifecyclePolicy>(JsonNamingPolicy.CamelCase);
+
+    public sealed class SandboxWorktreeModeConverter() : JsonStringEnumConverter<SandboxWorktreeMode>(JsonNamingPolicy.CamelCase);
+
+    public sealed class SandboxGitMountModeConverter() : JsonStringEnumConverter<SandboxGitMountMode>(JsonNamingPolicy.CamelCase);
+
+    public sealed class SandboxInstanceStateConverter() : JsonStringEnumConverter<SandboxInstanceState>(JsonNamingPolicy.CamelCase);
 
     /// <summary>The context's options with the computed <c>DisplayTitle</c> property removed from the contract.</summary>
     public static JsonSerializerOptions FileOptions => s_fileOptions ??= CreateOptions();

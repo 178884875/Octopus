@@ -32,6 +32,13 @@ public interface IDialogService
     /// </summary>
     Task<ProjectAppearanceChoice?> AskProjectAppearanceAsync(Octopus.Core.Projects.Project project);
 
+    /// <summary>Opens the project sandbox &amp; per-worktree isolation configuration dialog; null when cancelled.</summary>
+    Task<Octopus.Core.Sandboxes.ProjectSandboxConfig?> AskProjectSandboxAsync(Octopus.Core.Projects.Project project) =>
+        Task.FromResult<Octopus.Core.Sandboxes.ProjectSandboxConfig?>(null);
+
+    /// <summary>Displays container/sandbox stdout &amp; stderr logs with a refresh button.</summary>
+    Task ShowSandboxLogsAsync(string title, Func<Task<string>> loadLogs) => Task.CompletedTask;
+
     /// <summary>
     /// Lets the person choose what a device's badge shows (the same color, icon or picture choices as projects); null when dismissed.
     /// </summary>
@@ -128,4 +135,9 @@ public sealed record ProjectAppearanceChoice(string? Color, string? Icon, string
 /// folder is a path on that host and is not checked here; without one it is an existing local folder.
 /// </summary>
 /// <param name="RemoteHost">The device id of a paired Octopus host when the folder is there; null otherwise.</param>
-public sealed record NewProjectChoice(string Path, string Name, string? SshHost = null, string? RemoteHost = null);
+public sealed record NewProjectChoice(
+    string Path,
+    string Name,
+    string? SshHost = null,
+    string? RemoteHost = null,
+    Octopus.Core.Sandboxes.ProjectSandboxConfig? Sandbox = null);

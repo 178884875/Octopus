@@ -6,9 +6,11 @@ using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 using Octopus.Core.Terminals;
 using Octopus.Core.Usage;
 using Octopus.Platform;
+using Octopus.Sandbox;
 using Octopus.Storage;
 using Octopus.Terminal;
 
@@ -32,6 +34,7 @@ public sealed class ItemLaunchService(
     CollabCliMcpInjector? collabInjector = null,
     IAgentBackendResolver? backends = null,
     ProviderMaterializer? materializer = null,
+    ISandboxManager? sandboxes = null,
     IUsageBudgetGuard? budgetGuard = null,
     Octopus.Agents.Mcp.McpConfigInjector? mcpInjector = null,
     IAppPaths? appPaths = null) : IItemLaunchService
@@ -91,8 +94,23 @@ public sealed class ItemLaunchService(
         if (ProjectLocation.IsOnRemoteHost(project)) return new TerminalLaunch(RemoteSession);
         var current = settings.Current;
         var cwd = EffectiveWorkingDirectory(project, item);
+        var workspace = !string.IsNullOrEmpty(item.WorkspaceId)
+            ? project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)
+            : null;
+        var sandboxProfile = sandboxes?.IsSandboxed(project, workspace) == true
+            ? sandboxes.ResolveProfile(project, workspace)
+            : null;
         if (item.Kind != ProjectItemKind.Agent)
         {
+            if (sandboxProfile is not null)
+            {
+                var shell = string.IsNullOrWhiteSpace(sandboxProfile.Shell) ? SandboxProfile.DefaultShell : sandboxProfile.Shell;
+                return new TerminalLaunch(new LaunchSpec(
+                    shell,
+                    ["-l"],
+                    sandboxProfile.MountPolicy.ContainerWorkdir,
+                    new Dictionary<string, string>(StringComparer.Ordinal)));
+            }
             // The terminal shares its connection with the folder listing: a password given here serves both.
             // The debug log is what the terminal shows of the connection while it is made (see SshConnectProgress).
             if (project.SshHost is not { } host)
@@ -178,12 +196,36 @@ public sealed class ItemLaunchService(
             profile,
             launch,
             current.Agents.DefaultPermission,
-            scanner.Find(definition.Id)?.Path,
-            AdditionalDirectories: ResolveAdditionalDirectories(project, cwd),
+            sandboxProfile is not null ? null : scanner.Find(definition.Id)?.Path,
+            AdditionalDirectories: sandboxProfile is not null ? null : ResolveAdditionalDirectories(project, cwd),
             AccountEnvironment: backendEnv,
             UnsetEnvironment: unsetEnv,
             ModelPrefix: modelPrefix);
         var command = compiler.Compile(request);
+        if (sandboxProfile is not null)
+        {
+            var containerShell = string.IsNullOrWhiteSpace(sandboxProfile.Shell) ? SandboxProfile.DefaultShell : sandboxProfile.Shell;
+            var containerEnv = new Dictionary<string, string>(command.Environment, StringComparer.Ordinal);
+            var extraHookArgs = new List<string>();
+            // Bridge container-side agent status hooks back to host SignalHub via authenticated HTTP loopback bridge.
+            if (signals?.Endpoint is { Address.Length: > 0, Token.Length: > 0 } sigEndpoint
+                && Composition.AppHost.Services.GetService(typeof(Octopus.Sandbox.Signals.SandboxSignalBridge))
+                    is Octopus.Sandbox.Signals.SandboxSignalBridge bridge
+                && (bridge.IsRunning || bridge.Start(sigEndpoint.Address, sigEndpoint.Token)))
+            {
+                containerEnv["OCTOPUS_SIGNAL_HTTP_URL"] = bridge.ContainerUrl;
+                containerEnv["OCTOPUS_SIGNAL_TOKEN"] = bridge.Token;
+                containerEnv["OCTOPUS_ITEM_ID"] = item.Id;
+                AppendContainerSignalHookArgs(definition.Id, extraHookArgs);
+            }
+            var finalArgs = extraHookArgs.Count > 0 ? [.. command.Arguments, .. extraHookArgs] : command.Arguments;
+            var containerArgs = new List<string> { "-lc", FormatPosixCommand(command.Executable, finalArgs) };
+            return new TerminalLaunch(new LaunchSpec(
+                containerShell,
+                containerArgs,
+                sandboxProfile.MountPolicy.ContainerWorkdir,
+                containerEnv));
+        }
         // The signal channel (design/plugins/11-补充能力.md §1): status line, hooks and notify reach Octopus through
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
         // simply starts as before.
@@ -378,6 +420,50 @@ public sealed class ItemLaunchService(
     }
 
     internal static string? ResolveForwarderPath() => ForwarderPath();
+
+    private static string FormatPosixCommand(string executable, IReadOnlyList<string> arguments)
+    {
+        var parts = new List<string>(1 + arguments.Count) { QuotePosix(executable) };
+        foreach (var arg in arguments)
+        {
+            parts.Add(QuotePosix(arg));
+        }
+        return string.Join(' ', parts);
+    }
+
+    private static string QuotePosix(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return "''";
+        }
+        return "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+    }
+
+    /// <summary>
+    /// Attaches zero-dependency container-safe hook CLI flags that call <c>/usr/local/bin/octopus-sandbox-signal</c>
+    /// when present in the container (no-op on generic base images without the script).
+    /// </summary>
+    private static void AppendContainerSignalHookArgs(string agentId, List<string> args)
+    {
+        const string bin = "/usr/local/bin/octopus-sandbox-signal";
+        if (string.Equals(agentId, "claude", StringComparison.OrdinalIgnoreCase))
+        {
+            var hookCmd = $"[ -x {bin} ] && {bin} --agent claude --channel hook || true";
+            var settingsJson =
+                $"{{\"hooks\":{{\"UserPromptSubmit\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"{hookCmd}\"}}]}}]," +
+                $"\"PreToolUse\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"{hookCmd}\"}}]}}]," +
+                $"\"Notification\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"{hookCmd}\"}}]}}]," +
+                $"\"Stop\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"{hookCmd}\"}}]}}]}}}}";
+            args.Add("--settings");
+            args.Add(settingsJson);
+        }
+        else if (string.Equals(agentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            args.Add("-c");
+            args.Add($"notify=[\"/bin/sh\",\"-c\",\"[ -x {bin} ] && {bin} --agent codex --channel notify || true\"]");
+        }
+    }
 
     private static string? ForwarderPath()
     {

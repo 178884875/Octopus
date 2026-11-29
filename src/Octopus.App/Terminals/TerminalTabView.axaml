@@ -8,14 +8,30 @@
              x:Class="Octopus.App.Terminals.TerminalTabView"
              x:DataType="vm:TerminalTabViewModel">
     <Grid RowDefinitions="Auto,*">
-        <!-- Shown only for worktree workspace tabs: branch, directory path, and optional linked Issue/PR context. -->
-        <Border Grid.Row="0" IsVisible="{Binding HasWorkspaceContext}"
+        <!-- Shown for worktree workspace tabs and sandboxed tabs: sandbox badge, mapped ports, branch, path, and linked task. -->
+        <Border Grid.Row="0" IsVisible="{Binding HasContextBar}"
                 Padding="10,4"
                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderThickness="0,0,0,1"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
-                <Border CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="7,1"
+            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
+                <Border IsVisible="{Binding IsSandboxed}"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="7,1"
+                        Background="{arc:ArcDesignTokenResource Surface}"
+                        BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource Border}"
+                        VerticalAlignment="Center"
+                        arc:Tooltip.Tip="{Binding SandboxBadgeTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <lucide:LucideIcon Kind="Box" Size="12" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                   Text="{Binding SandboxBadgeText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" IsVisible="{Binding HasWorkspaceContext}"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="7,1"
                         Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <lucide:LucideIcon Kind="GitBranch" Size="12" VerticalAlignment="Center"
@@ -27,30 +43,57 @@
                                    Text="{Binding WorkspaceBranch}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-                <Button Grid.Column="1" Classes="row" Padding="4,1" VerticalAlignment="Center"
+                <Button Grid.Column="2" Classes="row" Padding="4,1" VerticalAlignment="Center"
+                        IsVisible="{Binding HasWorkspaceContext}"
                         Command="{Binding RevealWorkspaceCommand}"
                         arc:Tooltip.Tip="{Binding WorkspaceShortPath}">
                     <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                               Text="{Binding WorkspaceShortPath}" MaxWidth="260"
+                               Text="{Binding WorkspaceShortPath}" MaxWidth="220"
                                TextTrimming="CharacterEllipsis" />
                 </Button>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                            IsVisible="{Binding HasTask}">
-                    <Border CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="6,1"
-                            Background="{arc:ArcDesignTokenResource Surface}"
-                            BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource Border}">
-                        <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                   FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                   FontWeight="SemiBold"
-                                   Text="{Binding TaskKey}" />
-                    </Border>
-                    <TextBlock Classes="hint" VerticalAlignment="Center"
-                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                               Text="{Binding TaskTitle}" TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <ItemsControl ItemsSource="{Binding SandboxPorts}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="4" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SandboxPortPill">
+                                <Button Classes="row" Padding="5,1" VerticalAlignment="Center"
+                                        Command="{Binding $parent[UserControl].((vm:TerminalTabViewModel)DataContext).OpenSandboxPortCommand}"
+                                        CommandParameter="{Binding Url}"
+                                        arc:Tooltip.Tip="{Binding Url}">
+                                    <StackPanel Orientation="Horizontal" Spacing="3">
+                                        <lucide:LucideIcon Kind="Globe" Size="11" VerticalAlignment="Center"
+                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                        <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                   FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                   Text="{Binding Label}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                IsVisible="{Binding HasTask}">
+                        <Border CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="6,1"
+                                Background="{arc:ArcDesignTokenResource Surface}"
+                                BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource Border}">
+                            <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       FontWeight="SemiBold"
+                                       Text="{Binding TaskKey}" />
+                        </Border>
+                        <TextBlock Classes="hint" VerticalAlignment="Center"
+                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                   Text="{Binding TaskTitle}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
                 </StackPanel>
-                <arc:Button Grid.Column="3" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
+                <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
                             IsVisible="{Binding HasTaskUrl}"
                             Command="{Binding OpenTaskUrlCommand}"
                             arc:Tooltip.Tip="{Binding TaskUrl}">

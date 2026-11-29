@@ -31,4 +31,6 @@ public enum ProjectChangeKind
     Workspaces,
     /// <summary>The active sidebar device or a device's custom appearance changed.</summary>
     Device,
+    /// <summary>A project's sandbox configuration changed.</summary>
+    ProjectSandbox,
 }

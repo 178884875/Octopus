@@ -1,6 +1,7 @@
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 using Octopus.Core.Settings;
 
 namespace Octopus.Storage;
@@ -129,4 +130,20 @@ public sealed class InMemoryBotGroupStore(BotGroupsDocument? initial = null) : I
     }
 
     public void DeleteRoom(string groupId) => _rooms.Remove(groupId);
+}
+
+/// <summary>A sandbox store that keeps <c>sandboxes.json</c> in memory (headless tests).</summary>
+public sealed class InMemorySandboxStore(SandboxesDocument? initial = null) : ISandboxStore
+{
+    public SandboxesDocument Current { get; private set; } = JsonSandboxStore.Normalize(initial);
+    public event EventHandler? Changed;
+
+    public void Load() => Changed?.Invoke(this, EventArgs.Empty);
+
+    public void Update(Action<SandboxesDocument> mutate)
+    {
+        mutate(Current);
+        Current = JsonSandboxStore.Normalize(Current);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 }

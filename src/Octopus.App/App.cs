@@ -132,6 +132,7 @@ public class App : Application
             {
                 StartupTrace.Log("app:background:cleanup:begin");
                 AppHost.Get<Octopus.App.Services.Workspaces.IWorkspaceCleanupService>().Start();
+                AppHost.Get<Octopus.App.Services.Sandboxes.SandboxLifecycleCoordinator>().Start();
                 StartupTrace.Log("app:background:cleanup:end");
             }, Avalonia.Threading.DispatcherPriority.Background);
             // Non-intrusive GitHub Star and CoWork binding reminders start once the window is up.

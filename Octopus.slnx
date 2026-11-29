@@ -18,6 +18,7 @@
     <Project Path="src/Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
     <Project Path="src/Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
     <Project Path="src/Octopus.Remote/Octopus.Remote.csproj" />
+    <Project Path="src/Octopus.Sandbox/Octopus.Sandbox.csproj" />
     <Project Path="src/Octopus.SignalForwarder/Octopus.SignalForwarder.csproj" />
     <Project Path="src/Octopus.Ssh/Octopus.Ssh.csproj" />
     <Project Path="src/Octopus.Storage/Octopus.Storage.csproj" />
@@ -37,6 +38,7 @@
     <Project Path="tests/Octopus.Plugins.Jaunt.Tests/Octopus.Plugins.Jaunt.Tests.csproj" />
     <Project Path="tests/Octopus.Plugins.Tests/Octopus.Plugins.Tests.csproj" />
     <Project Path="tests/Octopus.Remote.Tests/Octopus.Remote.Tests.csproj" />
+    <Project Path="tests/Octopus.Sandbox.Tests/Octopus.Sandbox.Tests.csproj" />
     <Project Path="tests/Octopus.SignalForwarder.Tests/Octopus.SignalForwarder.Tests.csproj" />
     <Project Path="tests/Octopus.Ssh.Tests/Octopus.Ssh.Tests.csproj" />
     <Project Path="tests/Octopus.Storage.Tests/Octopus.Storage.Tests.csproj" />

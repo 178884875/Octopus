@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.Acp;
 using Octopus.Agents;
+using Octopus.Sandbox;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -41,6 +42,7 @@ public static class AppHost
         services.AddSingleton<ISshHostTester, SshHostTester>(); // the test button of the host form
         services.AddSingleton<Octopus.App.Services.RemoteFiles>(); // folders and copies of files on SSH hosts
         services.AddMiniPtyTerminal();     // pty
+        services.AddOctopusSandbox();      // multi-provider container & cloud sandboxes
         services.AddOctopusApp();          // app services and view models
         ConfigureOverrides?.Invoke(services);
         var provider = services.BuildServiceProvider();

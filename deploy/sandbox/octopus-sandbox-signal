@@ -1,0 +1,47 @@
+#!/bin/sh
+# Lightweight container-side Octopus signal forwarder.
+# Forwards coding agent hook events to the host SandboxSignalBridge over HTTP without failing the agent.
+set -u
+
+[ -n "${OCTOPUS_SIGNAL_HTTP_URL:-}" ] || exit 0
+[ -n "${OCTOPUS_SIGNAL_TOKEN:-}" ] || exit 0
+command -v curl >/dev/null 2>&1 || exit 0
+
+AGENT=""
+CHANNEL=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --agent) AGENT="${2:-}"; shift 2 ;;
+    --channel) CHANNEL="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+[ -n "$AGENT" ] && [ -n "$CHANNEL" ] || exit 0
+ITEM="${OCTOPUS_ITEM_ID:-}"
+TS="$(date +%s)000"
+PAYLOAD="$(cat 2>/dev/null || true)"
+[ -n "$PAYLOAD" ] || PAYLOAD="{}"
+
+# Build a compact SignalHub envelope JSON safely via jq when present, else direct JSON pass-through.
+if command -v jq >/dev/null 2>&1; then
+  ENVELOPE="$(printf '%s' "$PAYLOAD" | jq -c -R -s \
+    --arg token "$OCTOPUS_SIGNAL_TOKEN" \
+    --arg agent "$AGENT" \
+    --arg channel "$CHANNEL" \
+    --arg item "$ITEM" \
+    --argjson ts "$TS" \
+    '{token:$token,agent:$agent,channel:$channel,item:$item,ts:$ts,payload:(try fromjson catch .)}' 2>/dev/null || true)"
+else
+  ENVELOPE="{\"token\":\"$OCTOPUS_SIGNAL_TOKEN\",\"agent\":\"$AGENT\",\"channel\":\"$CHANNEL\",\"item\":\"$ITEM\",\"ts\":$TS,\"payload\":$PAYLOAD}"
+fi
+
+[ -n "$ENVELOPE" ] || exit 0
+curl -fsS --max-time 2 \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -H "X-Octopus-Signal-Token: ${OCTOPUS_SIGNAL_TOKEN}" \
+  --data-binary "$ENVELOPE" \
+  "$OCTOPUS_SIGNAL_HTTP_URL" >/dev/null 2>&1 || true
+
+exit 0

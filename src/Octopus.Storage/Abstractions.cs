@@ -2,6 +2,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 using Octopus.Core.Settings;
 
 namespace Octopus.Storage;
@@ -114,4 +115,19 @@ public interface IBotGroupStore
 
     /// <summary>Removes a group's persisted transcript file when the group is deleted.</summary>
     void DeleteRoom(string groupId);
+}
+
+/// <summary>
+/// Reads and writes <c>sandboxes.json</c>: non-secret metadata for user-configured sandbox profiles
+/// (design/22-沙盒与Worktree隔离执行环境.md §2.2). API keys live in <c>ISecretStore</c>.
+/// </summary>
+public interface ISandboxStore
+{
+    SandboxesDocument Current { get; }
+    event EventHandler? Changed;
+
+    void Load();
+
+    /// <summary>Changes <see cref="Current"/>, normalizes it, and writes the file.</summary>
+    void Update(Action<SandboxesDocument> mutate);
 }

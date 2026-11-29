@@ -11,12 +11,14 @@ using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.App.Settings;
+using Octopus.App.Settings.Sandboxes;
 using Octopus.App.Shell;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Git;
 using Octopus.Platform;
+using Octopus.Sandbox;
 using Octopus.Storage;
 using TKCode.Arc.Localization;
 
@@ -41,6 +43,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly ISettingsNavigator? _settingsNavigator;
     private readonly DeviceSwitcherViewModel? _devices;
     private readonly ICollabCoordinator? _collab;
+    private readonly ISandboxManager? _sandboxes;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
@@ -66,7 +69,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         DeviceSwitcherViewModel? devices = null,
         ICollabCoordinator? collab = null,
         IModelProviderService? providers = null,
-        IAgentBackendResolver? backends = null)
+        IAgentBackendResolver? backends = null,
+        ISandboxManager? sandboxes = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -79,6 +83,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _settingsNavigator = settingsNavigator;
         _devices = devices;
         _collab = collab;
+        _sandboxes = sandboxes;
+        _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += _ => UiContext.Run(RefreshCollabBadges);
         _devices?.Changed += (_, _) => UiContext.Run(NotifyDeviceState);
         _accounts?.Changed += (_, _) => UiContext.Run(Rebuild);
@@ -111,7 +117,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(Rebuild);
 
-    public void Dispose() => ArcLanguage.Changed -= OnLanguageChanged;
+    private void OnSandboxBindingChanged(object? sender, SandboxBindingChangedEventArgs e) => UiContext.Run(Rebuild);
+
+    public void Dispose()
+    {
+        ArcLanguage.Changed -= OnLanguageChanged;
+        _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
+    }
 
     /// <summary>The project's terminals and agents in one list, in the order the user arranged them.</summary>
     public ObservableCollection<ItemRowViewModel> Items { get; } = [];
@@ -123,6 +135,22 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     [ObservableProperty] public partial string? ProjectId { get; private set; }
     [ObservableProperty] public partial string ProjectName { get; set; } = "";
     [ObservableProperty] public partial string ProjectPath { get; private set; } = "";
+    [ObservableProperty] public partial bool HasProjectSandbox { get; private set; }
+    [ObservableProperty] public partial string ProjectSandboxBadge { get; private set; } = "";
+    public string ProjectSandboxTip => SandboxText.Get("点击修改项目沙盒配置", "Click to configure project sandbox");
+
+    [RelayCommand]
+    private async Task ConfigureProjectSandboxAsync()
+    {
+        var project = _projects.Current;
+        if (project is null) return;
+        if (Composition.AppHost.Services.GetService(typeof(IDialogService)) is not IDialogService dialogs) return;
+        var config = await dialogs.AskProjectSandboxAsync(project);
+        if (config is not null)
+        {
+            _projects.SetProjectSandbox(project.Id, config);
+        }
+    }
     [ObservableProperty] public partial string Filter { get; set; } = "";
     /// <summary>The name of the group the project is in; empty when it is in none.</summary>
     [ObservableProperty] public partial string GroupName { get; private set; } = "";
@@ -310,6 +338,21 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         ProjectName = project?.Name ?? "";
         _updatingName = false;
         ProjectPath = project?.Path ?? "";
+        var activeSandboxProfile = project is not null && _sandboxes?.IsSandboxed(project) == true
+            ? _sandboxes.ResolveProfile(project)
+            : null;
+        HasProjectSandbox = activeSandboxProfile is not null;
+        if (activeSandboxProfile is not null && project is not null)
+        {
+            var modeTag = project.Sandbox?.WorktreeMode == Octopus.Core.Sandboxes.SandboxWorktreeMode.PerWorktree
+                ? SandboxText.Get("1-Worktree-1-沙盒", "Per-Worktree")
+                : SandboxText.Get("项目共享", "Shared");
+            ProjectSandboxBadge = $"{SandboxText.ProviderName(activeSandboxProfile.ProviderKind)} · {modeTag}";
+        }
+        else
+        {
+            ProjectSandboxBadge = "";
+        }
         var group = _projects.Groups.FirstOrDefault(g => g.Id == project?.GroupId);
         GroupName = group?.Name ?? "";
         IsGroupMerged = project is not null
@@ -437,7 +480,16 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             isExpanded: defaultExpanded,
             items: defaultItems,
             onCollapsedChanged: (_, collapsed) => _defaultCollapsed[project.Id] = collapsed,
-            reveal: g => _fileOpener?.Reveal(g.FullPath)));
+            reveal: g => _fileOpener?.Reveal(g.FullPath),
+            hasSandbox: _sandboxes?.IsSandboxed(project, null) == true,
+            startSandbox: _sandboxes is not null ? _ => _sandboxes.EnsureRunningAsync(project, null) : null,
+            stopSandbox: _sandboxes is not null ? _ => _sandboxes.StopAsync(project, null) : null,
+            resetSandbox: _sandboxes is not null ? _ => _sandboxes.ResetAsync(project, null) : null,
+            openUrl: url => _fileOpener?.OpenUrl(url),
+            viewSandboxLogs: _sandboxes is not null ? _ => ShowSandboxLogsAsync(project, null) : null,
+            sandboxStateOverride: project.Sandbox?.SharedState,
+            sandboxPortsOverride: project.Sandbox?.SharedPortMappings,
+            pushBranch: _git is not null ? _ => PushSandboxBranchAsync(project, null) : null));
 
         foreach (var ws in project.Workspaces)
         {
@@ -471,8 +523,76 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 togglePin: (g, pinned) =>
                 {
                     if (g.Workspace is not null) _projects.SetWorkspacePinned(project, g.Workspace.Id, pinned);
-                }));
+                },
+                hasSandbox: _sandboxes?.IsSandboxed(project, ws) == true || ws.Sandbox is not null,
+                startSandbox: _sandboxes is not null
+                    ? g => g.Workspace is not null ? _sandboxes.EnsureRunningAsync(project, g.Workspace) : Task.CompletedTask
+                    : null,
+                stopSandbox: _sandboxes is not null
+                    ? g => g.Workspace is not null ? _sandboxes.StopAsync(project, g.Workspace) : Task.CompletedTask
+                    : null,
+                resetSandbox: _sandboxes is not null
+                    ? g => g.Workspace is not null ? _sandboxes.ResetAsync(project, g.Workspace) : Task.CompletedTask
+                    : null,
+                openUrl: url => _fileOpener?.OpenUrl(url),
+                viewSandboxLogs: _sandboxes is not null
+                    ? g => ShowSandboxLogsAsync(project, g.Workspace)
+                    : null,
+                pushBranch: _git is not null
+                    ? g => PushSandboxBranchAsync(project, g.Workspace)
+                    : null));
         }
+    }
+
+    private Task ShowSandboxLogsAsync(Project project, ProjectWorkspace? workspace)
+    {
+        if (_sandboxes is null) return Task.CompletedTask;
+        if (Composition.AppHost.Services.GetService(typeof(IDialogService)) is not IDialogService dialogs)
+        {
+            return Task.CompletedTask;
+        }
+        var label = workspace is not null ? workspace.DisplayName : project.Name;
+        var title = SandboxText.Get($"沙盒日志 · {label}", $"Sandbox Logs · {label}");
+        return dialogs.ShowSandboxLogsAsync(title, () => _sandboxes.GetLogsAsync(project, workspace));
+    }
+
+    private async Task PushSandboxBranchAsync(Project project, ProjectWorkspace? workspace)
+    {
+        if (_git is null) return;
+        if (Composition.AppHost.Services.GetService(typeof(IDialogService)) is not IDialogService dialogs)
+        {
+            return;
+        }
+
+        var path = workspace?.Path ?? project.Path;
+        var status = await _git.GetStatusAsync(path);
+        var branchName = status?.Branch ?? workspace?.Branch ?? "HEAD";
+        var dirtyCount = status?.Changes.Count ?? 0;
+        var dirtyWarning = dirtyCount > 0
+            ? SandboxText.Get(
+                $"\n\n注意：当前工作区还有 {dirtyCount} 个未提交改动（仅已提交的 Commit 会被推送）。",
+                $"\n\nNote: {dirtyCount} uncommitted change(s) exist (only committed changes will be pushed).")
+            : "";
+
+        var confirmed = await dialogs.ConfirmAsync(
+            SandboxText.Get($"推送分支 {branchName}", $"Push branch {branchName}"),
+            SandboxText.Get(
+                $"即将使用宿主机 Git 凭据将沙盒工作区分支「{branchName}」推送到远端仓库。容器本身不会接触您的 ~/.ssh 或 Git 凭据。{dirtyWarning}",
+                $"Push sandbox branch '{branchName}' to remote using host Git credentials. The sandbox container never accesses your ~/.ssh or Git credentials.{dirtyWarning}"),
+            SandboxText.Get("确认推送", "Push"));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        var result = await _git.PushAsync(path);
+        var summary = result.Succeeded
+            ? SandboxText.Get($"已成功推送分支「{branchName}」。", $"Successfully pushed branch '{branchName}'.")
+            : SandboxText.Get($"推送失败：{result.Error}", $"Push failed: {result.Error}");
+        await dialogs.ConfirmAsync(
+            SandboxText.Get("推送结果", "Push Result"),
+            summary,
+            SandboxText.Get("确定", "OK"));
     }
 
     private async Task RefreshGitStateAsync(Project? project)

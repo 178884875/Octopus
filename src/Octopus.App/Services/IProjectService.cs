@@ -42,6 +42,8 @@ public interface IProjectService
     void SetProjectAgentAccount(string projectId, string agentId, string? accountId);
     /// <summary>Binds an agent's default backend (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) for one project; null clears the override.</summary>
     void SetProjectAgentBackend(string projectId, string agentId, string? backendRef);
+    /// <summary>Sets or clears a project's sandbox execution configuration.</summary>
+    void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox);
     void SetCurrent(string projectId);
 
     /// <summary>Adds a port forward to a project on an SSH host (design/11-SSH隧道.md); saved after a pause.</summary>

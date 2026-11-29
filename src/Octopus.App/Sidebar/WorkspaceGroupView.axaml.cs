@@ -32,6 +32,28 @@ public partial class WorkspaceGroupView : UserControl
         {
             entries.Add(new(_model.PinLabel, _model.TogglePinCommand, Glyph: Lucide.Geometry(_model.IsPinned ? LucideIconKind.PinOff : LucideIconKind.Pin)));
         }
+        if (_model.CanManageSandbox)
+        {
+            entries.Add(new(_model.StartSandboxLabel, _model.StartSandboxCommand, SeparatorBefore: true, Glyph: Lucide.Geometry(LucideIconKind.Play)));
+            entries.Add(new(_model.StopSandboxLabel, _model.StopSandboxCommand, Glyph: Lucide.Geometry(LucideIconKind.Square)));
+            entries.Add(new(_model.ResetSandboxLabel, _model.ResetSandboxCommand, Glyph: Lucide.Geometry(LucideIconKind.RotateCcw)));
+            if (_model.CanViewSandboxLogs)
+            {
+                entries.Add(new(_model.ViewSandboxLogsLabel, _model.ViewSandboxLogsCommand, Glyph: Lucide.Geometry(LucideIconKind.FileText)));
+            }
+            if (_model.CanPushBranch)
+            {
+                entries.Add(new(_model.PushBranchLabel, _model.PushBranchCommand, Glyph: Lucide.Geometry(LucideIconKind.Upload)));
+            }
+            foreach (var port in _model.SandboxPorts)
+            {
+                if (!string.IsNullOrWhiteSpace(port.PreviewUrl))
+                {
+                    var label = $"Port {port.ContainerPort} → {port.PreviewUrl}";
+                    entries.Add(new(label, _model.OpenPreviewUrlCommand, Glyph: ArcIcons.ExternalLink) { CommandParameter = port.PreviewUrl });
+                }
+            }
+        }
         if (_model.CanRemove)
         {
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.WorkspaceRemove), _model.RemoveCommand, SeparatorBefore: true, Glyph: ArcIcons.Trash2));

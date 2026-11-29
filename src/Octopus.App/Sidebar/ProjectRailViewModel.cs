@@ -344,7 +344,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
             }
             var chip = new ProjectChipViewModel(
                 project, project.Id == current, Select, Rename, Reveal, RemoveAsync, ChangeIconAsync, _icons?.Load(project.Image),
-                choices, MoveToGroup, NewGroupAsync, BuildAgentAccountMenus(project), SetProjectAgentAccount)
+                choices, MoveToGroup, NewGroupAsync, BuildAgentAccountMenus(project), SetProjectAgentAccount, ConfigureSandboxAsync)
             {
                 IsWorking = IsWorking(project),
                 NeedsInput = NeedsInput(project),
@@ -406,7 +406,12 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         if (confirmed)
         {
             // Closing the items first ends their processes; the dock layout of the project goes with the project.
-            var image = _projects.Projects.FirstOrDefault(p => p.Id == chip.Id)?.Image;
+            var project = _projects.Projects.FirstOrDefault(p => p.Id == chip.Id);
+            var image = project?.Image;
+            if (project is not null)
+            {
+                _ = DestroyProjectSandboxesBestEffortAsync(project);
+            }
             _projects.RemoveProject(chip.Id);
             _icons?.Delete(image);
         }
@@ -429,6 +434,35 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         {
             _icons?.Delete(previous);
         }
+    }
+
+    private static async Task DestroyProjectSandboxesBestEffortAsync(Project project)
+    {
+        try
+        {
+            if (Composition.AppHost.Services.GetService(typeof(Services.Sandboxes.SandboxLifecycleCoordinator))
+                is Services.Sandboxes.SandboxLifecycleCoordinator coordinator)
+            {
+                await coordinator.OnProjectRemovedAsync(project).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task ConfigureSandboxAsync(ProjectChipViewModel chip)
+    {
+        if (_projects.Projects.FirstOrDefault(p => p.Id == chip.Id) is not { } project)
+        {
+            return;
+        }
+        var config = await _dialogs.AskProjectSandboxAsync(project);
+        if (config is null)
+        {
+            return;
+        }
+        _projects.SetProjectSandbox(project.Id, config);
     }
 
     // ---- groups ----

@@ -4,6 +4,8 @@ using Avalonia.Interactivity;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Services;
+using Octopus.App.Settings.Sandboxes;
+using Octopus.Core.Sandboxes;
 using Octopus.FileSystem;
 using Octopus.Ssh;
 using TKCode.Arc;
@@ -29,6 +31,7 @@ public partial class NewProjectView : UserControl
     private readonly IPickerService? _pickers;
     private readonly Func<FolderBrowserTarget, IFolderBrowser?>? _browserFactory;
     private readonly Dictionary<string, string> _remoteNames = new(StringComparer.Ordinal);
+    private readonly IReadOnlyList<SandboxProfile> _sandboxProfiles;
     private string _suggestedName = "";
 
     public NewProjectView() : this(null, null)
@@ -38,14 +41,18 @@ public partial class NewProjectView : UserControl
     /// <param name="hosts">The SSH hosts offered as locations; with none (and no remote hosts), the location is not shown.</param>
     /// <param name="remoteHosts">The paired Octopus hosts offered as locations: device id and name.</param>
     /// <param name="browserFactory">Creates the built-in folder browser for the selected location (local, Octopus host, or SSH host).</param>
+    /// <param name="sandboxProfiles">Configured sandbox profiles offered when creating a local project.</param>
     public NewProjectView(IPickerService? pickers, NewProjectChoice? initial, IReadOnlyList<SshHost>? hosts = null,
         IReadOnlyList<(string Id, string Name)>? remoteHosts = null,
-        Func<FolderBrowserTarget, IFolderBrowser?>? browserFactory = null)
+        Func<FolderBrowserTarget, IFolderBrowser?>? browserFactory = null,
+        IReadOnlyList<SandboxProfile>? sandboxProfiles = null)
     {
         _pickers = pickers;
         _browserFactory = browserFactory;
+        _sandboxProfiles = sandboxProfiles ?? [];
         InitializeComponent();
         ConfigureLocation(hosts ?? [], initial?.SshHost, remoteHosts ?? [], initial?.RemoteHost);
+        ConfigureSandbox(initial?.Sandbox);
         PathInput.Text = initial?.Path ?? "";
         NameInput.Text = initial?.Name ?? "";
         _suggestedName = SuggestName(PathInput.Text);
@@ -226,7 +233,73 @@ public partial class NewProjectView : UserControl
         // Built-in folder browser is available for local, paired Octopus hosts, and SSH hosts alike.
         BrowseButton.IsVisible = true;
         PathInput.ErrorMessage = null;
+        UpdateSandboxVisibility();
         LocationChanged?.Invoke();
+    }
+
+    public ProjectSandboxConfig? BuildSandboxConfig()
+    {
+        if (SshHost is not null || RemoteHost is not null || SandboxEnableCheck.IsChecked != true || _sandboxProfiles.Count == 0)
+        {
+            return null;
+        }
+        var profileId = SandboxProfileSelect.SelectedValue as string;
+        var profile = _sandboxProfiles.FirstOrDefault(p => string.Equals(p.Id, profileId, StringComparison.Ordinal));
+        var mode = SandboxWorktreeModeSelect.SelectedValue is SandboxWorktreeMode m ? m : SandboxWorktreeMode.PerWorktree;
+        if (profile is not null && !SandboxProviderCapabilities.For(profile.ProviderKind).SupportsPerWorktreeSandbox)
+        {
+            mode = SandboxWorktreeMode.SharedByProject;
+        }
+        return new ProjectSandboxConfig
+        {
+            Enabled = true,
+            ProfileId = profile?.Id,
+            WorktreeMode = mode,
+        };
+    }
+
+    private void ConfigureSandbox(ProjectSandboxConfig? initial)
+    {
+        SandboxEnableCheck.Content = SandboxText.Get("在沙盒中运行此项目", "Run this project in a sandbox");
+        SandboxProfileSelect.Label = SandboxText.Get("沙盒配置", "Sandbox Profile");
+        SandboxWorktreeModeSelect.Label = SandboxText.Get("Worktree 沙盒模式", "Worktree Sandbox Mode");
+        SandboxCloudAlert.Content = SandboxText.CloudNoPerWorktreeNotice;
+
+        if (_sandboxProfiles.Count == 0)
+        {
+            return;
+        }
+
+        SandboxProfileSelect.ItemsSource = _sandboxProfiles
+            .Select(p => new SelectOption(p.Id, $"{p.Name} ({SandboxText.ProviderName(p.ProviderKind)})"))
+            .ToList();
+        SandboxWorktreeModeSelect.ItemsSource = new List<SelectOption>
+        {
+            new(SandboxWorktreeMode.PerWorktree, SandboxText.WorktreeModeName(SandboxWorktreeMode.PerWorktree)),
+            new(SandboxWorktreeMode.SharedByProject, SandboxText.WorktreeModeName(SandboxWorktreeMode.SharedByProject)),
+        };
+
+        SandboxEnableCheck.IsChecked = initial?.Enabled == true;
+        SandboxProfileSelect.SelectedValue = initial?.ProfileId ?? _sandboxProfiles[0].Id;
+        SandboxWorktreeModeSelect.SelectedValue = initial?.WorktreeMode ?? SandboxWorktreeMode.PerWorktree;
+
+        SandboxEnableCheck.IsCheckedChanged += (_, _) => UpdateSandboxVisibility();
+        SandboxProfileSelect.PropertyChanged += (_, e) =>
+        {
+            if (e.Property.Name == nameof(Select.SelectedValue)) UpdateSandboxVisibility();
+        };
+    }
+
+    private void UpdateSandboxVisibility()
+    {
+        var isLocal = SshHost is null && RemoteHost is null;
+        SandboxSection.IsVisible = isLocal && _sandboxProfiles.Count > 0;
+        SandboxOptionsPanel.IsVisible = SandboxSection.IsVisible && SandboxEnableCheck.IsChecked == true;
+        var profileId = SandboxProfileSelect.SelectedValue as string;
+        var profile = _sandboxProfiles.FirstOrDefault(p => string.Equals(p.Id, profileId, StringComparison.Ordinal));
+        var supportsPerWorktree = profile is not null && SandboxProviderCapabilities.For(profile.ProviderKind).SupportsPerWorktreeSandbox;
+        SandboxWorktreeModeSelect.IsVisible = supportsPerWorktree;
+        SandboxCloudAlert.IsVisible = SandboxOptionsPanel.IsVisible && profile is { ProviderKind: SandboxProviderKind.OctopusCloud };
     }
 
     private void OnPathChanged()

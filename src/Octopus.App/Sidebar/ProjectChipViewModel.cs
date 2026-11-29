@@ -34,7 +34,8 @@ public sealed partial class ProjectChipViewModel(
     Action<ProjectChipViewModel, string?>? moveToGroup = null,
     Func<ProjectChipViewModel, Task>? newGroup = null,
     IReadOnlyList<ProjectAgentAccountMenu>? agentAccounts = null,
-    Action<ProjectChipViewModel, ProjectAgentAccountSelection>? setAgentAccount = null) : ObservableObject
+    Action<ProjectChipViewModel, ProjectAgentAccountSelection>? setAgentAccount = null,
+    Func<ProjectChipViewModel, Task>? configureSandbox = null) : ObservableObject
 {
     public string Id { get; } = project.Id;
     public string Name { get; } = project.Name;
@@ -109,6 +110,8 @@ public sealed partial class ProjectChipViewModel(
     [RelayCommand(CanExecute = nameof(CanReveal))] private void Reveal() => reveal(this);
     [RelayCommand] private Task RemoveAsync() => remove(this);
     [RelayCommand] private Task ChangeIconAsync() => changeIcon?.Invoke(this) ?? Task.CompletedTask;
+    [RelayCommand] private Task ConfigureSandboxAsync() => configureSandbox?.Invoke(this) ?? Task.CompletedTask;
+    public bool CanConfigureSandbox => configureSandbox is not null;
     /// <summary>Moves the project into the group with this id; null takes it out of its group.</summary>
     [RelayCommand] private void MoveToGroup(string? groupId) => moveToGroup?.Invoke(this, groupId);
     /// <summary>Asks for a name and puts the project into a new group of that name.</summary>

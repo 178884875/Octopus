@@ -256,7 +256,12 @@ public sealed class ItemOpener(
                 return null;
             }
         }
-        return projects.AddProject(choice.Path, choice.Name.Length == 0 ? null : choice.Name, choice.SshHost);
+        var added = projects.AddProject(choice.Path, choice.Name.Length == 0 ? null : choice.Name, choice.SshHost);
+        if (choice.Sandbox is { Enabled: true } && choice.SshHost is null && choice.RemoteHost is null)
+        {
+            projects.SetProjectSandbox(added.Id, choice.Sandbox);
+        }
+        return added;
     }
 
     private async Task CreateOnHostAsync(Project project, string? agentId, AgentLaunchOptions? launch)

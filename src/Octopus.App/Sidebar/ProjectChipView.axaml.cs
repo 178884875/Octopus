@@ -1,7 +1,9 @@
 using Avalonia.Controls;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Settings.Sandboxes;
 using TKCode.Arc;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Sidebar;
 
@@ -34,6 +36,10 @@ public partial class ProjectChipView : UserControl
             new(AppLangResources.Get(AppLangResourceKind.ChangeProjectIcon), chip.ChangeIconCommand, Glyph: ArcIcons.Image),
             new(AppLangResources.Get(AppLangResourceKind.MoveToGroup), null, Glyph: ArcIcons.Folder) { Children = GroupMenuOf(chip) },
         };
+        if (chip.CanConfigureSandbox)
+        {
+            entries.Add(new(SandboxText.Get("沙盒配置…", "Sandbox…"), chip.ConfigureSandboxCommand, Glyph: Lucide.Geometry(LucideIconKind.Box)));
+        }
         if (chip.HasAgentAccounts)
         {
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.ProjectAgentAccountsMenu), null, Glyph: ArcIcons.Sparkles)

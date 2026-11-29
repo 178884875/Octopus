@@ -4,8 +4,11 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Services.Workspaces;
+using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
+using Octopus.Core.Sandboxes;
 using Octopus.Git;
+using Octopus.Storage;
 using TKCode.Arc;
 
 namespace Octopus.App.Dialogs;
@@ -81,7 +84,8 @@ public sealed partial class CreateWorkspaceViewModel : ObservableObject
         string? defaultAgentName,
         CreateWorkspaceRequest? initial = null,
         string? initialError = null,
-        Func<Task<string?>>? pickFolder = null)
+        Func<Task<string?>>? pickFolder = null,
+        ISandboxStore? sandboxStore = null)
     {
         _project = project;
         _repositoryRoot = repositoryRoot;
@@ -89,6 +93,31 @@ public sealed partial class CreateWorkspaceViewModel : ObservableObject
         _computePath = computePath;
         _homeDirectory = homeDirectory;
         _pickFolder = pickFolder;
+
+        // Per-worktree sandbox options: shown only when the local project enables PerWorktree sandboxes.
+        ShowSandboxSection = ProjectLocation.IsOnThisComputer(project)
+            && project.Sandbox is { Enabled: true, WorktreeMode: SandboxWorktreeMode.PerWorktree };
+        SandboxProfileOptions.Add(new SelectOption("", SandboxText.Get("继承项目默认沙盒（独立实例）", "Inherit project sandbox (dedicated instance)")));
+        if (sandboxStore is not null)
+        {
+            foreach (var p in sandboxStore.Current.Profiles)
+            {
+                if (SandboxProviderCapabilities.For(p.ProviderKind).SupportsPerWorktreeSandbox)
+                {
+                    SandboxProfileOptions.Add(new SelectOption(p.Id, $"{p.Name} ({SandboxText.ProviderName(p.ProviderKind)})"));
+                }
+            }
+        }
+        SelectedSandboxProfileOverride = initial?.SandboxProfileIdOverride ?? "";
+
+        SandboxNetworkOptions =
+        [
+            new SelectOption("", SandboxText.Get("继承沙盒配置默认", "Inherit from profile")),
+            new SelectOption(SandboxNetworkPolicy.Allow, SandboxText.NetworkPolicyName(SandboxNetworkPolicy.Allow)),
+            new SelectOption(SandboxNetworkPolicy.EgressOnly, SandboxText.NetworkPolicyName(SandboxNetworkPolicy.EgressOnly)),
+            new SelectOption(SandboxNetworkPolicy.Deny, SandboxText.NetworkPolicyName(SandboxNetworkPolicy.Deny)),
+        ];
+        SelectedSandboxNetworkOverride = initial?.SandboxNetworkOverride is { } np ? np : "";
 
         // Build base branch options (local branches first, then remotes; current branch selected first).
         var current = branches.FirstOrDefault(b => !b.IsRemote && b.IsCurrent);
@@ -439,7 +468,9 @@ public sealed partial class CreateWorkspaceViewModel : ObservableObject
                 Task: BuildTaskLink(),
                 InjectTaskPrompt: InjectTaskPrompt,
                 AfterCreate: ParseAfterCreate(),
-                CustomBaseDirectory: customDir);
+                CustomBaseDirectory: customDir,
+                SandboxProfileIdOverride: SelectedSandboxProfileOverride is string sp && !string.IsNullOrWhiteSpace(sp) ? sp : null,
+                SandboxNetworkOverride: SelectedSandboxNetworkOverride is SandboxNetworkPolicy snp ? snp : null);
         }
         if (SelectedExistingBranch is null || !SelectedExistingBranch.CanSelect)
         {
@@ -454,8 +485,19 @@ public sealed partial class CreateWorkspaceViewModel : ObservableObject
             Task: BuildTaskLink(),
             InjectTaskPrompt: InjectTaskPrompt,
             AfterCreate: ParseAfterCreate(),
-            CustomBaseDirectory: customDir);
+            CustomBaseDirectory: customDir,
+            SandboxProfileIdOverride: SelectedSandboxProfileOverride is string sp2 && !string.IsNullOrWhiteSpace(sp2) ? sp2 : null,
+            SandboxNetworkOverride: SelectedSandboxNetworkOverride is SandboxNetworkPolicy snp2 ? snp2 : null);
     }
+
+    public bool ShowSandboxSection { get; }
+    public string SandboxSectionHeading => SandboxText.Get("独立沙盒（每个 Worktree 对应一个容器）", "Dedicated Sandbox (1-Worktree-1-Sandbox)");
+    public string SandboxProfileLabel => SandboxText.Get("沙盒配置", "Sandbox Profile");
+    public string SandboxNetworkLabel => SandboxText.Get("网络策略", "Network Policy");
+    public ObservableCollection<SelectOption> SandboxProfileOptions { get; } = [];
+    public IReadOnlyList<SelectOption> SandboxNetworkOptions { get; }
+    [ObservableProperty] public partial object? SelectedSandboxProfileOverride { get; set; }
+    [ObservableProperty] public partial object? SelectedSandboxNetworkOverride { get; set; }
 
     private WorkspaceTaskLink? BuildTaskLink()
     {

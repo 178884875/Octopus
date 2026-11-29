@@ -1907,5 +1907,20 @@
     <unit id="TerminalCollabPasteCancelled"><segment><source>Collaboration paste was cancelled before submit. Clear the terminal prompt or restart, then confirm when input is clean.</source></segment></unit>
     <unit id="TerminalCollabMarkInputClean"><segment><source>Input is clean</source></segment></unit>
     <unit id="TerminalCollabRecoveryFocusHint"><segment><source>Press {0} to focus actions.</source></segment></unit>
+    <unit id="SettingsNavSandboxes"><segment><source>Sandboxes</source></segment></unit>
+    <unit id="SandboxProviderAppleContainer"><segment><source>Apple Container (macOS)</source></segment></unit>
+    <unit id="SandboxProviderRemoteDocker"><segment><source>Remote Docker</source></segment></unit>
+    <unit id="SandboxProviderOpenSandbox"><segment><source>OpenSandbox (Self-hosted Cloud)</source></segment></unit>
+    <unit id="SandboxProviderOctopusCloud"><segment><source>Octopus Cloud (Managed Host)</source></segment></unit>
+    <unit id="SandboxNetworkAllow"><segment><source>Allow network (default)</source></segment></unit>
+    <unit id="SandboxNetworkEgressOnly"><segment><source>Egress only (block LAN &amp; metadata)</source></segment></unit>
+    <unit id="SandboxNetworkDeny"><segment><source>Deny network (offline)</source></segment></unit>
+    <unit id="SandboxGitWorktreeEnabled"><segment><source>Enable Git in container (scoped .git mount)</source></segment></unit>
+    <unit id="SandboxGitHostOnly"><segment><source>Host Git only (do not mount .git)</source></segment></unit>
+    <unit id="SandboxLifecycleEphemeral"><segment><source>Ephemeral (destroy on worktree removal)</source></segment></unit>
+    <unit id="SandboxLifecycleReusable"><segment><source>Reusable (stop and keep until reset)</source></segment></unit>
+    <unit id="SandboxWorktreeModePerWorktree"><segment><source>One sandbox per Git worktree (recommended)</source></segment></unit>
+    <unit id="SandboxWorktreeModeShared"><segment><source>Shared sandbox across project</source></segment></unit>
+    <unit id="SandboxCloudNoPerWorktreeNotice"><segment><source>Official Octopus Cloud currently provides a single managed cloud host and does not support per-worktree sandboxes. Use a local container provider (Docker, Podman, Apple Container) or self-hosted OpenSandbox for 1-worktree-1-sandbox isolation.</source></segment></unit>
   </file>
 </xliff>

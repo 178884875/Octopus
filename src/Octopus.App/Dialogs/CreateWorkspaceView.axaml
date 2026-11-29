@@ -212,7 +212,32 @@
             </Border>
         </StackPanel>
 
-        <!-- 3. Post-creation action -->
+        <!-- 3. Dedicated per-worktree sandbox override (shown when project enables PerWorktree sandbox) -->
+        <Border IsVisible="{Binding ShowSandboxSection}"
+                Padding="10,8"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+            <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <lucide:LucideIcon Kind="Box" Size="13" VerticalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                    <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding SandboxSectionHeading}" VerticalAlignment="Center" />
+                </StackPanel>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <arc:Select Size="Small" AutoScrollToSelectedItem="False"
+                                Label="{Binding SandboxProfileLabel}"
+                                ItemsSource="{Binding SandboxProfileOptions}"
+                                SelectedValue="{Binding SelectedSandboxProfileOverride, Mode=TwoWay}" />
+                    <arc:Select Grid.Column="1" Size="Small" AutoScrollToSelectedItem="False"
+                                Label="{Binding SandboxNetworkLabel}"
+                                ItemsSource="{Binding SandboxNetworkOptions}"
+                                SelectedValue="{Binding SelectedSandboxNetworkOverride, Mode=TwoWay}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- 4. Post-creation action -->
         <arc:Select Size="Small" AutoScrollToSelectedItem="False"
                     Label="{l:AppLangResource WorkspaceAfterCreateLabel}"
                     ItemsSource="{Binding AfterCreateOptions}"

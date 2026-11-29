@@ -56,7 +56,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         bool isRemoteHostProject = false,
         Action<PinnedLaunchPreset>? onPin = null,
         Action? onOpenProviders = null,
-        bool requireTunnelProvider = false)
+        bool requireTunnelProvider = false,
+        string? sandboxNotice = null)
     {
         _definition = definition;
         _profile = profile;
@@ -70,6 +71,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         _requireTunnelProvider = requireTunnelProvider;
         _onPin = onPin;
         _onOpenProviders = onOpenProviders;
+        SandboxNotice = sandboxNotice ?? "";
+        HasSandboxNotice = !string.IsNullOrWhiteSpace(sandboxNotice);
 
         var capabilities = definition.Capabilities;
         HasModel = capabilities.Model is not null;
@@ -104,6 +107,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     }
 
     public string AgentName { get; }
+    public bool HasSandboxNotice { get; }
+    public string SandboxNotice { get; }
     public bool SupportsAcp { get; }
     public AgentSurface DefaultSurface { get; }
     public bool ShowDualLaunchButtons => SupportsAcp;

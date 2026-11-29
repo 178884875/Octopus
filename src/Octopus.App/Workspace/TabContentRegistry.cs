@@ -10,11 +10,13 @@ using Octopus.App.AgentGui;
 using Octopus.App.Files;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
+using Octopus.App.Services.Sandboxes;
 using Octopus.App.Terminals;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
 using Octopus.Git;
+using Octopus.Sandbox;
 using Octopus.Storage;
 using Octopus.Terminal;
 
@@ -203,6 +205,15 @@ public sealed class TabContentRegistry(
         }
 
         AgentGuiTabViewModel? createdAgentModel = null;
+        var sandboxes = services.GetService<ISandboxManager>();
+        var workspace = !string.IsNullOrEmpty(item.WorkspaceId)
+            ? project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)
+            : null;
+        var isSandboxed = sandboxes?.IsSandboxed(project, workspace) == true;
+        var canUseSandboxGui = isSandboxed && sandboxes is not null && sandboxes.SupportsAcpStdio(project, workspace);
+        var effectiveFactory = isSandboxed && sandboxes is not null
+            ? new SandboxTerminalConnectionFactory(sandboxes, project, workspace)
+            : factory;
         var control = item.Kind switch
         {
             ProjectItemKind.File => new FileTabView { DataContext = new FileTabViewModel(item, files, settings, dialogs: dialogs) },
@@ -212,19 +223,21 @@ public sealed class TabContentRegistry(
             _ when ProjectLocation.IsOnRemoteHost(project) && remote is not null =>
                 TryCreateRemoteAgentGui(project, item)
                 ?? new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(project, item), settings) { IsMirror = true } },
-            // Local ACP-capable agent opened in GUI surface: structured Style A conversation view.
-            ProjectItemKind.Agent when TryCreateAgentGui(project, item, out createdAgentModel) is { } guiTab => guiTab,
+            // Local or Docker/Podman sandboxed ACP-capable agent opened in GUI surface: structured Style A conversation view.
+            ProjectItemKind.Agent when (!isSandboxed || canUseSandboxGui)
+                && TryCreateAgentGui(project, item, workspace, canUseSandboxGui ? sandboxes : null, out createdAgentModel) is { } guiTab => guiTab,
             _ => new TerminalTabView
             {
                 DataContext = new TerminalTabViewModel(
                     project,
                     item,
                     launcher,
-                    factory,
+                    effectiveFactory,
                     settings,
                     sessions,
                     services.GetService<Octopus.Platform.IFileOpener>(),
-                    services.GetService<Octopus.App.Services.Workspaces.IWorkspaceManager>()?.HomeDirectory),
+                    services.GetService<Octopus.App.Services.Workspaces.IWorkspaceManager>()?.HomeDirectory,
+                    sandboxes),
             },
         };
         lock (_gate)
@@ -250,7 +263,12 @@ public sealed class TabContentRegistry(
         return new RemoteAgentGuiTabView { DataContext = vm };
     }
 
-    private Control? TryCreateAgentGui(Project project, ProjectItem item, out AgentGuiTabViewModel? createdModel)
+    private Control? TryCreateAgentGui(
+        Project project,
+        ProjectItem item,
+        ProjectWorkspace? workspace,
+        ISandboxManager? sandboxForAcp,
+        out AgentGuiTabViewModel? createdModel)
     {
         createdModel = null;
         if (item.Surface != AgentSurface.Gui || string.IsNullOrWhiteSpace(item.AgentId))
@@ -265,12 +283,15 @@ public sealed class TabContentRegistry(
             return null;
         }
         var launchResolver = services.GetService<AcpLaunchResolver>();
-        var sessionFactory = services.GetService<IAcpSessionFactory>();
+        var hostSessionFactory = services.GetService<IAcpSessionFactory>();
         var dialects = services.GetService<AcpDialectRegistry>();
-        if (launchResolver is null || sessionFactory is null || dialects is null)
+        if (launchResolver is null || hostSessionFactory is null || dialects is null)
         {
             return null;
         }
+        var sessionFactory = sandboxForAcp is not null
+            ? new SandboxAcpSessionFactory(sandboxForAcp, project, workspace, dialects)
+            : hostSessionFactory;
         var vm = new AgentGuiTabViewModel(
             project,
             item,

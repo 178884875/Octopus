@@ -28,6 +28,22 @@
             <arc:Input x:Name="NameInput" Size="Small"
                        Label="{l:AppLangResource NewProjectName}"
                        Description="{l:AppLangResource NewProjectNameHint}" />
+            <Border x:Name="SandboxSection"
+                    IsVisible="False"
+                    Padding="10,8"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderThickness="1"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+                <StackPanel Spacing="8">
+                    <CheckBox x:Name="SandboxEnableCheck" />
+                    <StackPanel x:Name="SandboxOptionsPanel" Spacing="8" IsVisible="False">
+                        <arc:Select x:Name="SandboxProfileSelect" Size="Small" AutoScrollToSelectedItem="False" />
+                        <arc:Select x:Name="SandboxWorktreeModeSelect" Size="Small" AutoScrollToSelectedItem="False" />
+                        <arc:Alert x:Name="SandboxCloudAlert" Tone="Warning" IsVisible="False" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
         </StackPanel>
 
         <dialogs:FolderBrowserView x:Name="BrowserView" IsVisible="False" />
