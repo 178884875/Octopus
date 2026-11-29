@@ -174,6 +174,7 @@ public class App : Application
                 // Settings and bots are written a moment after each change: the last ones go to disk before an installer starts.
                 AppHost.Get<Octopus.Storage.ISettingsStore>().Flush();
                 AppHost.Get<Octopus.Storage.IBotStore>().Flush();
+                AppHost.Get<Octopus.Storage.IBotGroupStore>().Flush();
                 Updates.UpdateLifecycle.InstallOnExit();
                 AppHost.Reset();
             };

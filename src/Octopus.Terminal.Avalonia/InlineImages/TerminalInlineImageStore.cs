@@ -340,12 +340,12 @@ public sealed class TerminalInlineImageStore
     }
 
     /// <summary>Captures a lightweight snapshot of placements for the requested layer (below vs above text).</summary>
-    public List<(TerminalInlineImagePlacement Placement, TerminalInlineImageData Image)> SnapshotForLayer(bool belowText)
+    public IReadOnlyList<(TerminalInlineImagePlacement Placement, TerminalInlineImageData Image)> SnapshotForLayer(bool belowText)
     {
-        var result = new List<(TerminalInlineImagePlacement, TerminalInlineImageData)>();
         lock (_gate)
         {
-            if (_placements.Count == 0) return result;
+            if (_placements.Count == 0) return [];
+            List<(TerminalInlineImagePlacement, TerminalInlineImageData)>? result = null;
             foreach (var p in _placements)
             {
                 var isBelow = p.ZIndex < 0;
@@ -353,11 +353,11 @@ public sealed class TerminalInlineImageStore
                 if (_images.TryGetValue(p.ImageId, out var img))
                 {
                     img.LastAccessTick = ++_accessClock;
-                    result.Add((p, img));
+                    (result ??= new List<(TerminalInlineImagePlacement, TerminalInlineImageData)>(_placements.Count)).Add((p, img));
                 }
             }
+            return result is null ? [] : result;
         }
-        return result;
     }
 
     private void EvictIfNeededLocked()

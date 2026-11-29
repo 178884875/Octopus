@@ -1369,11 +1369,6 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                     if (!chunk.IsEmpty && _core is not null)
                     {
                         _core.Write(chunk.Span);
-                        if (_commandBlocks.HasBlocks)
-                        {
-                            var (absRow, _) = GetCurrentCursorAnchorLocked();
-                            _commandBlocks.UpdateActiveEndRow(absRow);
-                        }
                         if (_enableInlineImages)
                         {
                             _inlineImageParser.Feed(chunk.Span);
@@ -1512,6 +1507,11 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             _core.ActiveSearch?.Update(); // matches must be current before the frame takes its highlights
             frame = _core.CaptureFrame(force: _dirtyWhileHidden);
             _dirtyWhileHidden = false;
+            if (frame is not null && _commandBlocks.HasRunningBlock)
+            {
+                var (row, _, _, _, _, _, _) = frame.Cursor;
+                _commandBlocks.UpdateActiveEndRow(frame.Scrollbar.Offset + Math.Max(0, row));
+            }
         }
         if (frame is not null) FrameReady?.Invoke(frame);
     }
@@ -1572,7 +1572,13 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     void ITerminalEffects.UnknownOsc(ReadOnlySpan<byte> payload, bool truncated)
     {
-        if (truncated) return;
+        if (truncated || payload.IsEmpty) return;
+        // Only OSC 133;E (cmdline) and OSC 633;* (VS Code shell integration) are handled by command blocks.
+        // Skip CaptureFrame(force: true) for all other OSC payloads (e.g. OSC 7, 9, 52, 1337).
+        if (!payload.StartsWith("133;E;"u8) && !payload.StartsWith("633;"u8))
+        {
+            return;
+        }
         var (absRow, _) = GetCurrentCursorAnchorLocked();
         _commandBlocks.OnUnknownOsc(payload, absRow);
     }

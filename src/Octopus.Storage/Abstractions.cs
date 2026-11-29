@@ -115,6 +115,9 @@ public interface IBotGroupStore
 
     /// <summary>Removes a group's persisted transcript file when the group is deleted.</summary>
     void DeleteRoom(string groupId);
+
+    /// <summary>Writes any pending debounced index or room changes to disk immediately (e.g. on shutdown).</summary>
+    void Flush() { }
 }
 
 /// <summary>

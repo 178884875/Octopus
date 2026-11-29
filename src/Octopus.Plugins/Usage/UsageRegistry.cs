@@ -119,9 +119,23 @@ public sealed class UsageRegistry : IDisposable
     /// <summary>A window whose reset time has passed shows "reset" instead of its old percentage.</summary>
     private UsageState WithResetWindows(UsageState state)
     {
-        if (state.Snapshot["windows"] is not JsonArray windows) return state;
+        if (state.Snapshot["windows"] is not JsonArray windows || windows.Count == 0) return state;
         var nowMs = _clock().ToUnixTimeMilliseconds();
-        var changed = false;
+        var needsReset = false;
+        for (var i = 0; i < windows.Count; i++)
+        {
+            if (windows[i] is JsonObject window
+                && window["resetsAt"] is JsonValue reset
+                && reset.TryGetValue<double>(out var at)
+                && at <= nowMs
+                && window["usedPercent"] is not null)
+            {
+                needsReset = true;
+                break;
+            }
+        }
+        if (!needsReset) return state;
+
         var copy = (JsonObject)state.Snapshot.DeepClone();
         foreach (var window in ((JsonArray)copy["windows"]!).OfType<JsonObject>())
         {
@@ -129,10 +143,9 @@ public sealed class UsageRegistry : IDisposable
             {
                 window.Remove("usedPercent");
                 window["reset"] = true;
-                changed = true;
             }
         }
-        return changed ? state with { Snapshot = copy } : state;
+        return state with { Snapshot = copy };
     }
 
     private void Save()

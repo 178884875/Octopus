@@ -172,7 +172,7 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
         BotId = bot.Id;
         Name = bot.Name;
         Initial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
-        AvatarBrush = SolidColorBrush.Parse(bot.Color);
+        AvatarBrush = BotGroupUiHelpers.ParseBrush(bot.Color);
         AvatarImage = avatarImage;
         HasAvatarImage = avatarImage is not null;
         HasAvatarIcon = !HasAvatarImage && !string.IsNullOrWhiteSpace(bot.Icon);
@@ -273,6 +273,10 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     private readonly IProjectIconStore? _icons;
     private readonly IItemActivityService? _activity;
     private readonly IBotGroupService? _botGroups;
+    private readonly EventHandler<BotChangedEventArgs> _onBotsChanged;
+    private readonly EventHandler<BotGroupChangedEventArgs>? _onBotGroupsChanged;
+    private readonly EventHandler<string>? _onActivityChanged;
+    private bool _disposed;
 
     public BotPanelViewModel(
         IBotService bots,
@@ -291,12 +295,53 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         _activity = activity;
         _botGroups = botGroups;
 
-        _bots.Changed += (_, e) =>
+        _onBotsChanged = (_, e) =>
         {
-            if (e.Kind != BotChangeKind.Files) UiContext.Run(Rebuild);
+            if (e.Kind != BotChangeKind.Files)
+            {
+                UiContext.Run(() =>
+                {
+                    if (!_disposed) Rebuild();
+                });
+            }
         };
-        _botGroups?.Changed += (_, _) => UiContext.Run(Rebuild);
-        _activity?.Changed += (_, _) => UiContext.Run(Rebuild);
+        _bots.Changed += _onBotsChanged;
+
+        if (_botGroups is not null)
+        {
+            _onBotGroupsChanged = (_, e) =>
+            {
+                // Messages-only updates do not change the sidebar group tree; Groups/Selection/Approvals handle previews, unread, and badges.
+                if (e.Kind == BotGroupChangeKind.Messages)
+                {
+                    return;
+                }
+                UiContext.Run(() =>
+                {
+                    if (_disposed) return;
+                    if (e.Kind is BotGroupChangeKind.Groups or BotGroupChangeKind.Approvals)
+                    {
+                        RebuildGroups(inPlaceIfUnchanged: true);
+                    }
+                    else
+                    {
+                        RebuildGroups(inPlaceIfUnchanged: true);
+                        UpdateBotSelectionInPlace();
+                    }
+                });
+            };
+            _botGroups.Changed += _onBotGroupsChanged;
+        }
+
+        if (_activity is not null)
+        {
+            _onActivityChanged = (_, _) => UiContext.Run(() =>
+            {
+                if (!_disposed) RebuildBots();
+            });
+            _activity.Changed += _onActivityChanged;
+        }
+
         ArcLanguage.Changed += OnLanguageChanged;
 
         RebuildTemplates();
@@ -305,11 +350,26 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
+        if (_disposed) return;
         RebuildTemplates();
         Rebuild();
     });
 
-    public void Dispose() => ArcLanguage.Changed -= OnLanguageChanged;
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _bots.Changed -= _onBotsChanged;
+        if (_botGroups is not null && _onBotGroupsChanged is not null)
+        {
+            _botGroups.Changed -= _onBotGroupsChanged;
+        }
+        if (_activity is not null && _onActivityChanged is not null)
+        {
+            _activity.Changed -= _onActivityChanged;
+        }
+        ArcLanguage.Changed -= OnLanguageChanged;
+    }
 
     public ObservableCollection<BotGroupTreeNodeViewModel> GroupNodes { get; } = [];
     public ObservableCollection<BotTreeNodeViewModel> BotNodes { get; } = [];
@@ -410,10 +470,13 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     public void Rebuild()
     {
-        var all = _bots.Bots;
+        RebuildGroups(inPlaceIfUnchanged: false);
+        RebuildBots();
+    }
+
+    private void RebuildGroups(bool inPlaceIfUnchanged)
+    {
         var allGroups = _botGroups?.Groups ?? [];
-        BotCount = all.Count;
-        HasBots = all.Count > 0;
         HasGroups = allGroups.Count > 0;
         HasAnyContent = HasBots || HasGroups;
         IsEmpty = !HasAnyContent;
@@ -421,9 +484,68 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         var query = SearchQuery.Trim();
         var activeGroupId = _botGroups?.CurrentGroup?.Id;
         var activeThreadId = _botGroups?.CurrentThreadId;
-        var hasActiveGroup = !string.IsNullOrWhiteSpace(activeGroupId);
-        var activeBotId = hasActiveGroup ? null : _bots.CurrentBot?.Id;
-        var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
+
+        if (inPlaceIfUnchanged && _botGroups is not null && query.Length == 0 && GroupNodes.Count == allGroups.Count)
+        {
+            var canUpdateInPlace = true;
+            for (var i = 0; i < allGroups.Count; i++)
+            {
+                var g = allGroups[i];
+                var node = GroupNodes[i];
+                if (!string.Equals(node.GroupId, g.Id, StringComparison.Ordinal)
+                    || node.GroupRevision != g.Revision
+                    || node.Rooms.Count != 1 + g.Threads.Count)
+                {
+                    canUpdateInPlace = false;
+                    break;
+                }
+                for (var t = 0; t < g.Threads.Count; t++)
+                {
+                    if (!string.Equals(node.Rooms[t + 1].ThreadId, g.Threads[t].Id, StringComparison.Ordinal))
+                    {
+                        canUpdateInPlace = false;
+                        break;
+                    }
+                }
+                if (!canUpdateInPlace) break;
+            }
+
+            if (canUpdateInPlace)
+            {
+                for (var i = 0; i < allGroups.Count; i++)
+                {
+                    var group = allGroups[i];
+                    var node = GroupNodes[i];
+                    var isCurrentGroup = string.Equals(group.Id, activeGroupId, StringComparison.Ordinal);
+                    var approvals = _botGroups.GetPendingApprovals(group.Id);
+                    var mainPending = 0;
+                    for (var a = 0; a < approvals.Count; a++)
+                    {
+                        if (string.IsNullOrWhiteSpace(approvals[a].ThreadId)) mainPending++;
+                    }
+                    node.Rooms[0].IsSelected = isCurrentGroup && string.IsNullOrWhiteSpace(activeThreadId);
+                    node.Rooms[0].PendingApprovalCount = mainPending;
+                    for (var t = 0; t < group.Threads.Count; t++)
+                    {
+                        var tid = group.Threads[t].Id;
+                        var tp = 0;
+                        for (var a = 0; a < approvals.Count; a++)
+                        {
+                            if (string.Equals(approvals[a].ThreadId, tid, StringComparison.Ordinal)) tp++;
+                        }
+                        node.Rooms[t + 1].IsSelected = isCurrentGroup && string.Equals(activeThreadId, tid, StringComparison.Ordinal);
+                        node.Rooms[t + 1].PendingApprovalCount = tp;
+                    }
+                    node.PreviewText = FormatGroupPreview(group);
+                    node.IsUnread = group.IsUnread;
+                    node.IsCurrent = isCurrentGroup;
+                    node.IsExpanded = group.IsExpanded;
+                    node.PendingApprovalCount = approvals.Count;
+                    node.IsWorking = _botGroups.IsGroupWorking(group.Id);
+                }
+                return;
+            }
+        }
 
         GroupNodes.Clear();
         if (_botGroups is not null)
@@ -444,6 +566,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                 }
 
                 var isCurrentGroup = string.Equals(group.Id, activeGroupId, StringComparison.Ordinal);
+                var allApprovals = _botGroups.GetPendingApprovals(group.Id);
                 var rooms = new List<BotGroupRoomRowViewModel>(1 + matchingThreads.Count)
                 {
                     new(
@@ -452,7 +575,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                         title: AppLangResources.Get(AppLangResourceKind.BotGroupMainRoom),
                         isMainRoom: true,
                         isSelected: isCurrentGroup && string.IsNullOrWhiteSpace(activeThreadId),
-                        pendingApprovalCount: _botGroups.GetPendingApprovals(group.Id).Count(a => string.IsNullOrWhiteSpace(a.ThreadId)),
+                        pendingApprovalCount: allApprovals.Count(a => string.IsNullOrWhiteSpace(a.ThreadId)),
                         open: row => _botGroups.SelectGroup(row.GroupId, row.ThreadId)),
                 };
 
@@ -467,13 +590,13 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                         threadTitle,
                         isMainRoom: false,
                         isSelected: isCurrentGroup && string.Equals(activeThreadId, thread.Id, StringComparison.Ordinal),
-                        pendingApprovalCount: _botGroups.GetPendingApprovals(group.Id, thread.Id).Count,
+                        pendingApprovalCount: allApprovals.Count(a => string.Equals(a.ThreadId, thread.Id, StringComparison.Ordinal)),
                         open: row => _botGroups.SelectGroup(row.GroupId, row.ThreadId),
                         delete: DeleteGroupThreadAsync));
                 }
 
                 var preview = FormatGroupPreview(group);
-                var totalPending = _botGroups.GetPendingApprovals(group.Id).Count;
+                var totalPending = allApprovals.Count;
                 var working = _botGroups.IsGroupWorking(group.Id);
                 var avatars = BotGroupUiHelpers.BuildAvatarCluster(group, _bots, _icons, 4);
 
@@ -493,6 +616,37 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                     delete: DeleteGroupAsync));
             }
         }
+    }
+
+    private void UpdateBotSelectionInPlace()
+    {
+        var hasActiveGroup = !string.IsNullOrWhiteSpace(_botGroups?.CurrentGroup?.Id);
+        var activeBotId = hasActiveGroup ? null : _bots.CurrentBot?.Id;
+        var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
+        foreach (var node in BotNodes)
+        {
+            var isCurrent = node.BotId == activeBotId;
+            node.IsCurrent = isCurrent;
+            foreach (var chat in node.Chats)
+            {
+                chat.IsSelected = isCurrent && chat.ChatId == activeChatId;
+            }
+        }
+    }
+
+    private void RebuildBots()
+    {
+        var all = _bots.Bots;
+        BotCount = all.Count;
+        HasBots = all.Count > 0;
+        HasAnyContent = HasBots || HasGroups;
+        IsEmpty = !HasAnyContent;
+
+        var query = SearchQuery.Trim();
+        var activeGroupId = _botGroups?.CurrentGroup?.Id;
+        var hasActiveGroup = !string.IsNullOrWhiteSpace(activeGroupId);
+        var activeBotId = hasActiveGroup ? null : _bots.CurrentBot?.Id;
+        var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
 
         BotNodes.Clear();
         foreach (var bot in all)

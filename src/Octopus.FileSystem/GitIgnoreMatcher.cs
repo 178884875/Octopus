@@ -91,7 +91,7 @@ internal sealed class GitIgnoreMatcher
             if (rule.DirectoryOnly && !isDirectory) continue;
 
             var matched = rule.Anchored
-                ? MatchesAnchored(rule, relativePath.AsSpan(), comparison)
+                ? MatchesAnchored(rule, relativePath, comparison)
                 : MatchesUnanchored(rule, name.AsSpan(), comparison);
 
             if (matched)
@@ -185,13 +185,13 @@ internal sealed class GitIgnoreMatcher
         return WildcardMatches(rule.Pattern.AsSpan(), name, _ignoreCase);
     }
 
-    private static bool MatchesAnchored(in Rule rule, ReadOnlySpan<char> relativePath, StringComparison comparison)
+    private static bool MatchesAnchored(in Rule rule, string relativePath, StringComparison comparison)
     {
         if (rule.Glob is not null)
         {
-            return rule.Glob.IsMatch(relativePath.ToString());
+            return rule.Glob.IsMatch(relativePath);
         }
-        return relativePath.Equals(rule.Pattern.AsSpan(), comparison);
+        return string.Equals(relativePath, rule.Pattern, comparison);
     }
 
     private static bool WildcardMatches(ReadOnlySpan<char> pattern, ReadOnlySpan<char> text, bool ignoreCase)

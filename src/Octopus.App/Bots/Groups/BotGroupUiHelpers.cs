@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Media.Immutable;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
 using TKCode.Arc;
@@ -27,13 +29,17 @@ public sealed record BotGroupAvatarTile(
 
 internal static class BotGroupUiHelpers
 {
+    private static readonly IBrush DefaultBrush = new ImmutableSolidColorBrush(Color.Parse("#5b5bd6"));
+    private static readonly ConcurrentDictionary<string, IBrush> BrushCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static IBrush ParseBrush(string? hex)
     {
-        if (!string.IsNullOrWhiteSpace(hex) && Color.TryParse(hex, out var color))
+        if (string.IsNullOrWhiteSpace(hex))
         {
-            return new SolidColorBrush(color);
+            return DefaultBrush;
         }
-        return SolidColorBrush.Parse("#5b5bd6");
+        return BrushCache.GetOrAdd(hex.Trim(), static raw =>
+            Color.TryParse(raw, out var color) ? new ImmutableSolidColorBrush(color) : DefaultBrush);
     }
 
     public static string InitialOf(string? name)

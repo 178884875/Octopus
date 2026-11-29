@@ -102,7 +102,7 @@ public sealed class JsonBotStore(IAppPaths paths) : IBotStore, IDisposable
     {
         lock (_writeGate)
         {
-            string text;
+            byte[] utf8;
             lock (_gate)
             {
                 if (!_dirty)
@@ -110,11 +110,11 @@ public sealed class JsonBotStore(IAppPaths paths) : IBotStore, IDisposable
                     return;
                 }
                 _dirty = false;
-                text = JsonSerializer.Serialize(Current, OctopusJsonContext.FileTypeInfo<BotsDocument>());
+                utf8 = JsonSerializer.SerializeToUtf8Bytes(Current, OctopusJsonContext.FileTypeInfo<BotsDocument>());
             }
             try
             {
-                AtomicFile.WriteAllText(_path, text);
+                AtomicFile.WriteAllBytes(_path, utf8);
                 LastError = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -158,97 +158,226 @@ public sealed class JsonBotStore(IAppPaths paths) : IBotStore, IDisposable
         document ??= new BotsDocument();
         document.Version = Math.Max(1, document.Version);
         document.Bots ??= [];
-        var seenBots = new HashSet<string>(StringComparer.Ordinal);
-        document.Bots.RemoveAll(b => b is null || string.IsNullOrWhiteSpace(b.Id) || !seenBots.Add(b.Id.Trim()));
 
-        foreach (var bot in document.Bots)
+        var bots = document.Bots;
+        var seenIds = new HashSet<string>(Math.Max(bots.Count, 4), StringComparer.Ordinal);
+        var writeIdx = 0;
+        for (var i = 0; i < bots.Count; i++)
         {
-            bot.Id = bot.Id.Trim();
-            bot.Name = string.IsNullOrWhiteSpace(bot.Name) ? "Bot" : bot.Name.Trim();
-            bot.AgentId = string.IsNullOrWhiteSpace(bot.AgentId) ? "claude" : bot.AgentId.Trim();
-            bot.Color = string.IsNullOrWhiteSpace(bot.Color) ? BotCatalog.AvatarPalette[0] : bot.Color.Trim();
+            var b = bots[i];
+            if (b is null || string.IsNullOrWhiteSpace(b.Id))
+            {
+                continue;
+            }
+            var trimmedId = TrimIfNeeded(b.Id);
+            if (!seenIds.Add(trimmedId))
+            {
+                continue;
+            }
+            b.Id = trimmedId;
+            if (writeIdx != i) bots[writeIdx] = b;
+            writeIdx++;
+        }
+        if (writeIdx < bots.Count)
+        {
+            bots.RemoveRange(writeIdx, bots.Count - writeIdx);
+        }
+
+        var hasActiveBot = false;
+        var allSlugsAlreadyValidAndUnique = true;
+        var fastSlugs = new HashSet<string>(Math.Max(bots.Count, 4), StringComparer.OrdinalIgnoreCase);
+
+        for (var bi = 0; bi < bots.Count; bi++)
+        {
+            var bot = bots[bi];
+            if (document.ActiveBotId is not null && string.Equals(bot.Id, document.ActiveBotId, StringComparison.Ordinal))
+            {
+                hasActiveBot = true;
+            }
+
+            bot.Name = string.IsNullOrWhiteSpace(bot.Name) ? "Bot" : TrimIfNeeded(bot.Name);
+            bot.AgentId = string.IsNullOrWhiteSpace(bot.AgentId) ? "claude" : TrimIfNeeded(bot.AgentId);
+            bot.Color = string.IsNullOrWhiteSpace(bot.Color) ? BotCatalog.AvatarPalette[0] : TrimIfNeeded(bot.Color);
             bot.Chats ??= [];
             bot.Connectors ??= [];
             bot.Items ??= [];
 
-            var seenChats = new HashSet<string>(StringComparer.Ordinal);
-            bot.Chats.RemoveAll(c => c is null || string.IsNullOrWhiteSpace(c.Id) || !seenChats.Add(c.Id.Trim()));
-            foreach (var chat in bot.Chats)
+            if (allSlugsAlreadyValidAndUnique)
             {
-                chat.Id = chat.Id.Trim();
-                chat.Title = string.IsNullOrWhiteSpace(chat.Title)
-                    ? (chat.Kind == BotChatKind.Home ? "Home Chat" : "Chat")
-                    : chat.Title.Trim();
-                if (chat.LastActivityAt == default) chat.LastActivityAt = chat.CreatedAt == default ? DateTimeOffset.UtcNow : chat.CreatedAt;
-            }
-            if (bot.HomeChatId is not null && bot.Chats.All(c => c.Id != bot.HomeChatId))
-            {
-                bot.HomeChatId = bot.Chats.FirstOrDefault(c => c.Kind == BotChatKind.Home)?.Id;
-            }
-            if (bot.ActiveChatId is not null && bot.Chats.All(c => c.Id != bot.ActiveChatId))
-            {
-                bot.ActiveChatId = bot.HomeChatId ?? bot.Chats.FirstOrDefault()?.Id;
+                if (!IsAlreadyCleanSlug(bot.Slug) || !fastSlugs.Add(bot.Slug!))
+                {
+                    allSlugsAlreadyValidAndUnique = false;
+                }
             }
 
-            var seenConns = new HashSet<string>(StringComparer.Ordinal);
-            bot.Connectors.RemoveAll(c => c is null || string.IsNullOrWhiteSpace(c.Id) || !seenConns.Add(c.Id.Trim()));
-            var seenItems = new HashSet<string>(StringComparer.Ordinal);
-            bot.Items.RemoveAll(i => i is null || string.IsNullOrWhiteSpace(i.Id) || !seenItems.Add(i.Id.Trim()));
-            foreach (var item in bot.Items)
+            var chats = bot.Chats;
+            if (chats.Count > 0)
             {
-                item.Options ??= [];
+                seenIds.Clear();
+                var cw = 0;
+                var hasHomeChat = false;
+                var hasActiveChat = false;
+                string? firstHomeChatId = null;
+
+                for (var i = 0; i < chats.Count; i++)
+                {
+                    var chat = chats[i];
+                    if (chat is null || string.IsNullOrWhiteSpace(chat.Id)) continue;
+                    var cid = TrimIfNeeded(chat.Id);
+                    if (!seenIds.Add(cid)) continue;
+                    chat.Id = cid;
+                    chat.Title = string.IsNullOrWhiteSpace(chat.Title)
+                        ? (chat.Kind == BotChatKind.Home ? "Home Chat" : "Chat")
+                        : TrimIfNeeded(chat.Title);
+                    if (chat.LastActivityAt == default)
+                    {
+                        chat.LastActivityAt = chat.CreatedAt == default ? DateTimeOffset.UtcNow : chat.CreatedAt;
+                    }
+                    if (firstHomeChatId is null && chat.Kind == BotChatKind.Home) firstHomeChatId = cid;
+                    if (bot.HomeChatId is not null && string.Equals(cid, bot.HomeChatId, StringComparison.Ordinal)) hasHomeChat = true;
+                    if (bot.ActiveChatId is not null && string.Equals(cid, bot.ActiveChatId, StringComparison.Ordinal)) hasActiveChat = true;
+                    if (cw != i) chats[cw] = chat;
+                    cw++;
+                }
+                if (cw < chats.Count) chats.RemoveRange(cw, chats.Count - cw);
+
+                if (bot.HomeChatId is not null && !hasHomeChat)
+                {
+                    bot.HomeChatId = firstHomeChatId;
+                }
+                if (bot.ActiveChatId is not null && !hasActiveChat)
+                {
+                    bot.ActiveChatId = bot.HomeChatId ?? (chats.Count > 0 ? chats[0].Id : null);
+                }
+            }
+            else
+            {
+                if (bot.HomeChatId is not null) bot.HomeChatId = null;
+                if (bot.ActiveChatId is not null) bot.ActiveChatId = null;
+            }
+
+            var conns = bot.Connectors;
+            if (conns.Count > 0)
+            {
+                seenIds.Clear();
+                var kw = 0;
+                for (var i = 0; i < conns.Count; i++)
+                {
+                    var c = conns[i];
+                    if (c is null || string.IsNullOrWhiteSpace(c.Id)) continue;
+                    if (!seenIds.Add(TrimIfNeeded(c.Id))) continue;
+                    if (kw != i) conns[kw] = c;
+                    kw++;
+                }
+                if (kw < conns.Count) conns.RemoveRange(kw, conns.Count - kw);
+            }
+
+            var items = bot.Items;
+            if (items.Count > 0)
+            {
+                seenIds.Clear();
+                var iw = 0;
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var item = items[i];
+                    if (item is null || string.IsNullOrWhiteSpace(item.Id)) continue;
+                    if (!seenIds.Add(TrimIfNeeded(item.Id))) continue;
+                    item.Options ??= [];
+                    if (iw != i) items[iw] = item;
+                    iw++;
+                }
+                if (iw < items.Count) items.RemoveRange(iw, items.Count - iw);
             }
         }
 
-        // Assign/reserve slugs in priority order without reordering document.Bots:
-        // explicit non-empty slugs first, then older bots first, then original list index.
-        var usedSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var slugOrder = document.Bots
-            .Select((bot, index) => (
-                Bot: bot,
-                Index: index,
-                HasExplicitSlug: !string.IsNullOrWhiteSpace(bot.Slug),
-                CreatedAt: bot.CreatedAt == default ? DateTimeOffset.MaxValue : bot.CreatedAt))
-            .OrderByDescending(x => x.HasExplicitSlug)
-            .ThenBy(x => x.CreatedAt)
-            .ThenBy(x => x.Index);
-        foreach (var entry in slugOrder)
+        if (!allSlugsAlreadyValidAndUnique)
         {
-            entry.Bot.Slug = MakeUniqueSlug(entry.Bot.Slug, entry.Bot.Name, usedSlugs);
+            // Assign/reserve slugs in priority order without reordering document.Bots:
+            // explicit non-empty slugs first, then older bots first, then original list index.
+            var usedSlugs = new HashSet<string>(bots.Count, StringComparer.OrdinalIgnoreCase);
+            var slugOrder = bots
+                .Select((bot, index) => (
+                    Bot: bot,
+                    Index: index,
+                    HasExplicitSlug: !string.IsNullOrWhiteSpace(bot.Slug),
+                    CreatedAt: bot.CreatedAt == default ? DateTimeOffset.MaxValue : bot.CreatedAt))
+                .OrderByDescending(x => x.HasExplicitSlug)
+                .ThenBy(x => x.CreatedAt)
+                .ThenBy(x => x.Index);
+            foreach (var entry in slugOrder)
+            {
+                entry.Bot.Slug = MakeUniqueSlug(entry.Bot.Slug, entry.Bot.Name, usedSlugs);
+            }
         }
 
-        if (document.ActiveBotId is not null && document.Bots.All(b => b.Id != document.ActiveBotId))
+        if (document.ActiveBotId is not null && !hasActiveBot)
         {
-            document.ActiveBotId = document.Bots.FirstOrDefault()?.Id;
+            document.ActiveBotId = bots.Count > 0 ? bots[0].Id : null;
         }
-        if (document.ActiveBotId is null && document.Bots.Count > 0)
+        if (document.ActiveBotId is null && bots.Count > 0)
         {
-            document.ActiveBotId = document.Bots[0].Id;
+            document.ActiveBotId = bots[0].Id;
         }
 
         return document;
     }
 
+    private static string TrimIfNeeded(string value) =>
+        value.Length > 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]))
+            ? value.Trim()
+            : value;
+
+    private static bool IsAlreadyCleanSlug(string? slug)
+    {
+        if (string.IsNullOrEmpty(slug)) return false;
+        if (slug[0] == '-' || slug[^1] == '-') return false;
+        var prevDash = false;
+        for (var i = 0; i < slug.Length; i++)
+        {
+            var ch = slug[i];
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+            {
+                prevDash = false;
+            }
+            else if (ch == '-' && !prevDash)
+            {
+                prevDash = true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static string SanitizeSlug(string? raw, string? fallbackName = null)
     {
         var source = string.IsNullOrWhiteSpace(raw) ? fallbackName ?? "" : raw;
-        var chars = new List<char>(source.Length);
-        var lastDash = false;
-        foreach (var ch in source.Trim().ToLowerInvariant())
+        if (IsAlreadyCleanSlug(source))
         {
+            return source;
+        }
+        var span = source.AsSpan().Trim();
+        var chars = span.Length <= 128 ? stackalloc char[span.Length] : new char[span.Length];
+        var len = 0;
+        var lastDash = false;
+        for (var i = 0; i < span.Length; i++)
+        {
+            var ch = char.ToLowerInvariant(span[i]);
             if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
             {
-                chars.Add(ch);
+                chars[len++] = ch;
                 lastDash = false;
             }
-            else if ((ch is '-' or '_' or ' ') && chars.Count > 0 && !lastDash)
+            else if ((ch is '-' or '_' or ' ') && len > 0 && !lastDash)
             {
-                chars.Add('-');
+                chars[len++] = '-';
                 lastDash = true;
             }
         }
-        while (chars.Count > 0 && chars[^1] == '-') chars.RemoveAt(chars.Count - 1);
-        return chars.Count > 0 ? new string(chars.ToArray()) : "bot";
+        while (len > 0 && chars[len - 1] == '-') len--;
+        return len > 0 ? new string(chars[..len]) : "bot";
     }
 
     /// <summary>Allocates a unique slug against <paramref name="existingSlugs"/> (case-insensitive) without modifying any existing slug.</summary>

@@ -74,6 +74,27 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
             foreach (var (placement, img) in items)
             {
                 activeIds.Add(img.ImageId);
+
+                // Cull off-screen scrollback images BEFORE decoding a Skia Bitmap when dimensions are known.
+                if (img.PixelWidth > 0 && img.PixelHeight > 0)
+                {
+                    var (estW, estH) = ResolveDisplaySize(
+                        placement,
+                        new PixelSize(img.PixelWidth, img.PixelHeight),
+                        cellW,
+                        cellH,
+                        viewportRect.Width,
+                        viewportRect.Height);
+                    if (estW <= 0 || estH <= 0) continue;
+                    var estY = originY + ((placement.AnchorRow - topRow) * cellH);
+                    var estX = originX + (placement.AnchorCol * cellW);
+                    if (estY + estH <= viewportRect.Top || estY >= viewportRect.Bottom
+                        || estX + estW <= viewportRect.Left || estX >= viewportRect.Right)
+                    {
+                        continue;
+                    }
+                }
+
                 var bitmap = GetOrCreateBitmap(img);
                 if (bitmap is null) continue;
 

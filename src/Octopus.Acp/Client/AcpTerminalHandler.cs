@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -277,7 +278,9 @@ public sealed class AcpTerminalHandler : IAcpTerminalHandler
         private readonly System.Diagnostics.Process _process;
         private readonly int _outputByteLimit;
         private readonly object _gate = new();
-        private readonly List<byte> _buffer = new(4096);
+        private byte[] _ring = [];
+        private int _head;
+        private int _count;
         private readonly TaskCompletionSource<AcpTerminalExitStatus> _exitTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Task _monitorTask;
         private bool _truncated;
@@ -303,8 +306,30 @@ public sealed class AcpTerminalHandler : IAcpTerminalHandler
         {
             lock (_gate)
             {
-                var span = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_buffer);
-                var text = span.IsEmpty ? "" : Encoding.UTF8.GetString(span);
+                if (_count == 0)
+                {
+                    return new AcpTerminalOutputResult("", _truncated, _exitStatus);
+                }
+                string text;
+                var firstLen = Math.Min(_count, _ring.Length - _head);
+                if (firstLen == _count)
+                {
+                    text = Encoding.UTF8.GetString(_ring, _head, _count);
+                }
+                else
+                {
+                    var rented = ArrayPool<byte>.Shared.Rent(_count);
+                    try
+                    {
+                        Buffer.BlockCopy(_ring, _head, rented, 0, firstLen);
+                        Buffer.BlockCopy(_ring, 0, rented, firstLen, _count - firstLen);
+                        text = Encoding.UTF8.GetString(rented, 0, _count);
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(rented);
+                    }
+                }
                 return new AcpTerminalOutputResult(text, _truncated, _exitStatus);
             }
         }
@@ -383,29 +408,71 @@ public sealed class AcpTerminalHandler : IAcpTerminalHandler
             {
                 if (data.Length >= _outputByteLimit)
                 {
-                    _buffer.Clear();
                     var start = data.Length - _outputByteLimit;
                     // Advance past any UTF-8 continuation bytes so truncation preserves valid characters.
                     while (start < data.Length && (data[start] & 0xC0) == 0x80) start++;
-                    for (var i = start; i < data.Length; i++) _buffer.Add(data[i]);
+                    var keep = data[start..];
+                    EnsureCapacityLocked(keep.Length);
+                    keep.CopyTo(_ring);
+                    _head = 0;
+                    _count = keep.Length;
                     _truncated = true;
                     return;
                 }
 
-                var overflow = (_buffer.Count + data.Length) - _outputByteLimit;
+                var targetCount = Math.Min(_outputByteLimit, _count + data.Length);
+                EnsureCapacityLocked(targetCount);
+
+                var overflow = (_count + data.Length) - _outputByteLimit;
                 if (overflow > 0)
                 {
-                    var removeCount = Math.Min(overflow, _buffer.Count);
-                    while (removeCount < _buffer.Count && (_buffer[removeCount] & 0xC0) == 0x80)
+                    var removeCount = Math.Min(overflow, _count);
+                    _head = (_head + removeCount) % _ring.Length;
+                    _count -= removeCount;
+                    // Advance past any UTF-8 continuation bytes at the new head.
+                    while (_count > 0 && (_ring[_head] & 0xC0) == 0x80)
                     {
-                        removeCount++;
+                        _head++;
+                        if (_head == _ring.Length) _head = 0;
+                        _count--;
                     }
-                    _buffer.RemoveRange(0, removeCount);
                     _truncated = true;
                 }
 
-                for (var i = 0; i < data.Length; i++) _buffer.Add(data[i]);
+                var tail = (_head + _count) % _ring.Length;
+                var firstChunk = Math.Min(data.Length, _ring.Length - tail);
+                data[..firstChunk].CopyTo(_ring.AsSpan(tail, firstChunk));
+                if (firstChunk < data.Length)
+                {
+                    data[firstChunk..].CopyTo(_ring.AsSpan(0, data.Length - firstChunk));
+                }
+                _count += data.Length;
             }
+        }
+
+        private void EnsureCapacityLocked(int required)
+        {
+            if (_ring.Length >= required) return;
+            var newLen = _ring.Length == 0 ? 4096 : _ring.Length;
+            while (newLen < required)
+            {
+                newLen = Math.Min(_outputByteLimit, newLen * 2);
+                if (newLen == _outputByteLimit) break;
+            }
+            if (newLen < required) newLen = required;
+
+            var next = new byte[newLen];
+            if (_count > 0)
+            {
+                var firstLen = Math.Min(_count, _ring.Length - _head);
+                Buffer.BlockCopy(_ring, _head, next, 0, firstLen);
+                if (firstLen < _count)
+                {
+                    Buffer.BlockCopy(_ring, 0, next, firstLen, _count - firstLen);
+                }
+            }
+            _ring = next;
+            _head = 0;
         }
     }
 }

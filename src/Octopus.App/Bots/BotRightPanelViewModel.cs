@@ -448,7 +448,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         Search.OpenRequested += (_, path) => OpenBotFile(path);
 
         _bots.Changed += OnBotsChanged;
-        _activity?.Changed += (_, _) => UiContext.Run(RefreshStatusAndChats);
+        _activity?.Changed += OnActivityChanged;
         _providers?.Changed += OnProvidersChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
@@ -456,8 +456,14 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         Refresh();
     }
 
+    private void OnActivityChanged(object? sender, string itemId) => UiContext.Run(() =>
+    {
+        if (!_disposed) RefreshStatusAndChats();
+    });
+
     private void OnBotsChanged(object? sender, BotChangedEventArgs e) => UiContext.Run(() =>
     {
+        if (_disposed) return;
         var current = _bots.CurrentBot;
         var sameBot = HasBot && current is not null && string.Equals(BotId, current.Id, StringComparison.Ordinal);
         if (sameBot && e.Bot is not null && !string.Equals(e.Bot.Id, current!.Id, StringComparison.Ordinal)
@@ -515,6 +521,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     {
         _disposed = true;
         _bots.Changed -= OnBotsChanged;
+        _activity?.Changed -= OnActivityChanged;
         _providers?.Changed -= OnProvidersChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         CancelModelDiscovery();

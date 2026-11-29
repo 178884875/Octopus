@@ -1360,13 +1360,33 @@ internal sealed class CollabLedger : IDisposable
         return matchingTasks.Count > 0 && matchingTasks.All(t => seen.GetValueOrDefault(t.TaskId) >= t.Seq);
     }
 
-    public List<EventWaiter> SignalWaiters()
+    public List<EventWaiter> SignalWaiters(string? threadId = null, IReadOnlyCollection<string>? taskIds = null)
     {
+        var hasFilter = !string.IsNullOrEmpty(threadId) || (taskIds is { Count: > 0 });
         List<EventWaiter> copy;
         lock (Gate)
         {
             if (Waiters.Count == 0) return [];
-            copy = [.. Waiters];
+            if (!hasFilter)
+            {
+                copy = [.. Waiters];
+            }
+            else
+            {
+                copy = [];
+                var resolvedThreadId = threadId ?? "";
+                var resolvedTasks = taskIds ?? [];
+                for (var i = 0; i < Waiters.Count; i++)
+                {
+                    var w = Waiters[i];
+                    if (w.IsCancelled) continue;
+                    if (w.Matches(resolvedThreadId, resolvedTasks))
+                    {
+                        copy.Add(w);
+                    }
+                }
+                if (copy.Count == 0) return [];
+            }
         }
         List<EventWaiter> signaled = [];
         foreach (var w in copy)
@@ -1405,7 +1425,7 @@ internal sealed class CollabLedger : IDisposable
         if (_store is null) return;
         lock (_persistGate)
         {
-            string json;
+            CollabLedgerDocument doc;
             long snapshotVersion;
             lock (Gate)
             {
@@ -1418,9 +1438,12 @@ internal sealed class CollabLedger : IDisposable
                     return;
                 }
                 snapshotVersion = _dirtyVersion;
-                json = JsonSerializer.Serialize(ToDocument(), Json.CollabLedgerDocument);
+                PruneInMemoryIfOversizedLocked();
+                doc = ToDocument();
             }
 
+            // Serialize outside Gate so concurrent collab operations never stall behind multi-megabyte JSON formatting.
+            var json = JsonSerializer.Serialize(doc, Json.CollabLedgerDocument);
             var saved = _store.Save(json);
 
             lock (Gate)
@@ -1496,6 +1519,42 @@ internal sealed class CollabLedger : IDisposable
             FromDocument(doc);
         }
         SchedulePersist();
+    }
+
+    private const int MaxInMemoryTasks = MaxPersistedTasks * 2;
+    private const int MaxInMemoryThreads = MaxPersistedThreads * 2;
+
+    /// <summary>
+    /// Bounds long-running in-memory ledger growth by evicting the oldest finished tasks and inactive threads
+    /// once counts exceed 2x the persistence cap, while keeping all active or pending records intact.
+    /// </summary>
+    private void PruneInMemoryIfOversizedLocked()
+    {
+        if (Tasks.Count > MaxInMemoryTasks)
+        {
+            var finished = Tasks.Values
+                .Where(t => t.IsFinished)
+                .OrderBy(t => t.CompletedAt ?? t.CreatedAt)
+                .ToList();
+            var toRemove = Math.Min(finished.Count, Tasks.Count - MaxPersistedTasks);
+            for (var i = 0; i < toRemove; i++)
+            {
+                RemoveTask(finished[i].TaskId);
+            }
+        }
+
+        if (Threads.Count > MaxInMemoryThreads)
+        {
+            var inactive = Threads.Values
+                .Where(th => th.Status != CollabThreadStatus.Active)
+                .OrderBy(th => th.UpdatedAt)
+                .ToList();
+            var toRemove = Math.Min(inactive.Count, Threads.Count - MaxPersistedThreads);
+            for (var i = 0; i < toRemove; i++)
+            {
+                RemoveThread(inactive[i].ThreadId);
+            }
+        }
     }
 
     private CollabLedgerDocument ToDocument()

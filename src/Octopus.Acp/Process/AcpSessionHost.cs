@@ -70,7 +70,7 @@ public interface IAcpSessionFactory
 
 public sealed class AcpSessionCallbacks
 {
-    public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.ProtocolVersion;
+    public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.DefaultPreferredProtocolVersion;
     public bool EnableFormElicitation { get; init; } = true;
     public bool EnableUrlElicitation { get; init; } = true;
     public bool EnableClientFileSystem { get; init; }

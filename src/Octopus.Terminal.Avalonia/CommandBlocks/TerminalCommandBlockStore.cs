@@ -52,6 +52,7 @@ public sealed class TerminalCommandBlockStore
 
     private readonly Lock _gate = new();
     private readonly List<TerminalCommandBlock> _blocks = [];
+    private IReadOnlyList<TerminalCommandBlock>? _cachedSnapshot;
     private long _nextId = 1;
     private string? _pendingCommandLine;
 
@@ -59,11 +60,28 @@ public sealed class TerminalCommandBlockStore
 
     public bool HasBlocks { get { lock (_gate) return _blocks.Count > 0; } }
 
+    public bool HasRunningBlock { get { lock (_gate) return _blocks.Count > 0 && _blocks[^1].State == CommandState.Running; } }
+
     public IReadOnlyList<TerminalCommandBlock> SnapshotAll()
     {
         lock (_gate)
         {
-            return _blocks.Select(b => b.Snapshot()).ToList();
+            if (_cachedSnapshot is { } cached)
+            {
+                return cached;
+            }
+            if (_blocks.Count == 0)
+            {
+                _cachedSnapshot = [];
+                return _cachedSnapshot;
+            }
+            var arr = new TerminalCommandBlock[_blocks.Count];
+            for (var i = 0; i < _blocks.Count; i++)
+            {
+                arr[i] = _blocks[i].Snapshot();
+            }
+            _cachedSnapshot = arr;
+            return arr;
         }
     }
 
@@ -103,6 +121,7 @@ public sealed class TerminalCommandBlockStore
             if (block is not null && block.OutputStartRow is not null)
             {
                 block.IsCollapsed = !block.IsCollapsed;
+                _cachedSnapshot = null;
                 changed = true;
             }
         }
@@ -233,6 +252,7 @@ public sealed class TerminalCommandBlockStore
                     break;
                 }
             }
+            _cachedSnapshot = null;
         }
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -253,6 +273,7 @@ public sealed class TerminalCommandBlockStore
                     if (_blocks.Count > 0 && _blocks[^1].State is CommandState.Prompt or CommandState.Input or CommandState.Running)
                     {
                         _blocks[^1].CommandLine = cmd;
+                        _cachedSnapshot = null;
                     }
                 }
             }
@@ -298,7 +319,11 @@ public sealed class TerminalCommandBlockStore
                         lock (_gate)
                         {
                             _pendingCommandLine = cmd;
-                            if (_blocks.Count > 0) _blocks[^1].CommandLine = cmd;
+                            if (_blocks.Count > 0)
+                            {
+                                _blocks[^1].CommandLine = cmd;
+                                _cachedSnapshot = null;
+                            }
                         }
                     }
                 }
@@ -314,6 +339,7 @@ public sealed class TerminalCommandBlockStore
             if (_blocks.Count > 0 && _blocks[^1].State == CommandState.Running && currentAbsoluteRow > _blocks[^1].EndRow)
             {
                 _blocks[^1].EndRow = currentAbsoluteRow;
+                _cachedSnapshot = null;
             }
         }
     }
@@ -323,6 +349,7 @@ public sealed class TerminalCommandBlockStore
         lock (_gate)
         {
             _blocks.Clear();
+            _cachedSnapshot = null;
             _pendingCommandLine = null;
         }
         Changed?.Invoke(this, EventArgs.Empty);

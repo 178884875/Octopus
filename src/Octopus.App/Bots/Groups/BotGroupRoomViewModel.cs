@@ -628,6 +628,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     private volatile string? _activeThreadId;
     private int _loadedLimit = PageStep;
     private long _lastMessageSequence;
+    private int _lastGroupRevision = -1;
+    private int _lastThreadCount = -1;
 
     public BotGroupRoomViewModel(
         IBotGroupService groups,
@@ -840,6 +842,21 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
                 RebuildApprovals(_groups.GetPendingApprovals(group.Id, _activeThreadId));
                 return;
             }
+            else if (e.Kind == BotGroupChangeKind.Messages && group is not null)
+            {
+                // Messages-only update in the currently visible room: skip rebuilding header avatars,
+                // tabs, composer pickers, permission picker, and approvals.
+                RefreshMessagesOnly(group, _activeThreadId, scrollToBottomIfNew: true);
+                return;
+            }
+            else if (e.Kind == BotGroupChangeKind.Groups
+                && group is not null
+                && group.Revision == _lastGroupRevision
+                && group.Threads.Count == _lastThreadCount)
+            {
+                // Groups event only updated Latest/IsUnread (sidebar preview); room chrome and messages are already current.
+                return;
+            }
 
             Refresh(scrollToBottomIfNew: switchedRoom || e.Kind == BotGroupChangeKind.Messages);
         });
@@ -949,6 +966,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
             HasGroup = false;
             _activeGroupId = null;
             _activeThreadId = null;
+            _lastGroupRevision = -1;
+            _lastThreadCount = -1;
             GroupName = "";
             MemberCountText = "";
             GroupAvatars.Clear();
@@ -981,6 +1000,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         }
         _activeGroupId = group.Id;
         _activeThreadId = threadId;
+        _lastGroupRevision = group.Revision;
+        _lastThreadCount = group.Threads.Count;
 
         HasGroup = true;
         GroupName = group.Name;
@@ -1027,31 +1048,79 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         }
     }
 
+    private void RefreshMessagesOnly(BotGroupDefinition group, string? threadId, bool scrollToBottomIfNew)
+    {
+        var page = _groups.ReadRoom(group.Id, threadId, beforeSequence: null, limit: _loadedLimit);
+        HasEarlier = page.HasEarlier;
+
+        var roomMembers = group.GetRoomMembers(threadId);
+        var memberNames = new List<string>(roomMembers.Count);
+        for (var i = 0; i < roomMembers.Count; i++)
+        {
+            var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, roomMembers[i].BotId, StringComparison.Ordinal));
+            if (!string.IsNullOrWhiteSpace(bot?.Name))
+            {
+                memberNames.Add(bot!.Name);
+            }
+        }
+
+        var (anyActiveTurn, maxSeq) = SyncMessages(page.Messages, memberNames, forceRebuild: false);
+
+        IsTranscriptEmpty = Messages.Count == 0;
+        IsWorking = anyActiveTurn || _groups.IsGroupWorking(group.Id);
+        RebuildImpactedFiles(group.Id, threadId);
+
+        var hasNewMessage = maxSeq > _lastMessageSequence;
+        _lastMessageSequence = maxSeq;
+        if (scrollToBottomIfNew && hasNewMessage)
+        {
+            ScrollToBottomRequested?.Invoke(this, false);
+        }
+    }
+
     private (bool AnyActiveTurn, long MaxSeq) SyncMessages(
         IReadOnlyList<BotGroupMessage> incoming,
         IReadOnlyList<string> memberNames,
         bool forceRebuild)
     {
-        var canDiffInPlace = !forceRebuild
-            && Messages.Count > 0
-            && Messages.Count <= incoming.Count;
-
-        if (canDiffInPlace)
+        // Support both append-only growth (offset == 0) and sliding-window eviction past _loadedLimit
+        // (offset > 0 when older messages slide off the front of the page) without clearing Messages.
+        var alignOffset = -1;
+        if (!forceRebuild && Messages.Count > 0 && incoming.Count > 0)
         {
-            for (var i = 0; i < Messages.Count; i++)
+            var firstIncomingId = incoming[0].Id;
+            for (var start = 0; start < Messages.Count; start++)
             {
-                if (!string.Equals(Messages[i].MessageId, incoming[i].Id, StringComparison.Ordinal))
+                if (!string.Equals(Messages[start].MessageId, firstIncomingId, StringComparison.Ordinal))
                 {
-                    canDiffInPlace = false;
+                    continue;
+                }
+                var remaining = Messages.Count - start;
+                if (remaining > incoming.Count)
+                {
                     break;
                 }
+                var allMatch = true;
+                for (var k = 1; k < remaining; k++)
+                {
+                    if (!string.Equals(Messages[start + k].MessageId, incoming[k].Id, StringComparison.Ordinal))
+                    {
+                        allMatch = false;
+                        break;
+                    }
+                }
+                if (allMatch)
+                {
+                    alignOffset = start;
+                }
+                break;
             }
         }
 
         var anyActiveTurn = false;
         long maxSeq = 0;
 
-        if (!canDiffInPlace)
+        if (alignOffset < 0)
         {
             _turnsByOp.Clear();
             Messages.Clear();
@@ -1062,6 +1131,16 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
                 Messages.Add(msgVm);
             }
             return (anyActiveTurn, maxSeq);
+        }
+
+        for (var r = 0; r < alignOffset; r++)
+        {
+            var evicted = Messages[0];
+            foreach (var turnVm in evicted.Turns)
+            {
+                _turnsByOp.Remove(turnVm.OperationId);
+            }
+            Messages.RemoveAt(0);
         }
 
         for (var i = 0; i < incoming.Count; i++)

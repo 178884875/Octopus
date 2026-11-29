@@ -1437,4 +1437,157 @@ public class AcpRuntimeAndPermissionTests
             try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public async Task Initialize_defaults_to_v2_and_negotiates_down_when_v1_agent_replies_v1()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        Assert.Equal(2, new AcpSessionRuntimeOptions().PreferredProtocolVersion);
+        Assert.Equal(2, new AcpSessionCallbacks().PreferredProtocolVersion);
+
+        await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient);
+        var observedVersions = new List<int>();
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            var initLine = await reader.ReadLineAsync(ct);
+            using var initDoc = JsonDocument.Parse(initLine!);
+            observedVersions.Add(initDoc.RootElement.GetProperty("params").GetProperty("protocolVersion").GetInt32());
+            var id = initDoc.RootElement.GetProperty("id").GetInt32();
+
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentInfo"] = new JsonObject { ["name"] = "v1-agent", ["version"] = "1.0.0" },
+                },
+            }.ToJsonString());
+        }, ct);
+
+        var init = await runtime.InitializeAsync(ct);
+        await serverTask;
+
+        Assert.Equal([2], observedVersions);
+        Assert.Equal(1, init.ProtocolVersion);
+        Assert.Equal("v1-agent", init.AgentInfo?.Name);
+    }
+
+    [Fact]
+    public async Task Initialize_defaults_to_v2_and_automatically_retries_v1_when_strict_agent_rejects_v2()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient);
+        var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent diag) diagnostics.Enqueue(diag.Message);
+        };
+
+        var observedVersions = new List<int>();
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            // First attempt: v2 rejected by a strict legacy v1 agent.
+            var firstLine = await reader.ReadLineAsync(ct);
+            using (var firstDoc = JsonDocument.Parse(firstLine!))
+            {
+                observedVersions.Add(firstDoc.RootElement.GetProperty("params").GetProperty("protocolVersion").GetInt32());
+                var id = firstDoc.RootElement.GetProperty("id").GetInt32();
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = id,
+                    ["error"] = new JsonObject
+                    {
+                        ["code"] = -32602,
+                        ["message"] = "Unsupported protocolVersion: 2",
+                    },
+                }.ToJsonString());
+            }
+
+            // Second attempt: automatic fallback to v1 succeeds.
+            var secondLine = await reader.ReadLineAsync(ct);
+            using (var secondDoc = JsonDocument.Parse(secondLine!))
+            {
+                observedVersions.Add(secondDoc.RootElement.GetProperty("params").GetProperty("protocolVersion").GetInt32());
+                var id = secondDoc.RootElement.GetProperty("id").GetInt32();
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = id,
+                    ["result"] = new JsonObject
+                    {
+                        ["protocolVersion"] = 1,
+                        ["agentInfo"] = new JsonObject { ["name"] = "strict-v1-agent", ["version"] = "1.0.0" },
+                    },
+                }.ToJsonString());
+            }
+        }, ct);
+
+        var init = await runtime.InitializeAsync(ct);
+        await serverTask;
+
+        Assert.Equal([2, 1], observedVersions);
+        Assert.Equal(1, init.ProtocolVersion);
+        Assert.Equal("strict-v1-agent", init.AgentInfo?.Name);
+        Assert.Contains(diagnostics, m => m.Contains("protocolVersion=2", StringComparison.Ordinal) && m.Contains("protocolVersion=1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Initialize_does_not_retry_v1_on_authentication_error()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient);
+        var observedAttempts = 0;
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            var line = await reader.ReadLineAsync(ct);
+            observedAttempts++;
+            using var doc = JsonDocument.Parse(line!);
+            var id = doc.RootElement.GetProperty("id").GetInt32();
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["error"] = new JsonObject
+                {
+                    ["code"] = -32000,
+                    ["message"] = "Authentication required",
+                },
+            }.ToJsonString());
+        }, ct);
+
+        var ex = await Assert.ThrowsAsync<AcpAuthRequiredException>(() => runtime.InitializeAsync(ct));
+        await serverTask;
+
+        Assert.Equal(-32000, ex.Code);
+        Assert.Equal(1, observedAttempts);
+    }
 }

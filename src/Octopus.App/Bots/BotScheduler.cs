@@ -71,6 +71,20 @@ public sealed class BotScheduler : IDisposable
             var now = _time.GetUtcNow();
             foreach (var bot in _bots.Bots.ToList())
             {
+                // Fast read-only pre-check: avoid calling MutateSchedules (and JsonBotStore.Update + Normalize) when nothing needs action.
+                var needsMutation = false;
+                for (var i = 0; i < bot.Schedules.Count; i++)
+                {
+                    var s = bot.Schedules[i];
+                    if (!s.Enabled) continue;
+                    if (s.NextRunAt is null || (s.NextRunAt <= now && !bot.IsPaused))
+                    {
+                        needsMutation = true;
+                        break;
+                    }
+                }
+                if (!needsMutation) continue;
+
                 var due = new List<BotSchedule>();
                 _bots.MutateSchedules(bot.Id, list =>
                 {

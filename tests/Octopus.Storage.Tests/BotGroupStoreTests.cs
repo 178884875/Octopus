@@ -25,7 +25,7 @@ public sealed class BotGroupStoreTests : IDisposable
     [Fact]
     public void PersistsIndexAndRoomAtomically_AndReloadsCleanly()
     {
-        var store = new JsonBotGroupStore(Paths());
+        using var store = new JsonBotGroupStore(Paths());
         var now = new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero);
 
         store.Update(d =>
@@ -113,13 +113,15 @@ public sealed class BotGroupStoreTests : IDisposable
             });
         });
 
+        store.Flush();
+
         Assert.Null(store.LastError);
         var indexPath = Path.Combine(_dir, "bot-groups.json");
         var roomPath = Path.Combine(_dir, "bot-groups", "grp-alpha.json");
         Assert.True(File.Exists(indexPath));
         Assert.True(File.Exists(roomPath));
 
-        var reloaded = new JsonBotGroupStore(Paths());
+        using var reloaded = new JsonBotGroupStore(Paths());
         reloaded.Load();
 
         var group = Assert.Single(reloaded.Current.Groups);
@@ -316,11 +318,12 @@ public sealed class BotGroupStoreTests : IDisposable
     [Fact]
     public void DeleteRoom_RemovesRoomFileFromDiskAndClearsCache()
     {
-        var store = new JsonBotGroupStore(Paths());
+        using var store = new JsonBotGroupStore(Paths());
         store.UpdateRoom("grp-del", room =>
         {
             room.Messages.Add(new BotGroupMessage { Id = "m1", Sequence = 1, Text = "hello" });
         });
+        store.Flush();
 
         var roomPath = Path.Combine(_dir, "bot-groups", "grp-del.json");
         Assert.True(File.Exists(roomPath));

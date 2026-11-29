@@ -319,6 +319,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
     internal const int MaxOutputChars = 32 * 1024;
     private const int OutputHeadChars = 4 * 1024;
     private const int MaxDiffLines = 120;
+    private const int MaxRetainedRawDiffChars = 16 * 1024;
 
     private readonly Action<string>? _openFile;
     private readonly Action<string>? _openDiff;
@@ -334,6 +335,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
     // Compact diff backing store: DiffLines is populated lazily ONLY when IsExpanded == true to save memory.
     private bool _hasDiff;
     private List<AcpToolDiff>? _rawDiffs;
+    private (int Count, ulong Hash)? _rawDiffFingerprint;
     private List<string>? _remoteDiffLines;
     private bool _diffLinesMaterialized;
 
@@ -652,25 +654,48 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
                 }
             }
 
-            if (!DiffListsEqual(_rawDiffs, update.Diffs))
+            var incomingFingerprint = ComputeDiffFingerprint(update.Diffs, out var totalRawDiffChars);
+            var sameDiffs = _rawDiffs is not null
+                ? DiffListsEqual(_rawDiffs, update.Diffs)
+                : (_rawDiffFingerprint.HasValue && _rawDiffFingerprint.Value == incomingFingerprint);
+
+            if (!sameDiffs)
             {
-                _rawDiffs = [.. update.Diffs];
-                _remoteDiffLines = null;
+                _rawDiffFingerprint = incomingFingerprint;
                 _diffLinesMaterialized = false;
 
                 int added;
                 int removed;
                 bool hasAny;
-                if (IsExpanded)
+                if (totalRawDiffChars > MaxRetainedRawDiffChars)
                 {
-                    var nextDiffLines = BuildDiffViewModels(_rawDiffs, MaxDiffLines, out added, out removed);
-                    hasAny = nextDiffLines.Count > 0;
-                    ReconcileCollection(DiffLines, nextDiffLines);
-                    _diffLinesMaterialized = true;
+                    // Avoid pinning multi-hundred-KB OldText/NewText payloads forever in _rawDiffs:
+                    // materialize only the bounded <= MaxDiffLines preview lines and release the raw strings.
+                    var built = BuildDiffViewModels(update.Diffs, MaxDiffLines, out added, out removed);
+                    hasAny = built.Count > 0 || added > 0 || removed > 0;
+                    _rawDiffs = null;
+                    _remoteDiffLines = built.Count > 0 ? BuildCompactDiffStrings(built) : null;
+                    if (IsExpanded)
+                    {
+                        ReconcileCollection(DiffLines, built);
+                        _diffLinesMaterialized = true;
+                    }
                 }
                 else
                 {
-                    ComputeDiffStats(_rawDiffs, out added, out removed, out hasAny);
+                    _rawDiffs = [.. update.Diffs];
+                    _remoteDiffLines = null;
+                    if (IsExpanded)
+                    {
+                        var nextDiffLines = BuildDiffViewModels(_rawDiffs, MaxDiffLines, out added, out removed);
+                        hasAny = nextDiffLines.Count > 0;
+                        ReconcileCollection(DiffLines, nextDiffLines);
+                        _diffLinesMaterialized = true;
+                    }
+                    else
+                    {
+                        ComputeDiffStats(_rawDiffs, out added, out removed, out hasAny);
+                    }
                 }
 
                 if (_hasDiff != hasAny || AddedLines != added || RemovedLines != removed)
@@ -799,6 +824,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         if (remoteDiffChanged)
         {
             _rawDiffs = null;
+            _rawDiffFingerprint = null;
             _remoteDiffLines = incomingDiff is not null ? [.. incomingDiff] : null;
             _hasDiff = _remoteDiffLines is { Count: > 0 };
             _diffLinesMaterialized = false;
@@ -958,6 +984,47 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
             lines.Add($"{prop.Name}: {val}");
         }
         return lines.Count > 0 ? string.Join("\n", lines) : null;
+    }
+
+    private static (int Count, ulong Hash) ComputeDiffFingerprint(IReadOnlyList<AcpToolDiff> diffs, out int totalChars)
+    {
+        const ulong offsetBasis = 14695981039346656037UL;
+        const ulong prime = 1099511628211UL;
+        var hash = offsetBasis;
+        totalChars = 0;
+        for (var i = 0; i < diffs.Count; i++)
+        {
+            var d = diffs[i];
+            HashString(ref hash, d.Path);
+            HashString(ref hash, d.OldText);
+            HashString(ref hash, d.NewText);
+            totalChars += (d.OldText?.Length ?? 0) + (d.NewText?.Length ?? 0);
+        }
+        return (diffs.Count, hash);
+
+        static void HashString(ref ulong h, string? s)
+        {
+            h ^= 0xFFUL;
+            h *= prime;
+            if (string.IsNullOrEmpty(s)) return;
+            h ^= (uint)s.Length;
+            h *= prime;
+            for (var i = 0; i < s.Length; i++)
+            {
+                h ^= s[i];
+                h *= prime;
+            }
+        }
+    }
+
+    private static List<string> BuildCompactDiffStrings(List<DiffLineViewModel> lines)
+    {
+        var result = new List<string>(lines.Count);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            result.Add(lines[i].Prefix + lines[i].Text);
+        }
+        return result;
     }
 
     private static bool DiffListsEqual(List<AcpToolDiff>? existing, IReadOnlyList<AcpToolDiff> incoming)
@@ -2051,6 +2118,7 @@ public sealed class WorkTickerViewModel : IWorkTickerSource
 /// </summary>
 public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposable
 {
+    private readonly bool _staticOnly;
     private StringBuilder? _liveBuffer;
     private MarkdownStream? _stream;
     private string? _staticText;
@@ -2059,6 +2127,7 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
     public MarkdownBlockViewModel(string initialText, string? messageId = null, bool sealedInitial = false)
     {
         MessageId = messageId;
+        _staticOnly = sealedInitial;
         if (!sealedInitial)
         {
             _liveBuffer = new StringBuilder(Math.Max(256, initialText.Length));
@@ -2082,7 +2151,7 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
     public MarkdownStream? Stream => _stream;
 
     /// <summary>Static Markdown text used when no <see cref="Stream"/> is attached (replayed or sealed blocks).</summary>
-    public string? StaticText => _staticText;
+    public string? StaticText => _staticText ?? (_staticOnly ? _liveBuffer?.ToString() : null);
 
     public bool HasLiveText => CharLength > 0;
 
@@ -2113,12 +2182,12 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
         {
             var existing = _staticText ?? "";
             _liveBuffer = new StringBuilder(existing, Math.Max(256, existing.Length + delta.Length));
-            if (_stream is null)
+            _staticText = null;
+            if (!_staticOnly && _stream is null)
             {
                 _stream = AgentMarkdownLinks.Services.CreateStream();
                 _stream.ShowCaret = false;
                 if (existing.Length > 0) _stream.Push(existing);
-                _staticText = null;
                 OnPropertyChanged(nameof(Stream));
                 OnPropertyChanged(nameof(StaticText));
             }
@@ -2128,6 +2197,7 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
         _stream?.Push(delta);
 
         if (!hadContent && HasLiveText) OnPropertyChanged(nameof(HasLiveText));
+        if (_staticOnly) OnPropertyChanged(nameof(StaticText));
         OnPropertyChanged(nameof(Text));
     }
 

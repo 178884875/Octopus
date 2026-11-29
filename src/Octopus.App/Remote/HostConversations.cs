@@ -931,45 +931,84 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
 
     // ---- the timeline as entries ----
 
-    private static (int ByteLength, ulong Hash) Fingerprint(AcpEntryMessage entry)
+    [ThreadStatic]
+    private static Fnv1aHashingWriter? s_hashingWriter;
+
+    private static (int ByteLength, ulong Hash) Fingerprint<T>(T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo)
     {
-        var utf8 = JsonSerializer.SerializeToUtf8Bytes(entry, RemoteJsonContext.Default.AcpEntryMessage);
-        return (utf8.Length, HashFnv1a64(utf8));
-    }
-
-    private static (int ByteLength, ulong Hash) Fingerprint(AcpComposerMessage composer)
-    {
-        var utf8 = JsonSerializer.SerializeToUtf8Bytes(composer, RemoteJsonContext.Default.AcpComposerMessage);
-        return (utf8.Length, HashFnv1a64(utf8));
-    }
-
-    private static (int ByteLength, ulong Hash) Fingerprint(List<AcpWorkflowTaskMessage> tasks)
-    {
-        var utf8 = JsonSerializer.SerializeToUtf8Bytes(tasks, RemoteJsonContext.Default.ListAcpWorkflowTaskMessage);
-        return (utf8.Length, HashFnv1a64(utf8));
-    }
-
-    private static (int ByteLength, ulong Hash) Fingerprint(List<AcpQueuedPromptMessage> queuedPrompts)
-    {
-        var utf8 = JsonSerializer.SerializeToUtf8Bytes(queuedPrompts, RemoteJsonContext.Default.ListAcpQueuedPromptMessage);
-        return (utf8.Length, HashFnv1a64(utf8));
-    }
-
-    private static int SerializeLength(AcpEntryMessage entry) => JsonSerializer.SerializeToUtf8Bytes(entry, RemoteJsonContext.Default.AcpEntryMessage).Length;
-
-    private static int Serialize(AcpUpdateMessage update) => JsonSerializer.SerializeToUtf8Bytes(update, RemoteJsonContext.Default.AcpUpdateMessage).Length;
-
-    private static ulong HashFnv1a64(ReadOnlySpan<byte> data)
-    {
-        const ulong offsetBasis = 14695981039346656037UL;
-        const ulong prime = 1099511628211UL;
-        var hash = offsetBasis;
-        for (var i = 0; i < data.Length; i++)
+        var sink = s_hashingWriter ??= new Fnv1aHashingWriter();
+        sink.Reset();
+        using (var writer = new Utf8JsonWriter(sink))
         {
-            hash ^= data[i];
-            hash *= prime;
+            JsonSerializer.Serialize(writer, value, typeInfo);
         }
-        return hash;
+        return (sink.ByteLength, sink.Hash);
+    }
+
+    private static (int ByteLength, ulong Hash) Fingerprint(AcpEntryMessage entry) =>
+        Fingerprint(entry, RemoteJsonContext.Default.AcpEntryMessage);
+
+    private static (int ByteLength, ulong Hash) Fingerprint(AcpComposerMessage composer) =>
+        Fingerprint(composer, RemoteJsonContext.Default.AcpComposerMessage);
+
+    private static (int ByteLength, ulong Hash) Fingerprint(List<AcpWorkflowTaskMessage> tasks) =>
+        Fingerprint(tasks, RemoteJsonContext.Default.ListAcpWorkflowTaskMessage);
+
+    private static (int ByteLength, ulong Hash) Fingerprint(List<AcpQueuedPromptMessage> queuedPrompts) =>
+        Fingerprint(queuedPrompts, RemoteJsonContext.Default.ListAcpQueuedPromptMessage);
+
+    private static int SerializeLength(AcpEntryMessage entry) =>
+        Fingerprint(entry, RemoteJsonContext.Default.AcpEntryMessage).ByteLength;
+
+    private static int Serialize(AcpUpdateMessage update) =>
+        Fingerprint(update, RemoteJsonContext.Default.AcpUpdateMessage).ByteLength;
+
+    /// <summary>Zero-allocation streaming FNV-1a + UTF-8 byte-length sink for <see cref="Utf8JsonWriter"/>.</summary>
+    private sealed class Fnv1aHashingWriter : System.Buffers.IBufferWriter<byte>
+    {
+        private const ulong OffsetBasis = 14695981039346656037UL;
+        private const ulong Prime = 1099511628211UL;
+        private byte[] _buffer = new byte[4096];
+
+        public int ByteLength { get; private set; }
+        public ulong Hash { get; private set; } = OffsetBasis;
+
+        public void Reset()
+        {
+            ByteLength = 0;
+            Hash = OffsetBasis;
+        }
+
+        public void Advance(int count)
+        {
+            var h = Hash;
+            var buf = _buffer;
+            for (var i = 0; i < count; i++)
+            {
+                h ^= buf[i];
+                h *= Prime;
+            }
+            Hash = h;
+            ByteLength += count;
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            if (sizeHint > _buffer.Length)
+            {
+                _buffer = new byte[Math.Max(sizeHint, _buffer.Length * 2)];
+            }
+            return _buffer;
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            if (sizeHint > _buffer.Length)
+            {
+                _buffer = new byte[Math.Max(sizeHint, _buffer.Length * 2)];
+            }
+            return _buffer;
+        }
     }
 
     /// <summary>The entry a timeline item shows as on a device; null for what only this computer's window shows.</summary>

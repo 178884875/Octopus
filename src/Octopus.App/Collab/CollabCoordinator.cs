@@ -2306,7 +2306,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             _deliveryTracker.UntrackDelivery(_sessions.Find(responderItemId), settledDeliveryId);
         }
 
-        _ledger.SignalWaiters();
+        var settledTaskIds = matchingTasks.Count > 0 ? matchingTasks.Select(m => m.TaskId).ToList() : null;
+        _ledger.SignalWaiters(threadId, settledTaskIds);
         RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
 
         var outcome = ReplyDeliveryOutcome.Skipped;

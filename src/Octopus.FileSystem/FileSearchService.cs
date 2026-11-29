@@ -75,7 +75,9 @@ public sealed class FileSearchService : IFileSearchService
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(query)) yield break;
-        var matcher = CompileMatcher(query, options);
+        var useLiteralFastPath = !options.UseRegex && !options.WholeWord;
+        var literalComparison = options.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var matcher = useLiteralFastPath ? null : CompileMatcher(query, options);
         var includeGlobs = ParseGlobs(options.IncludeGlob);
         var excludeGlobs = ParseGlobs(options.ExcludeGlob);
         var truncated = false;
@@ -91,7 +93,10 @@ public sealed class FileSearchService : IFileSearchService
                 {
                     if (entry.IsDirectory) continue;
                     if (!MatchesPathFilters(root, entry.FullPath, includeGlobs, excludeGlobs)) continue;
-                    foreach (var match in SearchFile(entry.FullPath, matcher, out var fileTruncated, cancellationToken))
+                    var fileMatches = useLiteralFastPath
+                        ? SearchFileLiteral(entry.FullPath, query, literalComparison, out var fileTruncated, cancellationToken)
+                        : SearchFile(entry.FullPath, matcher!, out fileTruncated, cancellationToken);
+                    foreach (var match in fileMatches)
                     {
                         if (fileTruncated) truncated = true;
                         channel.Writer.WriteAsync(match, cancellationToken).AsTask().GetAwaiter().GetResult();
@@ -331,6 +336,109 @@ public sealed class FileSearchService : IFileSearchService
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             throw;
         }
+    }
+
+    private static IEnumerable<ContentMatch> SearchFileLiteral(
+        string path,
+        string query,
+        StringComparison comparison,
+        out bool truncated,
+        CancellationToken token)
+    {
+        truncated = false;
+        List<ContentMatch>? matches = null;
+        byte[]? rentedBytes = null;
+        char[]? rentedChars = null;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
+            var fileLen64 = stream.Length;
+            if (fileLen64 == 0 || fileLen64 > MaxFileSize) return [];
+            var fileLen = (int)fileLen64;
+
+            rentedBytes = ArrayPool<byte>.Shared.Rent(fileLen);
+            var totalRead = 0;
+            while (totalRead < fileLen)
+            {
+                var read = stream.Read(rentedBytes, totalRead, fileLen - totalRead);
+                if (read == 0) break;
+                totalRead += read;
+            }
+            if (totalRead == 0) return [];
+
+            var rawSpan = rentedBytes.AsSpan(0, totalRead);
+            var probeLen = Math.Min(totalRead, BinaryProbeSize);
+            if (rawSpan[..probeLen].IndexOf((byte)0) >= 0) return [];
+
+            // Strip UTF-8 BOM if present to match StreamReader behavior.
+            if (rawSpan.Length >= 3 && rawSpan[0] == 0xEF && rawSpan[1] == 0xBB && rawSpan[2] == 0xBF)
+            {
+                rawSpan = rawSpan[3..];
+            }
+
+            var maxChars = Encoding.UTF8.GetMaxCharCount(rawSpan.Length);
+            rentedChars = ArrayPool<char>.Shared.Rent(maxChars);
+            var charCount = Encoding.UTF8.GetChars(rawSpan, rentedChars);
+            var textSpan = rentedChars.AsSpan(0, charCount);
+            var querySpan = query.AsSpan();
+
+            // Fast whole-file reject: ~98% of files do not contain the literal query and exit with 0 string allocations.
+            if (textSpan.IndexOf(querySpan, comparison) < 0)
+            {
+                return [];
+            }
+
+            var pos = 0;
+            var lineNumber = 0;
+            while (pos < textSpan.Length)
+            {
+                lineNumber++;
+                if ((lineNumber & 0xFF) == 0) token.ThrowIfCancellationRequested();
+
+                var remaining = textSpan[pos..];
+                var nl = remaining.IndexOfAny('\n', '\r');
+                ReadOnlySpan<char> lineSpan;
+                if (nl < 0)
+                {
+                    lineSpan = remaining;
+                    pos = textSpan.Length;
+                }
+                else
+                {
+                    lineSpan = remaining[..nl];
+                    pos += nl + 1;
+                    if (remaining[nl] == '\r' && pos < textSpan.Length && textSpan[pos] == '\n')
+                    {
+                        pos++;
+                    }
+                }
+
+                var idx = lineSpan.IndexOf(querySpan, comparison);
+                if (idx < 0) continue;
+
+                var previewSpan = lineSpan.Length > MaxLineLength ? lineSpan[..MaxLineLength] : lineSpan;
+                (matches ??= []).Add(new ContentMatch(path, lineNumber, idx, new string(previewSpan), query.Length));
+                if (matches.Count >= MaxMatchesPerFile)
+                {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Unreadable file: no matches.
+        }
+        finally
+        {
+            if (rentedChars is not null) ArrayPool<char>.Shared.Return(rentedChars);
+            if (rentedBytes is not null) ArrayPool<byte>.Shared.Return(rentedBytes);
+        }
+        return matches is null ? [] : matches;
     }
 
     private static IEnumerable<ContentMatch> SearchFile(string path, Regex matcher, out bool truncated, CancellationToken token)

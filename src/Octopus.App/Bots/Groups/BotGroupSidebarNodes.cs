@@ -40,9 +40,12 @@ public sealed partial class BotGroupRoomRowViewModel : ObservableObject
     public bool IsMainRoom { get; }
     public bool CanDelete => !IsMainRoom && !string.IsNullOrWhiteSpace(ThreadId) && _delete is not null;
     public LucideIconKind Icon { get; }
-    public int PendingApprovalCount { get; }
     public bool HasPendingApproval => PendingApprovalCount > 0;
     public string PendingBadgeText => PendingApprovalCount > 99 ? "99+" : PendingApprovalCount.ToString();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPendingApproval), nameof(PendingBadgeText))]
+    public partial int PendingApprovalCount { get; set; }
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
@@ -78,9 +81,9 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
         Func<BotGroupTreeNodeViewModel, Task> delete)
     {
         GroupId = group.Id;
+        GroupRevision = group.Revision;
         Name = group.Name;
         PreviewText = previewText;
-        HasPreview = !string.IsNullOrWhiteSpace(previewText);
         MemberCountText = AppLangResources.Format(AppLangResourceKind.BotGroupMemberCount, group.Members.Count);
         IsUnread = group.IsUnread;
         IsCurrent = isCurrent;
@@ -103,16 +106,24 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
     }
 
     public string GroupId { get; }
+    public int GroupRevision { get; }
     public string Name { get; }
-    public string PreviewText { get; }
-    public bool HasPreview { get; }
     public string MemberCountText { get; }
-    public bool IsUnread { get; }
     public IReadOnlyList<BotGroupAvatarTile> Avatars { get; }
     public bool HasSingleAvatar { get; }
     public bool HasMultiAvatar { get; }
     public BotGroupAvatarTile? SingleAvatar { get; }
     public ObservableCollection<BotGroupRoomRowViewModel> Rooms { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPreview))]
+    public partial string PreviewText { get; set; } = "";
+
+    public bool HasPreview => !string.IsNullOrWhiteSpace(PreviewText);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowUnreadDot))]
+    public partial bool IsUnread { get; set; }
 
     [ObservableProperty] public partial bool IsCurrent { get; set; }
 

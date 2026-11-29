@@ -8,6 +8,8 @@ public static class AcpProtocolConstants
     public const int ProtocolVersion = 1;
     public const int MinSupportedVersion = 1;
     public const int MaxSupportedVersion = 2;
+    /// <summary>Default version proposed during <c>initialize</c>; falls back automatically to v1 for legacy agents.</summary>
+    public const int DefaultPreferredProtocolVersion = MaxSupportedVersion;
 }
 
 public sealed class AcpImplementation

@@ -43,7 +43,7 @@ public sealed class AcpSessionRuntimeOptions
 {
     public IAcpDialect Dialect { get; init; } = GenericAcpDialect.Instance;
     public AcpPermissionStrategy PermissionStrategy { get; init; } = AcpPermissionStrategy.ClientApproval;
-    public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.ProtocolVersion;
+    public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.DefaultPreferredProtocolVersion;
     public bool EnableFormElicitation { get; init; } = true;
     public bool EnableUrlElicitation { get; init; } = true;
     public bool EnableClientFileSystem { get; init; }
@@ -159,10 +159,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             AcpProtocolConstants.MinSupportedVersion,
             AcpProtocolConstants.MaxSupportedVersion);
 
-        var req = new JsonObject
+        JsonObject BuildInitializeRequest(int version) => new()
         {
-            ["protocolVersion"] = requestedVersion,
-            ["clientCapabilities"] = clientCaps,
+            ["protocolVersion"] = version,
+            ["clientCapabilities"] = clientCaps.DeepClone(),
             ["clientInfo"] = new JsonObject
             {
                 ["name"] = clientInfo.Name,
@@ -171,7 +171,22 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             },
         };
 
-        var raw = await _peer.RequestAsync("initialize", req, _options.InitializeTimeout, cancellationToken).ConfigureAwait(false);
+        JsonElement raw;
+        try
+        {
+            raw = await _peer.RequestAsync("initialize", BuildInitializeRequest(requestedVersion), _options.InitializeTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AcpRpcException ex) when (
+            requestedVersion > AcpProtocolConstants.MinSupportedVersion
+            && !_peer.IsClosed
+            && ex.Code != -32601
+            && !_options.Dialect.IsAuthenticationRequired(ex))
+        {
+            Emit(new AcpDiagnosticEvent(
+                $"ACP initialize with protocolVersion={requestedVersion} failed ({ex.Code}: {ex.Message}); retrying with protocolVersion={AcpProtocolConstants.MinSupportedVersion}."));
+            raw = await _peer.RequestAsync("initialize", BuildInitializeRequest(AcpProtocolConstants.MinSupportedVersion), _options.InitializeTimeout, cancellationToken).ConfigureAwait(false);
+        }
+
         var parsed = AcpProtocolParser.ParseInitialize(raw);
         if (parsed.ProtocolVersion < AcpProtocolConstants.MinSupportedVersion
             || parsed.ProtocolVersion > AcpProtocolConstants.MaxSupportedVersion)

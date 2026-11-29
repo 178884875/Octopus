@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
 
@@ -11,6 +13,7 @@ namespace Octopus.Terminal.Avalonia.InlineImages;
 public sealed class TerminalInlineImageParser
 {
     private const int MaxSequenceBytes = 16 * 1024 * 1024;
+    private const int MaxRetainedBufferBytes = 64 * 1024;
 
     private enum State
     {
@@ -29,7 +32,7 @@ public sealed class TerminalInlineImageParser
     private readonly Action<byte[]>? _replyWriter;
 
     private State _state = State.Ground;
-    private readonly MemoryStream _seqBuffer = new();
+    private MemoryStream _seqBuffer = new();
     private readonly byte[] _oscMatchPrefix = "1337;File="u8.ToArray();
     private int _oscMatchIndex;
 
@@ -46,7 +49,7 @@ public sealed class TerminalInlineImageParser
     private int _kittyChunkZIndex;
     private int _kittyChunkQuiet;
     private bool _kittyChunkZlib;
-    private readonly MemoryStream _kittyChunkPayload = new();
+    private MemoryStream _kittyChunkPayload = new();
 
     public TerminalInlineImageParser(
         TerminalInlineImageStore store,
@@ -61,9 +64,22 @@ public sealed class TerminalInlineImageParser
     public void Reset()
     {
         _state = State.Ground;
-        _seqBuffer.SetLength(0);
+        ResetBuffer(ref _seqBuffer);
         _oscMatchIndex = 0;
         ResetKittyChunk();
+    }
+
+    private static void ResetBuffer(ref MemoryStream buffer)
+    {
+        if (buffer.Capacity > MaxRetainedBufferBytes)
+        {
+            buffer.Dispose();
+            buffer = new MemoryStream();
+        }
+        else
+        {
+            buffer.SetLength(0);
+        }
     }
 
     public void Feed(ReadOnlySpan<byte> data)
@@ -77,6 +93,60 @@ public sealed class TerminalInlineImageParser
                 if (esc < 0) return;
                 i += esc + 1;
                 _state = State.AfterEsc;
+                continue;
+            }
+
+            if (_state == State.KittyBody)
+            {
+                var rem = data[i..];
+                var esc = rem.IndexOf((byte)0x1B);
+                var bodySlice = esc >= 0 ? rem[..esc] : rem;
+                if (bodySlice.Length > 0)
+                {
+                    if (_seqBuffer.Length + bodySlice.Length > MaxSequenceBytes)
+                    {
+                        ResetBuffer(ref _seqBuffer);
+                        _state = State.Ground;
+                        i += esc >= 0 ? esc : rem.Length;
+                        continue;
+                    }
+                    _seqBuffer.Write(bodySlice);
+                }
+                if (esc < 0) return;
+                i += esc + 1;
+                _state = State.KittyEsc;
+                continue;
+            }
+
+            if (_state == State.OscBody)
+            {
+                var rem = data[i..];
+                var term = rem.IndexOfAny((byte)0x07, (byte)0x1B);
+                var bodySlice = term >= 0 ? rem[..term] : rem;
+                if (bodySlice.Length > 0)
+                {
+                    if (_seqBuffer.Length + bodySlice.Length > MaxSequenceBytes)
+                    {
+                        ResetBuffer(ref _seqBuffer);
+                        _state = State.Ground;
+                        i += term >= 0 ? term : rem.Length;
+                        continue;
+                    }
+                    _seqBuffer.Write(bodySlice);
+                }
+                if (term < 0) return;
+                var termByte = rem[term];
+                i += term + 1;
+                if (termByte == 0x07)
+                {
+                    ProcessITerm2Sequence(_seqBuffer.GetBuffer().AsSpan(0, (int)_seqBuffer.Length));
+                    ResetBuffer(ref _seqBuffer);
+                    _state = State.Ground;
+                }
+                else
+                {
+                    _state = State.OscEsc;
+                }
                 continue;
             }
 
@@ -115,32 +185,16 @@ public sealed class TerminalInlineImageParser
                     }
                     break;
 
-                case State.KittyBody:
-                    if (b == 0x1B)
-                    {
-                        _state = State.KittyEsc;
-                    }
-                    else if (_seqBuffer.Length < MaxSequenceBytes)
-                    {
-                        _seqBuffer.WriteByte(b);
-                    }
-                    else
-                    {
-                        _seqBuffer.SetLength(0);
-                        _state = State.Ground;
-                    }
-                    break;
-
                 case State.KittyEsc:
                     if (b == (byte)'\\')
                     {
                         ProcessKittySequence(_seqBuffer.GetBuffer().AsSpan(0, (int)_seqBuffer.Length));
-                        _seqBuffer.SetLength(0);
+                        ResetBuffer(ref _seqBuffer);
                         _state = State.Ground;
                     }
                     else
                     {
-                        _seqBuffer.SetLength(0);
+                        ResetBuffer(ref _seqBuffer);
                         _state = b == 0x1B ? State.AfterEsc : State.Ground;
                     }
                     break;
@@ -161,38 +215,16 @@ public sealed class TerminalInlineImageParser
                     }
                     break;
 
-                case State.OscBody:
-                    if (b == 0x07) // BEL terminator
-                    {
-                        ProcessITerm2Sequence(_seqBuffer.GetBuffer().AsSpan(0, (int)_seqBuffer.Length));
-                        _seqBuffer.SetLength(0);
-                        _state = State.Ground;
-                    }
-                    else if (b == 0x1B)
-                    {
-                        _state = State.OscEsc;
-                    }
-                    else if (_seqBuffer.Length < MaxSequenceBytes)
-                    {
-                        _seqBuffer.WriteByte(b);
-                    }
-                    else
-                    {
-                        _seqBuffer.SetLength(0);
-                        _state = State.Ground;
-                    }
-                    break;
-
                 case State.OscEsc:
                     if (b == (byte)'\\')
                     {
                         ProcessITerm2Sequence(_seqBuffer.GetBuffer().AsSpan(0, (int)_seqBuffer.Length));
-                        _seqBuffer.SetLength(0);
+                        ResetBuffer(ref _seqBuffer);
                         _state = State.Ground;
                     }
                     else
                     {
-                        _seqBuffer.SetLength(0);
+                        ResetBuffer(ref _seqBuffer);
                         _state = b == 0x1B ? State.AfterEsc : State.Ground;
                     }
                     break;
@@ -463,11 +495,35 @@ public sealed class TerminalInlineImageParser
     private static bool TryDecodeBase64(ReadOnlySpan<byte> ascii, out byte[] decoded)
     {
         decoded = [];
-        if (ascii.IsEmpty) return false;
+        var start = 0;
+        var end = ascii.Length;
+        while (start < end && ascii[start] <= (byte)' ') start++;
+        while (end > start && ascii[end - 1] <= (byte)' ') end--;
+        if (start >= end) return false;
+
+        var trimmed = ascii[start..end];
+        if ((trimmed.Length & 3) == 0 && trimmed.Length >= 4)
+        {
+            var pad = 0;
+            if (trimmed[^1] == (byte)'=') pad++;
+            if (trimmed[^2] == (byte)'=') pad++;
+            var exactLen = ((trimmed.Length >> 2) * 3) - pad;
+            if (exactLen > 0)
+            {
+                var buffer = new byte[exactLen];
+                var status = Base64.DecodeFromUtf8(trimmed, buffer, out _, out var written);
+                if (status == OperationStatus.Done && written == exactLen)
+                {
+                    decoded = buffer;
+                    return true;
+                }
+            }
+        }
+
+        // Fallback if interior whitespace/newlines or unpadded Base64 exist in the payload.
         try
         {
-            var str = Encoding.ASCII.GetString(ascii).Trim();
-            if (str.Length == 0) return false;
+            var str = Encoding.ASCII.GetString(trimmed);
             decoded = Convert.FromBase64String(str);
             return decoded.Length > 0;
         }
@@ -480,6 +536,6 @@ public sealed class TerminalInlineImageParser
     private void ResetKittyChunk()
     {
         _kittyChunkActive = false;
-        _kittyChunkPayload.SetLength(0);
+        ResetBuffer(ref _kittyChunkPayload);
     }
 }

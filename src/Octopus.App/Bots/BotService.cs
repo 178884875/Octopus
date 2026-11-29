@@ -457,6 +457,10 @@ public sealed class BotService : IBotService
                     if (FindBot(botId) is null)
                     {
                         _backingProjects.Remove(botId);
+                        foreach (var chat in removed.Chats)
+                        {
+                            _groupMemberItems.Remove(chat.Id);
+                        }
                         foreach (var conn in removed.Connectors)
                         {
                             _ = ConnectorRuntime.DeleteTokenAsync(removed.Id, conn.Id);

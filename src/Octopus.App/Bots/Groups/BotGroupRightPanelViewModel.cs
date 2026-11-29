@@ -94,7 +94,12 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
     private readonly IDialogService _dialogs;
     private readonly IAgentCatalog _catalog;
     private readonly IProjectIconStore? _icons;
+    private readonly EventHandler<BotGroupChangedEventArgs> _onGroupsChanged;
+    private readonly EventHandler<BotChangedEventArgs> _onBotsChanged;
     private bool _hydrating;
+    private bool _disposed;
+    private string? _lastGroupId;
+    private int _lastGroupRevision = -1;
 
     public BotGroupRightPanelViewModel(
         IBotGroupService groups,
@@ -109,8 +114,42 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         _catalog = catalog;
         _icons = icons;
 
-        _groups.Changed += (_, _) => UiContext.Run(Refresh);
-        _bots.Changed += (_, _) => UiContext.Run(Refresh);
+        _onGroupsChanged = (_, e) =>
+        {
+            // Right panel only displays group settings, members, and aggregated bot work items;
+            // room messages and tool approvals never affect it.
+            if (e.Kind is BotGroupChangeKind.Messages or BotGroupChangeKind.Approvals)
+            {
+                return;
+            }
+            UiContext.Run(() =>
+            {
+                if (_disposed) return;
+                var current = _groups.CurrentGroup;
+                if (e.Kind == BotGroupChangeKind.Groups
+                    && current is not null
+                    && string.Equals(current.Id, _lastGroupId, StringComparison.Ordinal)
+                    && current.Revision == _lastGroupRevision)
+                {
+                    return;
+                }
+                Refresh();
+            });
+        };
+        _onBotsChanged = (_, e) =>
+        {
+            if (e.Kind is BotChangeKind.Files or BotChangeKind.ActiveChat or BotChangeKind.Schedules)
+            {
+                return;
+            }
+            UiContext.Run(() =>
+            {
+                if (!_disposed) Refresh();
+            });
+        };
+
+        _groups.Changed += _onGroupsChanged;
+        _bots.Changed += _onBotsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
         BuildStaticOptions();
@@ -119,11 +158,19 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
+        if (_disposed) return;
         BuildStaticOptions();
         Refresh();
     });
 
-    public void Dispose() => ArcLanguage.Changed -= OnLanguageChanged;
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _groups.Changed -= _onGroupsChanged;
+        _bots.Changed -= _onBotsChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
+    }
 
     public ObservableCollection<BotGroupAvatarTile> GroupAvatars { get; } = [];
     public ObservableCollection<BotGroupRightMemberViewModel> Members { get; } = [];
@@ -257,6 +304,8 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         var group = _groups.CurrentGroup;
         if (group is null)
         {
+            _lastGroupId = null;
+            _lastGroupRevision = -1;
             HasGroup = false;
             GroupName = "";
             MemberCountText = "";
@@ -267,6 +316,9 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             NeedsCount = 0;
             return;
         }
+
+        _lastGroupId = group.Id;
+        _lastGroupRevision = group.Revision;
 
         _hydrating = true;
         try

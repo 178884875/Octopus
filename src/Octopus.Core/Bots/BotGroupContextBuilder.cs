@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
@@ -52,14 +53,19 @@ public static class BotGroupContextBuilder
         var seenIndex = -1;
         for (var i = roomMessages.Count - 1; i >= 0; i--)
         {
-            if (roomMessages[i].Turns.Any(t =>
-                string.Equals(t.ChatId, member.ChatId, StringComparison.Ordinal)
-                && string.IsNullOrEmpty(t.Error)
-                && t.Status != BotGroupTurnStatus.Failed))
+            var turns = roomMessages[i].Turns;
+            for (var t = 0; t < turns.Count; t++)
             {
-                seenIndex = i;
-                break;
+                var turn = turns[t];
+                if (string.Equals(turn.ChatId, member.ChatId, StringComparison.Ordinal)
+                    && string.IsNullOrEmpty(turn.Error)
+                    && turn.Status != BotGroupTurnStatus.Failed)
+                {
+                    seenIndex = i;
+                    break;
+                }
             }
+            if (seenIndex != -1) break;
         }
 
         var entries = new List<ContextEntry>();
@@ -104,7 +110,8 @@ public static class BotGroupContextBuilder
         var before = HandoffExcerptBefore;
         var after = HandoffExcerptAfter;
         var text = Excerpt(fullReply, mentionStartIndex, before, after);
-        while (SerializeEntries([new ContextEntry("bot", speaker.BotId, speaker.BotName, text)]).Length > MaxContextChars
+        var probeBuffer = new ArrayBufferWriter<byte>(4096);
+        while (MeasureSingleEntryArrayChars(probeBuffer, "bot", speaker.BotId, speaker.BotName, text) > MaxContextChars
             && (before > 64 || after > 64))
         {
             before /= 2;
@@ -134,11 +141,16 @@ public static class BotGroupContextBuilder
         BotGroupMessage message,
         BotGroupMessage? originalOwnerMessage = null)
     {
-        var sb = new StringBuilder();
+        var sb = new StringBuilder(incrementalContextJson.Length + 512);
         sb.Append("[Octopus Bot Group: ").Append(groupName)
             .Append(" | You are @").Append(selfBotName)
-            .Append(" | Members: ").Append(string.Join(", ", memberNames.Select(n => "@" + n)))
-            .AppendLine("]");
+            .Append(" | Members: ");
+        for (var i = 0; i < memberNames.Count; i++)
+        {
+            if (i > 0) sb.Append(", ");
+            sb.Append('@').Append(memberNames[i]);
+        }
+        sb.AppendLine("]");
         sb.AppendLine("Rules: Answer concisely as your role in this group. To hand off a follow-up to another member, address them with @MemberName outside code blocks. Do not address yourself or @everyone.");
 
         if (!string.IsNullOrWhiteSpace(incrementalContextJson) && incrementalContextJson != "[]")
@@ -168,18 +180,91 @@ public static class BotGroupContextBuilder
         return sb.ToString().TrimEnd();
     }
 
+    /// <summary>
+    /// Selects the longest contiguous suffix of <paramref name="entries"/> whose JSON representation fits within
+    /// <see cref="MaxContextChars"/> (always preserving at least <paramref name="keptTailCount"/> trailing entries).
+    /// Walks backwards once in O(K) where K is only the entries that fit inside the budget.
+    /// </summary>
     public static string FitEntriesJson(IReadOnlyList<ContextEntry> entries, int keptTailCount = 0)
     {
         if (entries.Count == 0) return "[]";
         var kept = Math.Clamp(keptTailCount, 0, entries.Count);
-        var start = 0;
-        var json = SerializeEntries(entries);
-        while (start < entries.Count - kept && json.Length > MaxContextChars)
+        var mandatoryStart = entries.Count - kept;
+
+        // Serialize entries backwards from the newest entry, stopping as soon as adding an older entry exceeds the budget.
+        var scratch = new ArrayBufferWriter<byte>(Math.Min(entries.Count * 256, MaxContextChars + 4096));
+        var spans = new List<(int Offset, int Length)>(Math.Min(entries.Count, 32));
+        var totalChars = 2; // '[' and ']'
+        var includedCount = 0;
+
+        for (var i = entries.Count - 1; i >= 0; i--)
         {
-            start++;
-            json = SerializeEntries(entries.Skip(start).ToList());
+            var offset = scratch.WrittenCount;
+            WriteEntryUtf8(scratch, entries[i]);
+            var byteLen = scratch.WrittenCount - offset;
+            var entryChars = Encoding.UTF8.GetCharCount(scratch.WrittenSpan.Slice(offset, byteLen));
+            var addedChars = (includedCount > 0 ? 1 : 0) + entryChars;
+
+            if (i < mandatoryStart && totalChars + addedChars > MaxContextChars)
+            {
+                break;
+            }
+
+            spans.Add((offset, byteLen));
+            totalChars += addedChars;
+            includedCount++;
         }
-        return json;
+
+        if (spans.Count == 0) return "[]";
+
+        var totalBytes = 2 + (spans.Count - 1);
+        for (var i = 0; i < spans.Count; i++)
+        {
+            totalBytes += spans[i].Length;
+        }
+
+        var output = new ArrayBufferWriter<byte>(totalBytes);
+        var dst = output.GetSpan(totalBytes);
+        var pos = 0;
+        dst[pos++] = (byte)'[';
+        var src = scratch.WrittenSpan;
+        for (var i = spans.Count - 1; i >= 0; i--)
+        {
+            if (i < spans.Count - 1)
+            {
+                dst[pos++] = (byte)',';
+            }
+            var (offset, length) = spans[i];
+            src.Slice(offset, length).CopyTo(dst.Slice(pos, length));
+            pos += length;
+        }
+        dst[pos++] = (byte)']';
+        output.Advance(pos);
+
+        return Encoding.UTF8.GetString(output.WrittenSpan);
+    }
+
+    private static int MeasureSingleEntryArrayChars(
+        ArrayBufferWriter<byte> buffer,
+        string authorKind,
+        string? authorId,
+        string authorName,
+        string text)
+    {
+        buffer.Clear();
+        WriteEntryUtf8(buffer, new ContextEntry(authorKind, authorId, authorName, text));
+        return 2 + Encoding.UTF8.GetCharCount(buffer.WrittenSpan);
+    }
+
+    private static void WriteEntryUtf8(ArrayBufferWriter<byte> buffer, ContextEntry e)
+    {
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartObject();
+        writer.WriteString("authorKind", e.AuthorKind);
+        if (!string.IsNullOrWhiteSpace(e.AuthorId)) writer.WriteString("authorId", e.AuthorId);
+        writer.WriteString("authorName", e.AuthorName);
+        writer.WriteString("text", e.Text);
+        writer.WriteEndObject();
     }
 
     private static string Excerpt(string source, int at, int before, int after)
@@ -191,26 +276,6 @@ public static class BotGroupContextBuilder
         var prefix = from > 0 ? "…" : "";
         var suffix = to < source.Length ? "…" : "";
         return $"{prefix}{source[from..to]}{suffix}";
-    }
-
-    private static string SerializeEntries(IReadOnlyList<ContextEntry> entries)
-    {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream))
-        {
-            writer.WriteStartArray();
-            foreach (var e in entries)
-            {
-                writer.WriteStartObject();
-                writer.WriteString("authorKind", e.AuthorKind);
-                if (!string.IsNullOrWhiteSpace(e.AuthorId)) writer.WriteString("authorId", e.AuthorId);
-                writer.WriteString("authorName", e.AuthorName);
-                writer.WriteString("text", e.Text);
-                writer.WriteEndObject();
-            }
-            writer.WriteEndArray();
-        }
-        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     private static List<ContextEntry> ParseEntriesJson(string json)

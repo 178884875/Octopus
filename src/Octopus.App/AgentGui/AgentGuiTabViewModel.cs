@@ -4078,9 +4078,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
-        if (hasMessageDelta && TurnStreaming is not null && _activeTurn is { } active && !string.IsNullOrEmpty(active.MarkdownText))
+        if (hasMessageDelta && TurnStreaming is not null && _activeTurn is { } active)
         {
-            TurnStreaming.Invoke(_item.Id, _activeOperationId, active.MarkdownText);
+            var markdownText = active.MarkdownText;
+            if (!string.IsNullOrEmpty(markdownText))
+            {
+                TurnStreaming.Invoke(_item.Id, _activeOperationId, markdownText);
+            }
         }
         if (needsScroll)
         {
