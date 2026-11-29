@@ -113,6 +113,36 @@
             </Style>
         </Style>
 
+        <Style Selector="Button.handoff-pill">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_HandoffPill"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}" VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_HandoffPill">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            </Style>
+            <Style Selector="^.expanded /template/ Border#PART_HandoffPill">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            </Style>
+        </Style>
+
         <Style Selector="Border.group-composer-card">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
@@ -439,21 +469,49 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Bot handoff compact pill -->
-                            <Border IsVisible="{Binding IsHandoffLine}"
-                                    HorizontalAlignment="Left" Padding="9,4" CornerRadius="999"
-                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                    BorderThickness="1">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <lucide:LucideIcon Kind="CornerDownRight" Size="12"
-                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
-                                    <SelectableTextBlock Classes="hint" FontSize="11.5" FontWeight="Medium"
-                                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                         Text="{Binding HandoffText}" VerticalAlignment="Center" />
-                                    <TextBlock Classes="hint" FontSize="10" Text="{Binding TimeText}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Border>
+                            <!-- Bot handoff compact pill (click to expand the @mention content, #66) -->
+                            <StackPanel IsVisible="{Binding IsHandoffLine}" Spacing="6" HorizontalAlignment="Stretch">
+                                <Button Classes="handoff-pill"
+                                        Classes.expanded="{Binding IsHandoffExpanded}"
+                                        HorizontalAlignment="Left"
+                                        IsEnabled="{Binding HasHandoffContent}"
+                                        Command="{Binding ToggleHandoffExpandedCommand}"
+                                        arc:Tooltip.Tip="{Binding HandoffToggleTooltip}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <lucide:LucideIcon Kind="CornerDownRight" Size="12"
+                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                                        <TextBlock Classes="hint" FontSize="11.5" FontWeight="Medium"
+                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                   Text="{Binding HandoffText}" VerticalAlignment="Center" />
+                                        <TextBlock Classes="hint" FontSize="10" Text="{Binding TimeText}" VerticalAlignment="Center" />
+                                        <lucide:LucideIcon Kind="{Binding HandoffChevronIcon}" Size="12"
+                                                           IsVisible="{Binding HasHandoffContent}"
+                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Border IsVisible="{Binding IsHandoffExpanded}"
+                                        Padding="11,8" CornerRadius="8"
+                                        Background="{arc:ArcDesignTokenResource Surface}"
+                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                        BorderThickness="1">
+                                    <StackPanel Spacing="5">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock Classes="hint" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                       VerticalAlignment="Center"
+                                                       Text="{Binding HandoffRequesterLabel}" />
+                                            <arc:CopyButton Grid.Column="1" IsIconOnly="True"
+                                                            VerticalAlignment="Center"
+                                                            Opacity="0.8"
+                                                            Value="{Binding HandoffContent}"
+                                                            AutomationProperties.Name="{l:AppLangResource AgentGuiCopyReply}"
+                                                            arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyReply}" />
+                                        </Grid>
+                                        <SelectableTextBlock Classes="body" FontSize="12.5" TextWrapping="Wrap" LineHeight="19"
+                                                             grp:BotGroupMentionText.Segments="{Binding HandoffContentSegments}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
 
                             <!-- Hop-limit pause notice banner -->
                             <Border IsVisible="{Binding IsHopLimitPaused}"

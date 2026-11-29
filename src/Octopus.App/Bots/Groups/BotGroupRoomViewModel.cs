@@ -97,11 +97,11 @@ public sealed partial class BotGroupPermissionModeChoiceViewModel(
 /// <summary>One modified / created file aggregated across member bots in the active Bot Group room.</summary>
 public sealed partial class BotGroupImpactedFileItemViewModel : ObservableObject
 {
-    private readonly Action<string, string> _inspectSession;
+    private readonly Action<string, string, string> _inspectFile;
 
     public BotGroupImpactedFileItemViewModel(
         BotGroupImpactedFile file,
-        Action<string, string> inspectSession)
+        Action<string, string, string> inspectFile)
     {
         Path = file.Path;
         var normalized = file.Path.Replace('\\', '/');
@@ -132,8 +132,8 @@ public sealed partial class BotGroupImpactedFileItemViewModel : ObservableObject
         ChatId = file.ChatId;
         AddedLines = file.AddedLines;
         RemovedLines = file.RemovedLines;
-        CanInspect = !string.IsNullOrWhiteSpace(file.ChatId);
-        _inspectSession = inspectSession;
+        CanInspect = !string.IsNullOrWhiteSpace(file.ChatId) || !string.IsNullOrWhiteSpace(file.Path);
+        _inspectFile = inspectFile;
     }
 
     public string Path { get; }
@@ -161,7 +161,7 @@ public sealed partial class BotGroupImpactedFileItemViewModel : ObservableObject
     {
         if (CanInspect)
         {
-            _inspectSession(BotId, ChatId);
+            _inspectFile(BotId, ChatId, Path);
         }
     }
 }
@@ -492,6 +492,8 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
         BotGroupMessage message,
         IReadOnlyList<BotGroupMentionSegment> mentionSegments,
         string? handoffText,
+        string? handoffContent,
+        IReadOnlyList<BotGroupMentionSegment> handoffContentSegments,
         string? pausedTargetsText,
         IReadOnlyList<BotGroupTurnItemViewModel> turns,
         Func<string, Task> continueHandoff)
@@ -504,6 +506,13 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
         Text = message.Text;
         MentionSegments = mentionSegments;
         HandoffText = handoffText ?? message.Text;
+        HandoffContent = string.IsNullOrWhiteSpace(handoffContent) ? null : handoffContent.Trim();
+        HandoffContentSegments = handoffContentSegments;
+        var requesterName = string.IsNullOrWhiteSpace(message.RequesterBotName) ? "Bot" : message.RequesterBotName!;
+        HandoffRequesterLabel = PluginText.Get($"来自 @{requesterName}", $"From @{requesterName}");
+        HandoffToggleTooltip = HasHandoffContent
+            ? PluginText.Get("点击查看 @ 的具体内容", "Click to view @mention content")
+            : HandoffText;
         _pausedTargetsText = pausedTargetsText;
         TimeText = message.CreatedAt.ToLocalTime().ToString("HH:mm");
         Turns = new ObservableCollection<BotGroupTurnItemViewModel>(turns);
@@ -520,6 +529,11 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
     public bool CanCopy => !string.IsNullOrWhiteSpace(Text);
     public IReadOnlyList<BotGroupMentionSegment> MentionSegments { get; }
     public string HandoffText { get; }
+    public string? HandoffContent { get; }
+    public bool HasHandoffContent => !string.IsNullOrWhiteSpace(HandoffContent);
+    public IReadOnlyList<BotGroupMentionSegment> HandoffContentSegments { get; }
+    public string HandoffRequesterLabel { get; }
+    public string HandoffToggleTooltip { get; }
     public string? PausedTargetsText => _pausedTargetsText;
     public bool HasPausedTargets => !string.IsNullOrWhiteSpace(_pausedTargetsText);
     public string TimeText { get; }
@@ -527,6 +541,20 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
     public bool HasTurns => Turns.Count > 0;
 
     [ObservableProperty] public partial bool IsResuming { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HandoffChevronIcon))]
+    public partial bool IsHandoffExpanded { get; set; }
+
+    public LucideIconKind HandoffChevronIcon => IsHandoffExpanded ? LucideIconKind.ChevronDown : LucideIconKind.ChevronRight;
+
+    [RelayCommand]
+    private void ToggleHandoffExpanded()
+    {
+        if (HasHandoffContent)
+        {
+            IsHandoffExpanded = !IsHandoffExpanded;
+        }
+    }
 
     public void UpdateFrom(BotGroupMessage message, string? pausedTargetsText)
     {
@@ -1112,6 +1140,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
             : [];
 
         string? handoffText = null;
+        string? handoffContent = null;
+        IReadOnlyList<BotGroupMentionSegment> handoffContentSegments = [];
         if (!msg.IsOwner && msg.IsMentionHandoff && !msg.PausedByHopLimit)
         {
             var fromName = string.IsNullOrWhiteSpace(msg.RequesterBotName) ? "Bot" : msg.RequesterBotName!;
@@ -1119,12 +1149,22 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
                 ? string.Join(", ", msg.Turns.Select(t => t.BotName).Distinct(StringComparer.Ordinal))
                 : msg.Text;
             handoffText = AppLangResources.Format(AppLangResourceKind.BotGroupHandoffLine, fromName, toNames);
+            if (_activeGroupId is not null)
+            {
+                handoffContent = _groups.ResolveHandoffContent(_activeGroupId, msg);
+                if (!string.IsNullOrWhiteSpace(handoffContent))
+                {
+                    handoffContentSegments = BotGroupMentionParser.SplitDisplaySegments(handoffContent, memberNames, includeEveryone: true);
+                }
+            }
         }
 
         return new BotGroupMessageItemViewModel(
             msg,
             segments,
             handoffText,
+            handoffContent,
+            handoffContentSegments,
             FormatPausedTargets(msg),
             turnVms,
             ContinueHandoffAsync);
@@ -1311,7 +1351,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         ImpactedFiles.Clear();
         foreach (var file in files)
         {
-            ImpactedFiles.Add(new BotGroupImpactedFileItemViewModel(file, InspectMemberSession));
+            ImpactedFiles.Add(new BotGroupImpactedFileItemViewModel(file, OpenMemberImpactedFile));
         }
         ImpactedFileCount = ImpactedFiles.Count;
         if (ImpactedFileCount == 0 && IsImpactedFilesOpen)
@@ -1486,7 +1526,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             return;
         }
-        await _groups.StopAsync(_activeGroupId, _activeThreadId, botId: null);
+        await _groups.StopAllRoomsAsync(_activeGroupId);
     }
 
     [RelayCommand]
@@ -1580,6 +1620,38 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
 
     private void InspectMemberSession(string botId, string chatId) =>
         _groups.OpenMemberSessionInspector(botId, chatId);
+
+    private void OpenMemberImpactedFile(string botId, string chatId, string filePath)
+    {
+        IsImpactedFilesOpen = false;
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            var candidate = filePath.Trim();
+            string? fullPath = null;
+            if (Path.IsPathRooted(candidate))
+            {
+                fullPath = candidate;
+            }
+            else if (_bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } bot)
+            {
+                var backing = _bots.GetBackingProject(bot);
+                if (!string.IsNullOrWhiteSpace(backing.Path))
+                {
+                    fullPath = Path.Combine(backing.Path, candidate);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(fullPath) && File.Exists(fullPath) && _bots.OpenFile(botId, fullPath) is not null)
+            {
+                return;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(chatId))
+        {
+            InspectMemberSession(botId, chatId);
+        }
+    }
 
     private async Task ContinueHandoffAsync(string pausedMessageId)
     {

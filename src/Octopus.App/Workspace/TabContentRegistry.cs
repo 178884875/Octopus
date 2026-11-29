@@ -305,6 +305,10 @@ public sealed class TabContentRegistry(
         {
             if (_controls.TryGetValue(request.Key, out var existing))
             {
+                if (existing.Control.DataContext is DiffTabViewModel existingVm)
+                {
+                    existingVm.UpdateRequest(request);
+                }
                 return existing.Control;
             }
         }

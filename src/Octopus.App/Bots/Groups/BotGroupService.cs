@@ -23,6 +23,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     private readonly ConcurrentDictionary<string, byte> _inFlightDeliveries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _streamingPreviews = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (string GroupId, string? ThreadId, string MessageId, string BotId, string ChatId)> _activeOperations = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _operationCts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, BotGroupPendingApproval> _approvals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AgentGuiTabViewModel> _wiredTabs = new(StringComparer.Ordinal);
     private readonly object _wireGate = new();
@@ -613,20 +614,66 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     public async Task StopAsync(string groupId, string? threadId = null, string? botId = null, CancellationToken cancellationToken = default)
     {
         EnsureLoaded();
+        var normalizedThread = string.IsNullOrWhiteSpace(threadId) ? null : threadId;
+        List<StopCancelTarget> cancelTargets;
+        List<BotGroupPendingApproval> clearedApprovals;
         var gate = GateFor(groupId);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var group = FindGroup(groupId);
             if (group is null) return;
-            await StopRoomLockedAsync(group, string.IsNullOrWhiteSpace(threadId) ? null : threadId, botId, cancellationToken).ConfigureAwait(false);
+            (cancelTargets, clearedApprovals) = StopRoomLocked(group, normalizedThread, botId);
         }
         finally
         {
             gate.Release();
         }
-        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId, threadId));
-        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, groupId, threadId));
+        // Notify UI immediately after persisting Stopped state so spinners and Stop buttons clear right away,
+        // rather than waiting on sequential per-bot cancel grace timeouts while holding the group gate.
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId, normalizedThread));
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, groupId, normalizedThread));
+        if (clearedApprovals.Count > 0)
+        {
+            Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Approvals, groupId, normalizedThread));
+        }
+        await CancelStoppedTargetsAsync(cancelTargets, clearedApprovals).ConfigureAwait(false);
+    }
+
+    public async Task StopAllRoomsAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        EnsureLoaded();
+        var allCancelTargets = new List<StopCancelTarget>();
+        var allClearedApprovals = new List<BotGroupPendingApproval>();
+        var gate = GateFor(groupId);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var group = FindGroup(groupId);
+            if (group is null) return;
+            var roomIds = new List<string?>(1 + group.Threads.Count) { null };
+            foreach (var thread in group.Threads)
+            {
+                roomIds.Add(thread.Id);
+            }
+            foreach (var rid in roomIds)
+            {
+                var (targets, approvals) = StopRoomLocked(group, rid, botId: null);
+                allCancelTargets.AddRange(targets);
+                allClearedApprovals.AddRange(approvals);
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId));
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, groupId));
+        if (allClearedApprovals.Count > 0)
+        {
+            Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Approvals, groupId));
+        }
+        await CancelStoppedTargetsAsync(allCancelTargets, allClearedApprovals).ConfigureAwait(false);
     }
 
     public async Task<bool> ContinueHandoffAsync(string groupId, string pausedMessageId, int extraHops = 3, CancellationToken cancellationToken = default)
@@ -696,6 +743,8 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                         RequesterBotId = sourceTurn?.BotId ?? pausedMsg.RequesterBotId,
                         RequesterBotName = sourceTurn?.BotName ?? pausedMsg.RequesterBotName,
                         IsMentionHandoff = true,
+                        HandoffSourceOperationId = sourceTurn?.OperationId ?? pausedMsg.PausedSourceOperationId,
+                        HandoffContent = BotGroupContextBuilder.ExtractHandoffContent(sourceTurn?.Reply),
                         Turns = [turn],
                         CreatedAt = now,
                     };
@@ -1001,6 +1050,55 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         _bots.OpenChat(botId, chatId);
     }
 
+    public string? ResolveHandoffContent(string groupId, BotGroupMessage message)
+    {
+        if (!message.IsMentionHandoff)
+        {
+            return null;
+        }
+        if (!string.IsNullOrWhiteSpace(message.HandoffContent))
+        {
+            return message.HandoffContent;
+        }
+
+        EnsureLoaded();
+        var room = _store.ReadRoom(groupId);
+        var sourceOpId = message.HandoffSourceOperationId;
+        if (string.IsNullOrWhiteSpace(sourceOpId))
+        {
+            if (message.Id.StartsWith("handoff:", StringComparison.Ordinal))
+            {
+                var parts = message.Id.Split(':');
+                if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[1]))
+                {
+                    sourceOpId = parts[1];
+                }
+            }
+            else if (message.Id.StartsWith("handoff-resume:", StringComparison.Ordinal))
+            {
+                var parts = message.Id.Split(':');
+                if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[1]))
+                {
+                    var paused = room.Messages.FirstOrDefault(m => string.Equals(m.Id, parts[1], StringComparison.Ordinal));
+                    sourceOpId = paused?.PausedSourceOperationId;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(sourceOpId))
+        {
+            var sourceTurn = room.Messages
+                .SelectMany(m => m.Turns)
+                .FirstOrDefault(t => string.Equals(t.OperationId, sourceOpId, StringComparison.Ordinal));
+            if (!string.IsNullOrWhiteSpace(sourceTurn?.Reply))
+            {
+                return BotGroupContextBuilder.ExtractHandoffContent(sourceTurn.Reply);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Internal test/runtime entrypoint to settle a turn's completion directly (used both by live AgentGuiTabViewModel hooks and unit tests).
     /// </summary>
@@ -1104,50 +1202,73 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     {
         if (!_inFlightDeliveries.TryAdd(operationId, 0)) return;
         string? threadId = null;
+        CancellationTokenSource? opCts = null;
         try
         {
-            var group = FindGroup(groupId);
-            var room = _store.ReadRoom(groupId);
-            var pending = room.PendingDeliveries.FirstOrDefault(p => p.OperationId == operationId);
-            var message = room.Messages.FirstOrDefault(m => m.Id == messageId);
-            var turn = message?.Turns.FirstOrDefault(t => t.OperationId == operationId);
-            if (group is null || pending is null || message is null || turn is null)
+            BotGroupDefinition? group;
+            BotDefinition? bot;
+            BotGroupTurn? turn;
+            string promptEnvelope;
+            string roomKey;
+
+            // Atomically verify active status + stop watermark and claim _activeOperations under the group gate
+            // so a concurrent StopAsync/StopAllRoomsAsync can never race and get overwritten back to Running.
+            var gate = GateFor(groupId);
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                ClearPending(groupId, operationId);
-                return;
+                group = FindGroup(groupId);
+                var room = _store.ReadRoom(groupId);
+                var pending = room.PendingDeliveries.FirstOrDefault(p => p.OperationId == operationId);
+                var message = room.Messages.FirstOrDefault(m => m.Id == messageId);
+                turn = message?.Turns.FirstOrDefault(t => t.OperationId == operationId);
+                if (group is null || pending is null || message is null || turn is null
+                    || turn.Status is BotGroupTurnStatus.Stopped or BotGroupTurnStatus.Completed or BotGroupTurnStatus.Failed)
+                {
+                    ClearPending(groupId, operationId);
+                    return;
+                }
+
+                threadId = message.ThreadId;
+                roomKey = $"bot-group:{groupId}:{threadId ?? "main"}";
+                var roomMembers = group.GetRoomMembers(threadId);
+                if (!IsTurnActive(roomMembers, message, turn, out var inactiveReason))
+                {
+                    MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: true, inactiveReason);
+                    ClearPending(groupId, operationId);
+                    return;
+                }
+
+                bot = _bots.Bots.FirstOrDefault(b => b.Id == turn.BotId);
+                if (bot is null || bot.IsPaused)
+                {
+                    MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: false, "Bot is paused or unavailable.");
+                    ClearPending(groupId, operationId);
+                    return;
+                }
+
+                var original = message.IsMentionHandoff && !string.IsNullOrWhiteSpace(message.RootRequestId)
+                    ? room.Messages.FirstOrDefault(m => m.Id == message.RootRequestId)
+                    : null;
+                var memberNames = ResolveNamedMembers(roomMembers).Select(m => m.Name).ToList();
+                promptEnvelope = BotGroupContextBuilder.BuildTurnPromptEnvelope(
+                    group.Name,
+                    bot.Name,
+                    memberNames,
+                    pending.ContextJson,
+                    message,
+                    original);
+
+                opCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                _operationCts[operationId] = opCts;
+                _activeOperations[operationId] = (groupId, threadId, messageId, bot.Id, turn.ChatId);
+                MarkTurnRunning(groupId, messageId, operationId);
+            }
+            finally
+            {
+                gate.Release();
             }
 
-            threadId = message.ThreadId;
-            var roomMembers = group.GetRoomMembers(threadId);
-            if (!IsTurnActive(roomMembers, message, turn, out var inactiveReason))
-            {
-                MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: true, inactiveReason);
-                ClearPending(groupId, operationId);
-                return;
-            }
-
-            var bot = _bots.Bots.FirstOrDefault(b => b.Id == turn.BotId);
-            if (bot is null || bot.IsPaused)
-            {
-                MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: false, "Bot is paused or unavailable.");
-                ClearPending(groupId, operationId);
-                return;
-            }
-
-            var original = message.IsMentionHandoff && !string.IsNullOrWhiteSpace(message.RootRequestId)
-                ? room.Messages.FirstOrDefault(m => m.Id == message.RootRequestId)
-                : null;
-            var memberNames = ResolveNamedMembers(roomMembers).Select(m => m.Name).ToList();
-            var promptEnvelope = BotGroupContextBuilder.BuildTurnPromptEnvelope(
-                group.Name,
-                bot.Name,
-                memberNames,
-                pending.ContextJson,
-                message,
-                original);
-
-            _activeOperations[operationId] = (groupId, threadId, messageId, bot.Id, turn.ChatId);
-            MarkTurnRunning(groupId, messageId, operationId);
             ApplyPermissionModeToMember(group, bot, turn.ChatId, resetToDefaultWhenNull: false);
 
             bool delivered;
@@ -1157,7 +1278,19 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             }
             else
             {
-                delivered = await DeliverToLiveAgentTabAsync(groupId, threadId, bot, turn.ChatId, operationId, promptEnvelope, cancellationToken).ConfigureAwait(false);
+                delivered = await DeliverToLiveAgentTabAsync(groupId, threadId, bot, turn.ChatId, operationId, promptEnvelope, opCts.Token).ConfigureAwait(false);
+            }
+
+            if (opCts.IsCancellationRequested || !_activeOperations.ContainsKey(operationId))
+            {
+                // Stop ran while DeliverToLiveAgentTabAsync was in flight: make sure any newly-enqueued prompt is cancelled too.
+                _activeOperations.TryRemove(operationId, out _);
+                ClearPending(groupId, operationId);
+                if (delivered)
+                {
+                    await CancelStoppedTargetsAsync([new StopCancelTarget(bot.Id, turn.ChatId, roomKey)], []).ConfigureAwait(false);
+                }
+                return;
             }
 
             if (!delivered)
@@ -1167,14 +1300,30 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             }
             ClearPending(groupId, operationId);
         }
+        catch (OperationCanceledException) when (opCts?.IsCancellationRequested == true)
+        {
+            _activeOperations.TryRemove(operationId, out _);
+            ClearPending(groupId, operationId);
+        }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _activeOperations.TryRemove(operationId, out _);
-            MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: false, ex.Message);
+            if (opCts?.IsCancellationRequested != true)
+            {
+                MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: false, ex.Message);
+            }
             ClearPending(groupId, operationId);
         }
         finally
         {
+            if (opCts is not null)
+            {
+                if (_operationCts.TryGetValue(operationId, out var current) && ReferenceEquals(current, opCts))
+                {
+                    _operationCts.TryRemove(operationId, out _);
+                }
+                opCts.Dispose();
+            }
             _inFlightDeliveries.TryRemove(operationId, out _);
             Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId, threadId));
         }
@@ -1730,6 +1879,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 {
                     var lineId = $"handoff:{sourceOperationId}:{wokenTurn.BotId}";
                     if (doc.Messages.Any(m => m.Id == lineId)) continue;
+                    var mentionStart = mentioned.FirstOrDefault(m => m.BotId == wokenTurn.BotId)?.Start ?? 0;
                     var msg = new BotGroupMessage
                     {
                         Id = lineId,
@@ -1746,6 +1896,8 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                         RequesterBotId = sourceTurn.BotId,
                         RequesterBotName = sourceTurn.BotName,
                         IsMentionHandoff = true,
+                        HandoffSourceOperationId = sourceOperationId,
+                        HandoffContent = BotGroupContextBuilder.ExtractHandoffContent(fullReply, mentionStart),
                         Turns = [wokenTurn],
                         CreatedAt = handoffNow,
                     };
@@ -1778,66 +1930,182 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
     }
 
-    private async Task StopRoomLockedAsync(BotGroupDefinition group, string? threadId, string? botId, CancellationToken cancellationToken)
+    private readonly record struct StopCancelTarget(string BotId, string ChatId, string RoomKey);
+
+    private (List<StopCancelTarget> Targets, List<BotGroupPendingApproval> ClearedApprovals) StopRoomLocked(
+        BotGroupDefinition group,
+        string? threadId,
+        string? botId)
     {
+        var normalizedThread = string.IsNullOrWhiteSpace(threadId) ? null : threadId;
         var room = _store.ReadRoom(group.Id);
         var maxSeq = room.Messages
-            .Where(m => string.Equals(m.ThreadId, threadId, StringComparison.Ordinal))
+            .Where(m => string.Equals(m.ThreadId, normalizedThread, StringComparison.Ordinal))
             .Select(m => m.Sequence)
             .DefaultIfEmpty(0)
             .Max();
 
-        var affectedMembers = group.GetRoomMembers(threadId)
-            .Where(m => string.IsNullOrWhiteSpace(botId) || string.Equals(m.BotId, botId, StringComparison.Ordinal))
+        var stopAllInRoom = string.IsNullOrWhiteSpace(botId);
+        var affectedMembers = group.GetRoomMembers(normalizedThread)
+            .Where(m => stopAllInRoom || string.Equals(m.BotId, botId, StringComparison.Ordinal))
             .ToList();
         var affectedChatIds = affectedMembers.Select(m => m.ChatId).ToHashSet(StringComparer.Ordinal);
+        var extraTargets = new Dictionary<string, string>(StringComparer.Ordinal);
 
         _store.Update(d =>
         {
             if (d.Groups.FirstOrDefault(g => g.Id == group.Id) is not { } target) return;
-            var list = target.GetRoomMembers(threadId);
+            var list = target.GetRoomMembers(normalizedThread);
             foreach (var m in list)
             {
-                if (string.IsNullOrWhiteSpace(botId) || string.Equals(m.BotId, botId, StringComparison.Ordinal))
+                if (stopAllInRoom || string.Equals(m.BotId, botId, StringComparison.Ordinal))
                 {
                     m.StoppedThroughSequence = Math.Max(m.StoppedThroughSequence, maxSeq);
                 }
             }
         });
 
-        var roomKey = $"bot-group:{group.Id}:{threadId ?? "main"}";
+        var roomKey = $"bot-group:{group.Id}:{normalizedThread ?? "main"}";
         _store.UpdateRoom(group.Id, doc =>
         {
-            foreach (var msg in doc.Messages.Where(m => string.Equals(m.ThreadId, threadId, StringComparison.Ordinal)))
+            foreach (var msg in doc.Messages.Where(m => string.Equals(m.ThreadId, normalizedThread, StringComparison.Ordinal)))
             {
                 foreach (var turn in msg.Turns)
                 {
-                    if (!affectedChatIds.Contains(turn.ChatId)) continue;
+                    if (!stopAllInRoom && !affectedChatIds.Contains(turn.ChatId)) continue;
                     if (turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
                     {
                         turn.Status = BotGroupTurnStatus.Stopped;
                         turn.CompletedAt = DateTimeOffset.UtcNow;
                         _activeOperations.TryRemove(turn.OperationId, out _);
                         _streamingPreviews.TryRemove(turn.OperationId, out _);
+                        CancelOperationToken(turn.OperationId);
                         doc.PendingDeliveries.RemoveAll(p => p.OperationId == turn.OperationId);
+                        if (!affectedChatIds.Contains(turn.ChatId) && !string.IsNullOrWhiteSpace(turn.ChatId))
+                        {
+                            extraTargets.TryAdd(turn.ChatId, turn.BotId);
+                        }
                     }
                 }
             }
+
+            if (stopAllInRoom)
+            {
+                doc.PendingDeliveries.RemoveAll(p =>
+                    string.Equals(p.ThreadId, normalizedThread, StringComparison.Ordinal));
+            }
         });
 
+        // Clean any stray in-memory active operations for this scope.
+        foreach (var kv in _activeOperations.ToList())
+        {
+            var meta = kv.Value;
+            if (!string.Equals(meta.GroupId, group.Id, StringComparison.Ordinal)) continue;
+            if (!string.Equals(meta.ThreadId, normalizedThread, StringComparison.Ordinal)) continue;
+            if (!stopAllInRoom && !string.Equals(meta.BotId, botId, StringComparison.Ordinal)) continue;
+            _activeOperations.TryRemove(kv.Key, out _);
+            _streamingPreviews.TryRemove(kv.Key, out _);
+            CancelOperationToken(kv.Key);
+            if (!affectedChatIds.Contains(meta.ChatId) && !string.IsNullOrWhiteSpace(meta.ChatId))
+            {
+                extraTargets.TryAdd(meta.ChatId, meta.BotId);
+            }
+        }
+
+        // Remove matching pending approvals so blocked tool-approval waits unblock immediately.
+        var clearedApprovals = new List<BotGroupPendingApproval>();
+        foreach (var kv in _approvals.ToList())
+        {
+            var ap = kv.Value;
+            if (!string.Equals(ap.GroupId, group.Id, StringComparison.Ordinal)) continue;
+            if (!string.Equals(ap.ThreadId, normalizedThread, StringComparison.Ordinal)) continue;
+            if (!stopAllInRoom && !string.Equals(ap.BotId, botId, StringComparison.Ordinal)) continue;
+            if (_approvals.TryRemove(kv.Key, out var removed))
+            {
+                clearedApprovals.Add(removed);
+            }
+        }
+
+        var targets = new List<StopCancelTarget>(affectedMembers.Count + extraTargets.Count);
         foreach (var member in affectedMembers)
+        {
+            targets.Add(new StopCancelTarget(member.BotId, member.ChatId, roomKey));
+        }
+        foreach (var (chatId, targetBotId) in extraTargets)
+        {
+            targets.Add(new StopCancelTarget(targetBotId, chatId, roomKey));
+        }
+        return (targets, clearedApprovals);
+    }
+
+    private async Task StopRoomLockedAsync(BotGroupDefinition group, string? threadId, string? botId, CancellationToken cancellationToken)
+    {
+        var (targets, clearedApprovals) = StopRoomLocked(group, threadId, botId);
+        await CancelStoppedTargetsAsync(targets, clearedApprovals).ConfigureAwait(false);
+    }
+
+    private async Task CancelStoppedTargetsAsync(
+        IReadOnlyList<StopCancelTarget> targets,
+        IReadOnlyList<BotGroupPendingApproval> clearedApprovals)
+    {
+        foreach (var approval in clearedApprovals)
+        {
+            try { approval.Respond(null); } catch { }
+        }
+
+        if (targets.Count == 0) return;
+
+        var seen = new HashSet<(string ChatId, string RoomKey)>();
+        var tasks = new List<Task>(targets.Count);
+        foreach (var target in targets)
+        {
+            if (!seen.Add((target.ChatId, target.RoomKey))) continue;
+            tasks.Add(CancelSingleTargetAsync(target));
+        }
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
+    private async Task CancelSingleTargetAsync(StopCancelTarget target)
+    {
+        try
         {
             if (StopOverride is { } stopOver)
             {
-                await stopOver(member.BotId, member.ChatId).ConfigureAwait(false);
-                continue;
+                await stopOver(target.BotId, target.ChatId).ConfigureAwait(false);
+                return;
             }
-            var control = _tabs()?.Find(member.ChatId);
-            if (control is Avalonia.Controls.Control avaloniaControl && avaloniaControl.DataContext is ICollabSessionBridge bridge)
+            var bridge = TryGetLiveBridge(target.ChatId);
+            if (bridge is not null)
             {
-                bridge.CancelQueuedCollabPrompts(threadId: roomKey);
+                bridge.CancelQueuedCollabPrompts(threadId: target.RoomKey);
                 await bridge.CancelActiveTurnAsync().ConfigureAwait(false);
             }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Best-effort cancellation: never let one member block stopping the remaining members.
+        }
+    }
+
+    private ICollabSessionBridge? TryGetLiveBridge(string chatId)
+    {
+        if (TryGetLiveAgentTab(chatId) is { } liveVm)
+        {
+            return liveVm;
+        }
+        if (_tabs()?.Find(chatId) is Avalonia.Controls.Control avaloniaControl
+            && avaloniaControl.DataContext is ICollabSessionBridge bridge)
+        {
+            return bridge;
+        }
+        return null;
+    }
+
+    private void CancelOperationToken(string operationId)
+    {
+        if (_operationCts.TryGetValue(operationId, out var cts))
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
     }
 

@@ -22,6 +22,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
     private readonly IGitService _git;
     private readonly IFileTreeService _files;
     private readonly ISettingsStore _settings;
+    private DiffTabRequest _request;
     private readonly UiContext _ui = new();
     private readonly List<IDisposable> _watches = [];
     private CodeFileText _worktreeDocument = CodeFileText.Empty;
@@ -34,7 +35,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
 
     public DiffTabViewModel(DiffTabRequest request, IGitService git, IFileTreeService files, ISettingsStore settings)
     {
-        Request = request;
+        _request = request;
         _git = git;
         _files = files;
         _settings = settings;
@@ -61,8 +62,23 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         _ = RefreshAsync();
     }
 
-    public DiffTabRequest Request { get; }
+    public DiffTabRequest Request => _request;
     public string Title { get; }
+
+    /// <summary>Updates fallback diff snapshots or repository metadata when re-opening an existing diff tab.</summary>
+    public void UpdateRequest(DiffTabRequest request)
+    {
+        if (request.FallbackOriginalText is not null || request.FallbackModifiedText is not null)
+        {
+            _request = _request with
+            {
+                RepositoryRoot = string.IsNullOrWhiteSpace(request.RepositoryRoot) ? _request.RepositoryRoot : request.RepositoryRoot,
+                Path = string.IsNullOrWhiteSpace(request.Path) ? _request.Path : request.Path,
+                FallbackOriginalText = request.FallbackOriginalText ?? _request.FallbackOriginalText,
+                FallbackModifiedText = request.FallbackModifiedText ?? _request.FallbackModifiedText,
+            };
+        }
+    }
 
     /// <summary>The terminal's font; null is the theme's monospace stack.</summary>
     public string? MonoFontFamily { get; }
@@ -234,6 +250,37 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
                     if (CodeFileText.TryDecode(bytes, out var decoded)) worktreeDoc = decoded;
                 }
             }
+            else if (diff is null or { Kind: not GitFileDiffKind.Text }
+                && (Request.FallbackOriginalText is not null || Request.FallbackModifiedText is not null))
+            {
+                var fallbackOriginal = Request.FallbackOriginalText ?? "";
+                var fallbackModified = Request.FallbackModifiedText ?? "";
+                if (Request.Commit is null && !Request.Staged && File.Exists(Request.FullPath))
+                {
+                    try
+                    {
+                        var bytes = await Task.Run(() => File.ReadAllBytes(Request.FullPath));
+                        if (CodeFileText.TryDecode(bytes, out var decoded))
+                        {
+                            diskHash = SHA256.HashData(bytes);
+                            diskLength = bytes.Length;
+                            worktreeDoc = decoded;
+                            if (!string.IsNullOrEmpty(decoded.Text) || string.IsNullOrEmpty(fallbackModified))
+                            {
+                                fallbackModified = decoded.Text;
+                            }
+                        }
+                    }
+                    catch (IOException)
+                    {
+                    }
+                }
+                diff = BuildFallbackDiff(fallbackOriginal, fallbackModified);
+                if (experiments.DiffEditor && diff is { Kind: GitFileDiffKind.Text, IsTruncated: false })
+                {
+                    pair = new GitFileDiffPair(fallbackOriginal, fallbackModified, CanEditModified: worktreeDoc is not null);
+                }
+            }
         }
         catch (Exception)
         {
@@ -242,6 +289,86 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         }
         if (version != _version || _disposed) return;
         Apply(diff, pair, worktreeDoc, diskHash, diskLength);
+    }
+
+    private static GitFileDiff BuildFallbackDiff(string originalText, string modifiedText)
+    {
+        var oldLines = SplitLines(originalText);
+        var newLines = SplitLines(modifiedText);
+        if (oldLines.Length == 0 && newLines.Length == 0)
+        {
+            return GitFileDiff.Of(GitFileDiffKind.Empty);
+        }
+
+        var prefix = 0;
+        while (prefix < oldLines.Length && prefix < newLines.Length && oldLines[prefix] == newLines[prefix])
+        {
+            prefix++;
+        }
+        var suffix = 0;
+        while (suffix < oldLines.Length - prefix
+            && suffix < newLines.Length - prefix
+            && oldLines[oldLines.Length - 1 - suffix] == newLines[newLines.Length - 1 - suffix])
+        {
+            suffix++;
+        }
+
+        var removedCount = oldLines.Length - prefix - suffix;
+        var addedCount = newLines.Length - prefix - suffix;
+        if (removedCount == 0 && addedCount == 0)
+        {
+            return GitFileDiff.Of(GitFileDiffKind.Empty);
+        }
+
+        var lines = new List<GitDiffLine>();
+        var totalLines = 0;
+        void AddLine(GitDiffLineKind kind, int? oldNo, int? newNo, string text)
+        {
+            totalLines++;
+            if (lines.Count >= GitDiffParser.MaxLines) return;
+            var clipped = text.Length > GitDiffParser.MaxLineLength ? text[..GitDiffParser.MaxLineLength] : text;
+            lines.Add(new GitDiffLine(kind, oldNo, newNo, clipped));
+        }
+
+        const int context = 3;
+        var ctxStart = Math.Max(0, prefix - context);
+        var ctxEnd = Math.Min(suffix, context);
+        var hunkOldStart = oldLines.Length == 0 ? 0 : ctxStart + 1;
+        var hunkNewStart = newLines.Length == 0 ? 0 : ctxStart + 1;
+        var hunkOldCount = (prefix - ctxStart) + removedCount + ctxEnd;
+        var hunkNewCount = (prefix - ctxStart) + addedCount + ctxEnd;
+        AddLine(GitDiffLineKind.Hunk, null, null, $"@@ -{hunkOldStart},{hunkOldCount} +{hunkNewStart},{hunkNewCount} @@");
+
+        for (var i = ctxStart; i < prefix; i++)
+        {
+            AddLine(GitDiffLineKind.Context, i + 1, i + 1, oldLines[i]);
+        }
+        for (var i = 0; i < removedCount; i++)
+        {
+            var idx = prefix + i;
+            AddLine(GitDiffLineKind.Removed, idx + 1, null, oldLines[idx]);
+        }
+        for (var i = 0; i < addedCount; i++)
+        {
+            var idx = prefix + i;
+            AddLine(GitDiffLineKind.Added, null, idx + 1, newLines[idx]);
+        }
+        for (var i = 0; i < ctxEnd; i++)
+        {
+            var oldIdx = oldLines.Length - suffix + i;
+            var newIdx = newLines.Length - suffix + i;
+            AddLine(GitDiffLineKind.Context, oldIdx + 1, newIdx + 1, oldLines[oldIdx]);
+        }
+
+        return new GitFileDiff(GitFileDiffKind.Text, lines, totalLines, addedCount, removedCount);
+    }
+
+    private static string[] SplitLines(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return [];
+        var normalized = text.Contains('\r') ? text.Replace("\r\n", "\n") : text;
+        if (normalized.EndsWith('\n')) normalized = normalized[..^1];
+        return normalized.Length == 0 ? [] : normalized.Split('\n');
     }
 
     private void Apply(GitFileDiff? diff, GitFileDiffPair? pair, CodeFileText? worktreeDoc, byte[]? diskHash, long diskLength)

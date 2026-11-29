@@ -27,6 +27,21 @@ public static class BotGroupContextBuilder
     }
 
     /// <summary>
+    /// Extracts the requester bot's reply content around <paramref name="mentionStartIndex"/> for display
+    /// when inspecting a bot-to-bot @mention handoff pill.
+    /// </summary>
+    public static string? ExtractHandoffContent(string? fullReply, int mentionStartIndex = 0)
+    {
+        if (string.IsNullOrWhiteSpace(fullReply)) return null;
+        var trimmed = fullReply.Trim();
+        const int maxFullLength = HandoffExcerptBefore + HandoffExcerptAfter;
+        if (trimmed.Length <= maxFullLength) return trimmed;
+        var leadingTrimmed = fullReply.Length - fullReply.TrimStart().Length;
+        var adjustedAt = Math.Clamp(mentionStartIndex - leadingTrimmed, 0, trimmed.Length);
+        return Excerpt(trimmed, adjustedAt, HandoffExcerptBefore, HandoffExcerptAfter);
+    }
+
+    /// <summary>
     /// Collects room posts and other members' completed replies since <paramref name="member"/> last ran
     /// a non-error turn in this room (or all recent history if the member has not spoken yet).
     /// </summary>

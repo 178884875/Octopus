@@ -193,6 +193,10 @@ public sealed class BotGroupMessage
     public string? RequesterBotId { get; set; }
     public string? RequesterBotName { get; set; }
     public bool IsMentionHandoff { get; set; }
+    /// <summary>The requester bot's message content/excerpt that contained the @mention triggering this handoff.</summary>
+    public string? HandoffContent { get; set; }
+    /// <summary>The source turn operation id whose reply triggered this handoff.</summary>
+    public string? HandoffSourceOperationId { get; set; }
     /// <summary>True when automatic handoff stopped because <see cref="HopDepth"/> reached the group's hop budget.</summary>
     public bool PausedByHopLimit { get; set; }
     /// <summary>Pending targets held when <see cref="PausedByHopLimit"/> is true, so the user can resume them.</summary>

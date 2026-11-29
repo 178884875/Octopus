@@ -83,6 +83,7 @@ public sealed class AgentGuiIssuesTests
         window.Show();
         try
         {
+            vm.EnsureStarted();
             await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
             Assert.False(vm.PlanPreview.IsOpen);
             Assert.Null(vm.ActivePlanPreview);
@@ -391,6 +392,103 @@ public sealed class AgentGuiIssuesTests
     }
 
     [AvaloniaFact]
+    public async Task Issue64_BotMode_ClickingImpactedFileOpensDiffAndFileInBotDockEvenOutsideGitRepo()
+    {
+        var externalDir = Directory.CreateTempSubdirectory("octopus-issue64-external-").FullName;
+        var externalFile = Path.Combine(externalDir, "http.go");
+        await File.WriteAllTextAsync(externalFile, "package manuscript\n\nfunc Serve() string { return \"v2\" }\n");
+
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var bots = AppHost.Get<Octopus.App.Bots.IBotService>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+        var workspace = AppHost.Get<WorkspaceViewModel>();
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.PromptHandler = (s, _, _, _) =>
+            {
+                s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "tc-bot-edit-1",
+                    Name = "edit_file",
+                    Kind = "edit",
+                    Title = "Edit http.go",
+                    Status = "completed",
+                    Diffs =
+                    [
+                        new AcpToolDiff
+                        {
+                            Path = externalFile,
+                            OldText = "package manuscript\n\nfunc Serve() string { return \"v1\" }\n",
+                            NewText = "package manuscript\n\nfunc Serve() string { return \"v2\" }\n",
+                        },
+                    ],
+                }));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+        };
+
+        var bot = bots.CreateBot(new Octopus.App.Bots.NewBotRequest("Bot-16", "opencode", "#5b5bd6", "blank", null));
+        bots.SelectBot(bot.Id);
+        Dispatcher.UIThread.RunJobs();
+
+        var backing = bots.GetBackingProject(bot);
+        var homeItem = backing.Items.Single(i => i.Id == bot.HomeChatId);
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(backing, homeItem));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var layout = Assert.IsType<TKCode.Arc.DockLayout>(workspace.CurrentLayout);
+
+        try
+        {
+            vm.EnsureStarted();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Update http.go";
+            await vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.ImpactedFiles.Count == 1);
+
+            var impacted = Assert.Single(vm.ImpactedFiles);
+            Assert.True(impacted.CanOpenDiff);
+            Assert.True(impacted.CanOpenFile);
+
+            // 1) Primary click opens a DiffTabView inside the active Bot dock and renders the inline diff even outside a git repo.
+            impacted.OpenPrimaryCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+
+            var diffPane = Assert.Single(layout.Workspace.AllPanes(), p => p.Id.StartsWith("diff:worktree:", StringComparison.Ordinal));
+            Assert.Same(diffPane, layout.ActivePane);
+            var diffView = Assert.IsType<Octopus.App.Files.DiffTabView>(diffPane.Content);
+            var diffVm = Assert.IsType<Octopus.App.Files.DiffTabViewModel>(diffView.DataContext);
+            await WaitUntilAsync(() => diffVm.Rows.Count > 0);
+            Assert.Null(diffVm.Notice);
+            Assert.Equal(1, diffVm.Added);
+            Assert.Equal(1, diffVm.Removed);
+
+            // 2) OpenFileCommand opens the file tab inside the Bot's backing project & dock (not a hidden regular project).
+            impacted.OpenFileCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            var openedFileItem = Assert.Single(backing.Items, i => i.Kind == ProjectItemKind.File && i.FilePath == externalFile);
+            Assert.Equal(openedFileItem.Id, backing.ActiveItemId);
+            Assert.NotNull(layout.Workspace.FindPane(openedFileItem.Id));
+
+            // Closing the ephemeral diff pane leaves the Bot's backing items intact.
+            layout.Close(diffPane);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Contains(backing.Items, i => i.Id == openedFileItem.Id);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            await vm.CloseAsync();
+            bots.DeleteBot(bot.Id);
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(externalDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
     public void Composer_model_picker_groups_by_provider_tag_filters_by_pill_and_uses_adaptive_popovers()
     {
         var catalog = AppHost.Get<IAgentCatalog>();
@@ -610,6 +708,7 @@ public sealed class AgentGuiIssuesTests
         window.Show();
         try
         {
+            vm.EnsureStarted();
             await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
 
             var taskEvents = new List<NotifyCollectionChangedAction>();

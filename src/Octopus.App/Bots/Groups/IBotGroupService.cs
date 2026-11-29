@@ -125,6 +125,9 @@ public interface IBotGroupService
 
     Task StopAsync(string groupId, string? threadId = null, string? botId = null, CancellationToken cancellationToken = default);
 
+    /// <summary>Stops all active and queued turns across the main room and every thread of <paramref name="groupId"/>.</summary>
+    Task StopAllRoomsAsync(string groupId, CancellationToken cancellationToken = default);
+
     Task<bool> ContinueHandoffAsync(string groupId, string pausedMessageId, int extraHops = 3, CancellationToken cancellationToken = default);
 
     IReadOnlyList<BotGroupPendingApproval> GetPendingApprovals(string? groupId = null, string? threadId = null);
@@ -138,4 +141,7 @@ public interface IBotGroupService
 
     /// <summary>Opens the backing member chat tab so the user can inspect the bot's detailed tool/thinking transcript.</summary>
     void OpenMemberSessionInspector(string botId, string chatId);
+
+    /// <summary>Resolves the requester bot's reply content for a mention handoff (including legacy messages persisted without <see cref="BotGroupMessage.HandoffContent"/>).</summary>
+    string? ResolveHandoffContent(string groupId, BotGroupMessage message);
 }

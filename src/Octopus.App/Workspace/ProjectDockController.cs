@@ -195,7 +195,11 @@ public sealed class ProjectDockController : IDisposable
         var key = request.Key;
         if (_panes.TryGetValue(key, out var existing))
         {
-            ((existing.Content as Control)?.DataContext as DiffTabViewModel)?.Refresh();
+            if (existing.Content is Control { DataContext: DiffTabViewModel diffVm })
+            {
+                diffVm.UpdateRequest(request);
+                diffVm.Refresh();
+            }
             FocusInLayout(existing, focusContent: _active);
             return;
         }

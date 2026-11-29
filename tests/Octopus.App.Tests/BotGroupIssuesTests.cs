@@ -409,6 +409,169 @@ public sealed class BotGroupIssuesTests : IDisposable
         Assert.Equal("-5", vmModels.RemovedText);
     }
 
+    // ---- Issue #65: Stop All stops every thread, clears spinner/approvals, and cancels in-flight turns ----
+
+    [AvaloniaFact]
+    public async Task Issue65_StopAllCommand_StopsAllThreadsClearsSpinnerApprovalsAndBlocksLateHandoffs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = CreateHarness();
+        var botA = harness.CreateBot("运维工程师");
+        var botB = harness.CreateBot("测试工程师");
+        var group = harness.Groups.CreateGroup(new CreateBotGroupRequest(
+            "项目开发群",
+            [botA.Id, botB.Id],
+            new BotGroupReplyMode { Kind = BotGroupReplyModeKind.All }));
+
+        var thread = await harness.Groups.CreateThreadAsync(group.Id, ct);
+        var rev = harness.Groups.FindGroup(group.Id)!.Revision;
+
+        // Main room turn finishes, while the secondary thread still has active turns + a pending approval.
+        await harness.Groups.SendMessageAsync(group.Id, rev, "主房间核查", threadId: null, cancellationToken: ct);
+        foreach (var d in harness.Deliveries.ToList())
+        {
+            await harness.Groups.HandleTurnSettledAsync(d.ChatId, d.OperationId, "主房间已完成", cancelled: false, error: null);
+        }
+
+        await harness.Groups.SendMessageAsync(group.Id, rev, "子话题排查", threadId: thread.Id, cancellationToken: ct);
+        var threadDeliveries = harness.Deliveries.Skip(2).ToList();
+        Assert.Equal(2, threadDeliveries.Count);
+
+        var approvalResponse = (string?)"unanswered";
+        var threadMemberA = harness.Groups.FindGroup(group.Id)!.GetRoomMembers(thread.Id).Single(m => m.BotId == botA.Id);
+        harness.Groups.RegisterPendingApproval(new BotGroupPendingApproval(
+            "ap-thread-stop",
+            group.Id,
+            thread.Id,
+            botA.Id,
+            botA.Name,
+            botA.Color,
+            threadMemberA.ChatId,
+            "Run command",
+            "echo test",
+            warningMessage: null,
+            [new AcpPermissionOption { OptionId = "allow", Name = "Allow", Kind = "allow_once" }],
+            opt => { approvalResponse = opt; return true; }));
+
+        // User is viewing the main room: header spinner is spinning because the thread is still working.
+        harness.Groups.SelectGroup(group.Id, threadId: null);
+        using var vm = harness.CreateRoomViewModel();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(vm.IsWorking);
+        Assert.True(harness.Groups.IsGroupWorking(group.Id));
+
+        // Clicking Stop All must stop BOTH main room and threads, clear approvals, and stop the spinner.
+        await vm.StopAllCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(harness.Groups.IsGroupWorking(group.Id));
+        Assert.False(vm.IsWorking);
+        Assert.Empty(harness.Groups.GetPendingApprovals(group.Id));
+        Assert.Null(approvalResponse);
+
+        var room = harness.GroupStore.ReadRoom(group.Id);
+        Assert.DoesNotContain(
+            room.Messages.SelectMany(m => m.Turns),
+            t => t.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running);
+        Assert.Contains(harness.Stopped, s => s.ChatId == threadMemberA.ChatId);
+    }
+
+    // ---- Issue #66: Clickable bot @mention handoff pill reveals the exact @ content ----
+
+    [AvaloniaFact]
+    public async Task Issue66_HandoffPill_PersistsResolvesLegacyAndTogglesExpandedContent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = CreateHarness();
+        var botA = harness.CreateBot("全能支持工程师");
+        var botB = harness.CreateBot("总调度主控");
+        var group = harness.Groups.CreateGroup(new CreateBotGroupRequest(
+            "项目开发群",
+            [botA.Id, botB.Id],
+            new BotGroupReplyMode { Kind = BotGroupReplyModeKind.Mentions }));
+
+        await harness.Groups.SendMessageAsync(group.Id, group.Revision, "@全能支持工程师 请检查最新接口", cancellationToken: ct);
+        var dA = Assert.Single(harness.Deliveries);
+        const string replyWithMention = "已核对完差异。\n\n@总调度主控 请优先处理旧书风格配置被重写的问题，并安排回归验收。";
+        await harness.Groups.HandleTurnSettledAsync(dA.ChatId, dA.OperationId, replyWithMention, cancelled: false, error: null);
+
+        // Verify persisted handoff message includes HandoffContent & round-trips through NativeAOT JSON context.
+        var roomDoc = harness.GroupStore.ReadRoom(group.Id);
+        var handoffMsg = Assert.Single(roomDoc.Messages, m => m.IsMentionHandoff);
+        Assert.Equal(dA.OperationId, handoffMsg.HandoffSourceOperationId);
+        Assert.Contains("@总调度主控 请优先处理旧书风格配置被重写的问题", handoffMsg.HandoffContent);
+
+        var json = JsonSerializer.Serialize(roomDoc, OctopusJsonContext.FileTypeInfo<BotGroupRoomDocument>());
+        var roundTripped = JsonSerializer.Deserialize(json, OctopusJsonContext.FileTypeInfo<BotGroupRoomDocument>());
+        var persistedHandoff = Assert.Single(roundTripped!.Messages, m => m.IsMentionHandoff);
+        Assert.Equal(handoffMsg.HandoffContent, persistedHandoff.HandoffContent);
+
+        // ViewModel renders the handoff pill as expandable and highlights the @mention inside its content.
+        using var vm = harness.CreateRoomViewModel();
+        Dispatcher.UIThread.RunJobs();
+        var handoffVm = Assert.Single(vm.Messages, m => m.IsHandoffLine);
+        Assert.True(handoffVm.HasHandoffContent);
+        Assert.False(handoffVm.IsHandoffExpanded);
+        Assert.Contains("旧书风格配置被重写", handoffVm.HandoffContent);
+        Assert.Contains(handoffVm.HandoffContentSegments, s => s.IsMention && s.Text == "@总调度主控");
+
+        handoffVm.ToggleHandoffExpandedCommand.Execute(null);
+        Assert.True(handoffVm.IsHandoffExpanded);
+        handoffVm.ToggleHandoffExpandedCommand.Execute(null);
+        Assert.False(handoffVm.IsHandoffExpanded);
+
+        // Legacy persisted handoff messages without HandoffContent still resolve content from the source turn's Reply.
+        var legacyMsg = new BotGroupMessage
+        {
+            Id = $"handoff:{dA.OperationId}:{botB.Id}",
+            GroupId = group.Id,
+            IsOwner = false,
+            IsMentionHandoff = true,
+            RequesterBotId = botA.Id,
+            RequesterBotName = botA.Name,
+            HandoffContent = null,
+            HandoffSourceOperationId = null,
+        };
+        var resolvedLegacy = harness.Groups.ResolveHandoffContent(group.Id, legacyMsg);
+        Assert.Contains("@总调度主控 请优先处理旧书风格配置被重写的问题", resolvedLegacy);
+    }
+
+    // ---- Issue #64 (Group Room): Clicking an impacted file opens the file directly in the Bot dock ----
+
+    [AvaloniaFact]
+    public async Task Issue64_BotGroupImpactedFile_ClickOpensExistingFileInOwningBotDock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = CreateHarness();
+        var botA = harness.CreateBot("后端开发");
+        var group = harness.Groups.CreateGroup(new CreateBotGroupRequest("开发群", [botA.Id]));
+
+        var targetFile = Path.Combine(_tempRoot, "service.go");
+        await File.WriteAllTextAsync(targetFile, "package service\n", ct);
+
+        await harness.Groups.SendMessageAsync(group.Id, group.Revision, "@后端开发 更新 service.go", cancellationToken: ct);
+        var dA = Assert.Single(harness.Deliveries);
+        await harness.Groups.HandleTurnSettledAsync(
+            dA.ChatId,
+            dA.OperationId,
+            "已更新",
+            cancelled: false,
+            error: null,
+            impactedFiles: [new BotGroupFileChange { Path = targetFile, Kind = "edit", AddedLines = 3, RemovedLines = 1 }]);
+
+        using var vm = harness.CreateRoomViewModel();
+        Dispatcher.UIThread.RunJobs();
+        var fileVm = Assert.Single(vm.ImpactedFiles);
+        vm.IsImpactedFilesOpen = true;
+
+        fileVm.InspectCommand.Execute(null);
+
+        Assert.False(vm.IsImpactedFilesOpen);
+        var backing = harness.Bots.GetBackingProject(botA);
+        var opened = Assert.Single(backing.Items, i => i.Kind == Octopus.Core.Projects.ProjectItemKind.File && i.FilePath == targetFile);
+        Assert.Equal(opened.Id, backing.ActiveItemId);
+    }
+
     // ---- Headless UI smoke test covering all new XAML controls & compiled bindings ----
 
     [AvaloniaFact]
@@ -462,6 +625,7 @@ public sealed class BotGroupIssuesTests : IDisposable
         public BotService Bots { get; }
         public BotGroupService Groups { get; }
         public List<DeliveryRecord> Deliveries { get; } = [];
+        public List<(string BotId, string ChatId)> Stopped { get; } = [];
         public List<AppliedPermRecord> AppliedPermissions { get; } = [];
 
         public IssueHarness(string rootDir)
@@ -480,7 +644,11 @@ public sealed class BotGroupIssuesTests : IDisposable
                     Deliveries.Add(new DeliveryRecord(bot.Id, chatId, opId, prompt));
                     return Task.FromResult(true);
                 },
-                StopOverride = (_, _) => Task.CompletedTask,
+                StopOverride = (botId, chatId) =>
+                {
+                    Stopped.Add((botId, chatId));
+                    return Task.CompletedTask;
+                },
                 PermissionModeAppliedOverride = (botId, chatId, mode) =>
                     AppliedPermissions.Add(new AppliedPermRecord(botId, chatId, mode)),
             };

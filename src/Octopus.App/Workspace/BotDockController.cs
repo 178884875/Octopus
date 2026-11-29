@@ -23,6 +23,7 @@ public sealed class BotDockController : IDisposable
     private readonly CloseConfirmation _confirmation;
     private readonly Action<Action> _postBackground;
     private readonly Dictionary<string, DockPane> _panes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _diffKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _approvedClose = new(StringComparer.Ordinal);
     private readonly HashSet<Func<Task>> _pendingReleases = [];
     private bool _syncing;
@@ -131,6 +132,34 @@ public sealed class BotDockController : IDisposable
         }
     }
 
+    public void OpenDiff(DiffTabRequest request)
+    {
+        var key = request.Key;
+        if (_panes.TryGetValue(key, out var existing))
+        {
+            if (existing.Content is Control { DataContext: DiffTabViewModel diffVm })
+            {
+                diffVm.UpdateRequest(request);
+                diffVm.Refresh();
+            }
+            Focus(existing);
+            return;
+        }
+        var control = _registry.GetOrCreateDiff(request);
+        var pane = new DockPane
+        {
+            Id = key,
+            Title = (control.DataContext as DiffTabViewModel)?.Title ?? Path.GetFileName(request.Path),
+            Icon = ArcIcons.FileText,
+            CanFloat = false,
+            Content = control,
+        };
+        _panes[key] = pane;
+        _diffKeys.Add(key);
+        OpenPane(pane);
+        Focus(pane);
+    }
+
     public void CloseActive()
     {
         if (Layout.ActivePane is { } pane)
@@ -178,6 +207,7 @@ public sealed class BotDockController : IDisposable
             _ = release();
         }
         _panes.Clear();
+        _diffKeys.Clear();
         _pendingReleases.Clear();
     }
 
@@ -207,9 +237,12 @@ public sealed class BotDockController : IDisposable
     private void OnActivePaneChanged(object? sender, EventArgs e)
     {
         if (_syncing || _loading || _disposed || !_active || Layout.ActivePane is not { } pane) return;
-        _syncing = true;
-        try { _bots.ActivateBackingItem(_botId, pane.Id); }
-        finally { _syncing = false; }
+        if (!_diffKeys.Contains(pane.Id))
+        {
+            _syncing = true;
+            try { _bots.ActivateBackingItem(_botId, pane.Id); }
+            finally { _syncing = false; }
+        }
         Dispatcher.UIThread.Post(() =>
         {
             if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
@@ -224,6 +257,10 @@ public sealed class BotDockController : IDisposable
         if (content is FileTabView fileView)
         {
             return fileView.Model?.HasUnsavedChanges == true;
+        }
+        if (content is DiffTabView { DataContext: DiffTabViewModel diffVm })
+        {
+            return diffVm.HasUnsavedChanges;
         }
         if (content is AgentGuiTabView)
         {
@@ -269,6 +306,7 @@ public sealed class BotDockController : IDisposable
     {
         if (e.Pane is null || _syncing) return;
         var id = e.Pane.Id;
+        var isDiff = _diffKeys.Remove(id);
         _panes.Remove(id);
         e.Pane.Content = null;
         e.Pane.Icon = null;
@@ -279,7 +317,10 @@ public sealed class BotDockController : IDisposable
         try
         {
             release = _registry.CaptureForRelease(id);
-            _bots.CloseBackingItem(_botId, id);
+            if (!isDiff)
+            {
+                _bots.CloseBackingItem(_botId, id);
+            }
         }
         catch
         {
@@ -339,9 +380,9 @@ public sealed class BotDockController : IDisposable
             }
         }
 
-        // Close panes whose items were removed
+        // Close panes whose items were removed (ephemeral diff panes live outside _backing.Items)
         var liveIds = _backing.Items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var staleId in _panes.Keys.Where(id => !liveIds.Contains(id)).ToList())
+        foreach (var staleId in _panes.Keys.Where(id => !liveIds.Contains(id) && !_diffKeys.Contains(id)).ToList())
         {
             if (_panes.TryGetValue(staleId, out var stale))
             {

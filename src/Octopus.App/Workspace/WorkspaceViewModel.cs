@@ -318,7 +318,11 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         else CurrentController?.CycleTab(delta);
     }
 
-    public void OpenDiff(DiffTabRequest request) => CurrentController?.OpenDiff(request);
+    public void OpenDiff(DiffTabRequest request)
+    {
+        if (CurrentBotController is { } botController) botController.OpenDiff(request);
+        else CurrentController?.OpenDiff(request);
+    }
 
     public void FocusActive()
     {

@@ -243,7 +243,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         int RemovedLines,
         string AgentLabel,
         string? AgentId,
-        long Sequence);
+        long Sequence,
+        string? OriginalText = null,
+        string? ModifiedText = null);
 
     private sealed record OrchestrationSnapshot(
         bool HasWorkflowTasks,
@@ -400,6 +402,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private volatile bool _dropLateTurnEvents;
     private readonly object _fileImpactGate = new();
     private readonly Dictionary<string, List<RecordedFileImpact>> _localFileImpactsByToolId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string? OriginalText, string? ModifiedText)> _impactedDiffByKey = new(StringComparer.Ordinal);
     private long _fileImpactSequence;
     private int _lastImpactedCount;
     private int _lastImpactedAdded;
@@ -2933,6 +2936,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 return Task.CompletedTask;
             }
+            RejectAllPendingApprovals();
+            if (State == AgentGuiState.Connecting && QueuedPrompts.Count == 0)
+            {
+                try { _connectCts?.Cancel(); } catch (ObjectDisposedException) { }
+            }
             return RequestCancelActiveTurnAsync(isManualStop: true);
         }
 
@@ -2941,6 +2949,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return CancelOnUi();
         }
         return Dispatcher.UIThread.InvokeAsync(CancelOnUi);
+    }
+
+    private void RejectAllPendingApprovals()
+    {
+        foreach (var approval in PendingApprovals)
+        {
+            if (!approval.IsResolved)
+            {
+                approval.TryRespond(null);
+            }
+        }
     }
 
     /// <summary>
@@ -2964,6 +2983,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (isManualStop)
         {
             _manualStopRequested = true;
+            RejectAllPendingApprovals();
             if (_urgentPrompt is { } pendingUrgent)
             {
                 _urgentPrompt = null;
@@ -3250,10 +3270,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (string.IsNullOrWhiteSpace(path)) return;
         var full = Path.IsPathRooted(path) ? path : Path.Combine(WorkingDirectory, path);
-        if (File.Exists(full))
+        if (!File.Exists(full)) return;
+        if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
-            _opener.OpenFile(full);
+            _bots.OpenFile(ownerBot.Id, full);
+            return;
         }
+        _opener.OpenFile(full);
     }
 
     /// <summary>Opens the Style 2 full-script viewer modal for a large/multiline Bash command.</summary>
@@ -3337,14 +3360,71 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(HasExpandedBackgroundShellLogs));
     }
 
-    /// <summary>Opens the file's live Git working-tree diff inside Octopus's native DiffTabView.</summary>
+    /// <summary>Opens the file's live Git working-tree diff (or captured inline tool diff) inside Octopus's native DiffTabView.</summary>
     public void OpenToolDiff(string path)
     {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        var (key, full, _) = NormalizeImpactedPath(path);
         var commands = _workspaceCommands?.Invoke();
-        if (commands is null || string.IsNullOrWhiteSpace(path)) return;
-        var full = Path.IsPathRooted(path) ? path : Path.Combine(WorkingDirectory, path);
-        var rel = Path.GetRelativePath(WorkingDirectory, full).Replace('\\', '/');
-        commands.OpenDiff(new DiffTabRequest(WorkingDirectory, rel, full, Staged: false));
+        if (commands is null)
+        {
+            OpenToolFile(full);
+            return;
+        }
+
+        string? fallbackOriginal = null;
+        string? fallbackModified = null;
+        lock (_fileImpactGate)
+        {
+            if (_impactedDiffByKey.TryGetValue(key, out var snap))
+            {
+                fallbackOriginal = snap.OriginalText;
+                fallbackModified = snap.ModifiedText;
+            }
+        }
+
+        var repoRoot = TryFindGitRepositoryRoot(full);
+        if (repoRoot is null && fallbackOriginal is null && fallbackModified is null)
+        {
+            if (File.Exists(full))
+            {
+                OpenToolFile(full);
+                return;
+            }
+        }
+
+        var effectiveRoot = repoRoot ?? WorkingDirectory;
+        var rel = !string.IsNullOrWhiteSpace(effectiveRoot)
+            ? Path.GetRelativePath(effectiveRoot, full).Replace('\\', '/')
+            : Path.GetFileName(full);
+        commands.OpenDiff(new DiffTabRequest(
+            effectiveRoot,
+            rel,
+            full,
+            Staged: false,
+            FallbackOriginalText: fallbackOriginal,
+            FallbackModifiedText: fallbackModified));
+    }
+
+    private static string? TryFindGitRepositoryRoot(string fullPath)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(fullPath));
+            while (!string.IsNullOrWhiteSpace(dir))
+            {
+                var dotGit = Path.Combine(dir, ".git");
+                if (Directory.Exists(dotGit) || File.Exists(dotGit))
+                {
+                    return dir;
+                }
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException or UnauthorizedAccessException)
+        {
+        }
+        return null;
     }
 
     /// <summary>Navigates prompt history up (older) when the composer is single-line.</summary>
@@ -4748,6 +4828,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         lock (_fileImpactGate)
         {
             _localFileImpactsByToolId.Clear();
+            _impactedDiffByKey.Clear();
         }
         IsImpactedFilesOpen = false;
         RefreshImpactedFiles();
@@ -4777,7 +4858,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var status = prev is not null && prev.Status == "A" && item.Status == "M" ? "A" : item.Status;
                     var added = item.AddedLines > 0 || item.RemovedLines > 0 ? item.AddedLines : (prev?.AddedLines ?? 0);
                     var removed = item.AddedLines > 0 || item.RemovedLines > 0 ? item.RemovedLines : (prev?.RemovedLines ?? 0);
-                    merged.Add(item with { Status = status, AddedLines = added, RemovedLines = removed, Sequence = prev?.Sequence ?? seq });
+                    var originalText = prev?.OriginalText ?? item.OriginalText;
+                    var modifiedText = item.ModifiedText ?? prev?.ModifiedText;
+                    merged.Add(item with
+                    {
+                        Status = status,
+                        AddedLines = added,
+                        RemovedLines = removed,
+                        Sequence = prev?.Sequence ?? seq,
+                        OriginalText = originalText,
+                        ModifiedText = modifiedText,
+                    });
                 }
                 if (!FileImpactsEqual(existing, merged))
                 {
@@ -4821,7 +4912,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     : string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText) && kind != "move"
                         ? "A"
                         : "M";
-                results.Add(new RecordedFileImpact(key, full, rel, status, added, removed, sourceAgentLabel, sourceAgentId, 0));
+                results.Add(new RecordedFileImpact(
+                    key,
+                    full,
+                    rel,
+                    status,
+                    added,
+                    removed,
+                    sourceAgentLabel,
+                    sourceAgentId,
+                    0,
+                    diff.OldText ?? (status == "A" ? "" : null),
+                    diff.NewText ?? (status == "D" ? "" : null)));
             }
             return results;
         }
@@ -4852,6 +4954,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (rawPaths.Count == 0) return results;
 
         var inferredAdded = 0;
+        string? inferredContent = null;
         if (isWriteTool && update.RawInput is { ValueKind: JsonValueKind.Object } writeIn)
         {
             foreach (var contentProp in FileContentInputPropertyNames)
@@ -4860,6 +4963,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     && el.GetString() is { Length: > 0 } body)
                 {
                     inferredAdded = CountNormalizedLines(body);
+                    inferredContent = body;
                     break;
                 }
             }
@@ -4871,7 +4975,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             var (key, full, rel) = NormalizeImpactedPath(raw);
             if (key.Length == 0 || !seenInCall.Add(key)) continue;
-            results.Add(new RecordedFileImpact(key, full, rel, defaultStatus, inferredAdded, 0, sourceAgentLabel, sourceAgentId, 0));
+            results.Add(new RecordedFileImpact(
+                key,
+                full,
+                rel,
+                defaultStatus,
+                inferredAdded,
+                0,
+                sourceAgentLabel,
+                sourceAgentId,
+                0,
+                inferredContent is not null ? "" : null,
+                inferredContent));
         }
         return results;
     }
@@ -4977,7 +5092,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
 
         // Deduplicate by normalized path while preserving first-touch order, status priority, cumulative line stats, and agents.
-        var grouped = new Dictionary<string, (string FullPath, string RelativePath, string FirstStatus, string LastStatus, int Added, int Removed, List<string> Agents, string? FirstAgentId, int Touches, long MinSeq, long MaxSeq)>(StringComparer.Ordinal);
+        var grouped = new Dictionary<string, (string FullPath, string RelativePath, string FirstStatus, string LastStatus, int Added, int Removed, List<string> Agents, string? FirstAgentId, int Touches, long MinSeq, long MaxSeq, string? FirstOriginal, string? LastModified)>(StringComparer.Ordinal);
         foreach (var entry in collected)
         {
             if (!grouped.TryGetValue(entry.NormalizedKey, out var agg))
@@ -4996,12 +5111,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     entry.AgentId,
                     1,
                     entry.Sequence,
-                    entry.Sequence);
+                    entry.Sequence,
+                    entry.OriginalText,
+                    entry.ModifiedText);
             }
             else
             {
                 var firstStatus = entry.Sequence < agg.MinSeq ? entry.Status : agg.FirstStatus;
                 var lastStatus = entry.Sequence >= agg.MaxSeq ? entry.Status : agg.LastStatus;
+                var firstOriginal = entry.Sequence < agg.MinSeq
+                    ? (entry.OriginalText ?? agg.FirstOriginal)
+                    : (agg.FirstOriginal ?? entry.OriginalText);
+                var lastModified = entry.Sequence >= agg.MaxSeq
+                    ? (entry.ModifiedText ?? agg.LastModified)
+                    : (agg.LastModified ?? entry.ModifiedText);
                 if (!string.IsNullOrWhiteSpace(entry.AgentLabel)
                     && !agg.Agents.Contains(entry.AgentLabel, StringComparer.OrdinalIgnoreCase))
                 {
@@ -5018,7 +5141,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     agg.FirstAgentId ?? entry.AgentId,
                     agg.Touches + 1,
                     Math.Min(agg.MinSeq, entry.Sequence),
-                    Math.Max(agg.MaxSeq, entry.Sequence));
+                    Math.Max(agg.MaxSeq, entry.Sequence),
+                    firstOriginal,
+                    lastModified);
+            }
+        }
+
+        lock (_fileImpactGate)
+        {
+            _impactedDiffByKey.Clear();
+            foreach (var (key, agg) in grouped)
+            {
+                if (agg.FirstOriginal is not null || agg.LastModified is not null)
+                {
+                    _impactedDiffByKey[key] = (agg.FirstOriginal, agg.LastModified);
+                }
             }
         }
 
