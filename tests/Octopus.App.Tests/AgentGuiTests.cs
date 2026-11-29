@@ -2353,6 +2353,7 @@ public class AgentGuiTests
             md.Append(para2);
             Assert.Equal(full, md.Text);
             md.Seal();
+            Assert.Null(md.Stream);
             Assert.Equal(full, md.StaticText);
         }
         using (var mdStatic = new MarkdownBlockViewModel("Replayed static text", sealedInitial: true))

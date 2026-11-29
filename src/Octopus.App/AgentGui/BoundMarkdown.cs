@@ -92,13 +92,19 @@ public sealed class BoundMarkdown : Decorator
             return;
         }
 
+        var clearedStream = false;
         if (_markdown.Stream is not null)
         {
             _markdown.Stream = null;
+            clearedStream = true;
         }
         var text = block.StaticText ?? "";
-        if (!string.Equals(_markdown.Text, text, StringComparison.Ordinal))
+        if (clearedStream || !string.Equals(_markdown.Text, text, StringComparison.Ordinal))
         {
+            if (clearedStream && string.Equals(_markdown.Text, text, StringComparison.Ordinal))
+            {
+                _markdown.Text = "";
+            }
             _markdown.Text = text;
         }
     }

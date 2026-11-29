@@ -2129,17 +2129,27 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
         OnPropertyChanged(nameof(Text));
     }
 
-    /// <summary>Completes the StreamMark stream and releases the mutable streaming buffer once the block finishes.</summary>
+    /// <summary>Completes the StreamMark stream, releases it so <see cref="BoundMarkdown"/> switches to a clean static render, and releases the mutable streaming buffer once the block finishes (#61).</summary>
     public void Seal()
     {
         if (_disposed) return;
-        _stream?.Complete();
+        var stream = _stream;
+        var hadStream = stream is not null;
+        if (hadStream)
+        {
+            _stream = null;
+            try { stream!.Complete(); } catch { }
+        }
         if (_liveBuffer is not null)
         {
             _staticText = _liveBuffer.ToString();
             _liveBuffer = null;
             OnPropertyChanged(nameof(StaticText));
             OnPropertyChanged(nameof(Text));
+        }
+        if (hadStream)
+        {
+            OnPropertyChanged(nameof(Stream));
         }
     }
 
