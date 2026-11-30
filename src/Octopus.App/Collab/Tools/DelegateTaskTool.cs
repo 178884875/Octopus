@@ -24,6 +24,11 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["enum"] = new JsonArray("shared", "worktree", "read_only"),
                 ["description"] = "Workspace isolation override. Omit to follow the user's global Octopus setting (default: shared). Use 'worktree' for isolated git branch edits or 'read_only' for audits/reviews.",
             },
+            ["strict_isolation"] = new JsonObject
+            {
+                ["type"] = "boolean",
+                ["description"] = "Opt in to host-enforced isolation. The host refuses with isolation_unavailable when it cannot guarantee confinement; worktree, read_only and shared stay best-effort. Default false.",
+            },
             ["surface"] = new JsonObject
             {
                 ["type"] = "string",
@@ -44,10 +49,17 @@ public sealed class DelegateTaskTool : ICollabTool
 
     public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
     {
+        var strictIsolation = args.Bool("strict_isolation");
+        if (args.Has("strict_isolation") && strictIsolation is null)
+        {
+            return Task.FromResult(CollabToolResult.Error("'strict_isolation' must be a boolean (true or false)."));
+        }
+
         return ops.DelegateTaskAsync(callerItemId, new CollabDelegateRequest(args.Str("target") ?? "", args.Str("goal") ?? "")
         {
             Title = args.Str("title"),
             Isolation = args.Str("isolation"),
+            StrictIsolation = strictIsolation ?? false,
             Surface = args.Str("surface"),
             Model = args.Str("model"),
             Effort = args.Str("effort"),

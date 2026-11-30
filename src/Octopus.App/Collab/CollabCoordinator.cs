@@ -1281,12 +1281,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     public JsonArray ListTools() => _tools.Schemas();
 
     /// <summary>
-    /// Strict isolation is absent from the public delegate_task contract: the host offers shared, worktree and read_only
-    /// isolation and cannot prove a delegate stays inside any of them, so it reports the guarantee as unavailable.
+    /// Whether this host can substantiate a strict isolation boundary for a delegate. It offers worktree, read_only and
+    /// shared workspaces, none of which it can prove confines the child process, so the capability stays false.
+    /// </summary>
+    private const bool HostCanSubstantiateStrictIsolation = false;
+
+    /// <summary>
+    /// Strict isolation is opt-in and refused when the host cannot substantiate it. Ordinary worktree and read_only
+    /// isolation remain best-effort and are never reported or accepted as strict confinement.
     /// </summary>
     public JsonObject DescribeCapabilities() => new()
     {
-        ["strict_isolation"] = false,
+        ["strict_isolation"] = HostCanSubstantiateStrictIsolation,
     };
 
     public CollabIsolationMode DefaultIsolation => _settings.Current.Agents.Collab.DefaultIsolation;
@@ -1336,6 +1342,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(goal))
         {
             return ToolError("Both 'target' and 'goal' are required.");
+        }
+        // The guard runs before target resolution, reuse, remote connection, worktree creation or any process/UI side
+        // effect, and never degrades a strict request into worktree, read_only or shared.
+        if (request.StrictIsolation && !HostCanSubstantiateStrictIsolation)
+        {
+            return ToolError("""{"error":"isolation_unavailable","message":"Strict isolation was requested, but this host cannot guarantee that a delegate stays inside its workspace. Worktree, read_only and shared isolation are best-effort. Retry with strict_isolation omitted or false if best-effort isolation is acceptable."}""");
         }
 
         if (_budgetGuard is not null)

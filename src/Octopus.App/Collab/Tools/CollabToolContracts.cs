@@ -49,6 +49,11 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public string? Title { get; init; }
     /// <summary><c>shared</c>, <c>worktree</c>, <c>read_only</c>; null follows the user's default.</summary>
     public string? Isolation { get; init; }
+    /// <summary>
+    /// Opt in to a host-guaranteed isolation boundary. The host refuses the delegation with
+    /// <c>isolation_unavailable</c> when it cannot substantiate one; it never falls back to worktree, read_only or shared.
+    /// </summary>
+    public bool StrictIsolation { get; init; }
     /// <summary><c>gui</c> or <c>terminal</c>; null follows the settings.</summary>
     public string? Surface { get; init; }
     public string? Model { get; init; }
@@ -73,6 +78,9 @@ public sealed record CollabRemoteProjectInfo(string ProjectId, string Name, stri
 /// <summary>Typed access to a tool call's JSON arguments.</summary>
 public readonly struct CollabToolArgs(JsonObject? args)
 {
+    /// <summary>True when the caller supplied the key, even with a null value; used to reject a wrong JSON type.</summary>
+    public bool Has(string key) => args is not null && args.ContainsKey(key);
+
     public string? Str(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
