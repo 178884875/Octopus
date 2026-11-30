@@ -2,6 +2,22 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3004 — 2026-11-30
+
+### 新功能与改进
+
+- **Linux 广泛兼容构建（GLIBC 2.28）**：Linux `x64` NativeAOT 发布构建切换至 AlmaLinux 8 环境（`tools/publish-linux.sh`）并接入 ELF 符号版本门禁校验（`tools/check-linux-glibc.sh`，约束 `GLIBC <= 2.28`、`GLIBCXX <= 3.4.25`），兼容统信 UOS V20、银河麒麟 V10、Debian 10、RHEL/AlmaLinux 8 与 Ubuntu 20.04+；同步将 `Microsoft.Data.Sqlite` 固定为 `10.0.10`（最后一个满足 `GLIBC <= 2.28` 的 `SQLitePCLRaw 2.1.11` 版本）。
+- **桌面端与移动端 Markdown Mermaid 图表渲染**：统一桌面端文档预览、AgentGui 与更新日志的 Mermaid 渲染服务，移动端接入共享 `MermaidPlugin` 图表缓存；同步为移动端 Android / iOS / Desktop Release 及 NativeAOT 构建补充 `Svg.Custom`、`Svg.Model` 裁剪根保留，防止反射类型转换器丢失。
+- **智能体图标库与模型服务商物化扩展**：新增 45 个内置智能体图标（`AgentLogos`）与图标加载/矢量渲染支持；扩展 17 个智能体目录配置与 `ProviderMaterializer` 服务商配置物化能力。
+- **本地终端继承系统代理**：将系统代理继承选项扩展至本地终端（智能体与终端共用设置），同步更新桌面端与移动端中英文文案。
+- **协作严格隔离拒绝机制（#84）**：`delegate_task` 新增可选 `strict_isolation` 参数，当宿主机无法保证严格隔离时在任何目标解析、Worktree 创建或进程/界面副作用前直接返回机器可读的 `isolation_unavailable` 错误，不降级为尽力而为模式。
+- **核心与界面性能优化**：优化 ACP 会话宿主与协议解析、JSON 存储 UTF-8 字节序列化写入、终端命令块与内联图片渲染、主题背景网格与输入框光晕绘制、Bot 群组、插件运行时、远程连接以及文件监听与搜索性能。
+- **依赖升级**：升级全部 13 个 `TKCode.Arc.*` 组件库至 `1.3.2` 正式版。
+
+### 修复
+
+- **移动端多行输入框体验（#87）**：将移动端对话、Bot 群组与主机弹窗中的多行输入区切换为 `TextArea`，改善长文本编辑与换行表现。
+
 ## 1.0.3003 — 2026-11-30
 
 ### 新功能与改进
