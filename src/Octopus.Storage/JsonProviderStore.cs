@@ -9,7 +9,7 @@ public sealed class JsonProviderStore(IAppPaths paths) : IProviderStore
 {
     private readonly string _path = Path.Combine(paths.DataDirectory, "providers.json");
     private readonly object _gate = new();
-    private bool _loaded;
+    private volatile bool _loaded;
 
     public ProvidersDocument Current
     {
@@ -48,8 +48,7 @@ public sealed class JsonProviderStore(IAppPaths paths) : IProviderStore
             Current = Normalize(Current);
             try
             {
-                var text = JsonSerializer.Serialize(Current, OctopusJsonContext.FileTypeInfo<ProvidersDocument>());
-                AtomicFile.WriteAllText(_path, text);
+                AtomicFile.WriteJson(_path, Current, OctopusJsonContext.FileTypeInfo<ProvidersDocument>());
                 LastError = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)

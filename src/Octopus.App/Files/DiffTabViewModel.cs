@@ -50,6 +50,8 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         _git = git;
         _files = files;
         _settings = settings;
+        _lastDiffEditor = settings.Current.Experiments.DiffEditor;
+        _lastCodeEditor = settings.Current.Experiments.CodeEditor;
         _prReviewStore = prReviewStore;
         _prProvider = prProvider;
         _dialogs = dialogs;
@@ -342,9 +344,19 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(RemovedText));
     }
 
+    private bool _lastDiffEditor;
+    private bool _lastCodeEditor;
+
     private void OnSettingsChanged(object? sender, EventArgs e)
     {
         if (_disposed) return;
+        var exp = _settings.Current.Experiments;
+        if (exp.DiffEditor == _lastDiffEditor && exp.CodeEditor == _lastCodeEditor)
+        {
+            return;
+        }
+        _lastDiffEditor = exp.DiffEditor;
+        _lastCodeEditor = exp.CodeEditor;
         _ui.Post(() =>
         {
             if (!_disposed && !HasUnsavedChanges) _ = RefreshAsync();

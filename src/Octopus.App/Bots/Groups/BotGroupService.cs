@@ -26,6 +26,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _operationCts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, BotGroupPendingApproval> _approvals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, WiredTabRegistration> _wiredTabs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _groupWorkingCache = new(StringComparer.Ordinal);
     private readonly object _wireGate = new();
     private bool _loaded;
 
@@ -96,6 +97,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     public void Load()
     {
         _store.Load();
+        _groupWorkingCache.Clear();
         _loaded = true;
         Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups));
     }
@@ -317,6 +319,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             ClearApprovalsForGroup(groupId);
             _store.Update(d => d.Groups.RemoveAll(g => g.Id == groupId));
             _store.DeleteRoom(groupId);
+            _groupWorkingCache.TryRemove(groupId, out _);
 
             if (string.Equals(_bots.ActiveGroupId, groupId, StringComparison.Ordinal))
             {
@@ -395,7 +398,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             UnwireMembers(thread.Members);
             var clearedApprovals = ClearApprovalsForThread(groupId, threadId);
 
-            _store.UpdateRoom(groupId, doc =>
+            UpdateRoomTracked(groupId, doc =>
             {
                 doc.Messages.RemoveAll(m => string.Equals(m.ThreadId, threadId, StringComparison.Ordinal));
                 doc.PendingDeliveries.RemoveAll(p => string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
@@ -589,7 +592,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 var reserved = ReserveTurns(roomMembers, roomHistory, audience.BotIds, out var contexts);
                 var now = DateTimeOffset.UtcNow;
                 BotGroupMessage? appended = null;
-                _store.UpdateRoom(groupId, doc =>
+                UpdateRoomTracked(groupId, doc =>
                 {
                     var seq = doc.NextSequence++;
                     appended = new BotGroupMessage
@@ -761,7 +764,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             var now = DateTimeOffset.UtcNow;
             var nextHop = Math.Max(1, pausedMsg.HopDepth - Math.Max(1, extraHops) + 1);
 
-            _store.UpdateRoom(groupId, doc =>
+            UpdateRoomTracked(groupId, doc =>
             {
                 if (doc.Messages.FirstOrDefault(m => m.Id == pausedMessageId) is { } target)
                 {
@@ -827,28 +830,51 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         foreach (var group in Groups.ToList())
         {
             var room = _store.ReadRoom(group.Id);
-            // Settle orphaned Running turns left behind by a previous process crash.
-            var repaired = false;
-            var pendingOps = room.PendingDeliveries.Select(p => p.OperationId).ToHashSet(StringComparer.Ordinal);
-            _store.UpdateRoom(group.Id, doc =>
+            // Settle orphaned Running turns left behind by a previous process crash without dirtying clean rooms.
+            var pendingOps = room.PendingDeliveries.Count > 0
+                ? room.PendingDeliveries.Select(p => p.OperationId).ToHashSet(StringComparer.Ordinal)
+                : null;
+            var needsRepair = false;
+            foreach (var msg in room.Messages)
             {
-                foreach (var msg in doc.Messages)
+                foreach (var turn in msg.Turns)
                 {
-                    foreach (var turn in msg.Turns)
+                    if (turn.Status == BotGroupTurnStatus.Running && (pendingOps is null || !pendingOps.Contains(turn.OperationId)))
                     {
-                        if (turn.Status == BotGroupTurnStatus.Running && !pendingOps.Contains(turn.OperationId))
-                        {
-                            turn.Status = BotGroupTurnStatus.Stopped;
-                            turn.Error ??= "Interrupted before completion.";
-                            turn.CompletedAt ??= DateTimeOffset.UtcNow;
-                            repaired = true;
-                        }
+                        needsRepair = true;
+                        break;
                     }
                 }
-            });
-            if (repaired)
+                if (needsRepair) break;
+            }
+
+            if (needsRepair)
             {
-                Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, group.Id));
+                var repaired = false;
+                UpdateRoomTracked(group.Id, doc =>
+                {
+                    foreach (var msg in doc.Messages)
+                    {
+                        foreach (var turn in msg.Turns)
+                        {
+                            if (turn.Status == BotGroupTurnStatus.Running && (pendingOps is null || !pendingOps.Contains(turn.OperationId)))
+                            {
+                                turn.Status = BotGroupTurnStatus.Stopped;
+                                turn.Error ??= "Interrupted before completion.";
+                                turn.CompletedAt ??= DateTimeOffset.UtcNow;
+                                repaired = true;
+                            }
+                        }
+                    }
+                });
+                if (repaired)
+                {
+                    Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, group.Id));
+                }
+            }
+            else
+            {
+                _groupWorkingCache[group.Id] = HasQueuedOrRunningTurns(room);
             }
 
             foreach (var pending in room.PendingDeliveries.ToList())
@@ -1046,7 +1072,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
         string? threadId = null;
         var updated = false;
-        _store.UpdateRoom(groupId, doc =>
+        UpdateRoomTracked(groupId, doc =>
         {
             foreach (var msg in doc.Messages)
             {
@@ -1089,7 +1115,25 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 return true;
             }
         }
-        var messages = _store.ReadRoom(groupId).Messages;
+        if (_groupWorkingCache.TryGetValue(groupId, out var cached))
+        {
+            return cached;
+        }
+        var working = HasQueuedOrRunningTurns(_store.ReadRoom(groupId));
+        _groupWorkingCache[groupId] = working;
+        return working;
+    }
+
+    private BotGroupRoomDocument UpdateRoomTracked(string groupId, Action<BotGroupRoomDocument> mutate) =>
+        _store.UpdateRoom(groupId, doc =>
+        {
+            mutate(doc);
+            _groupWorkingCache[groupId] = HasQueuedOrRunningTurns(doc);
+        });
+
+    private static bool HasQueuedOrRunningTurns(BotGroupRoomDocument doc)
+    {
+        var messages = doc.Messages;
         for (var i = messages.Count - 1; i >= 0; i--)
         {
             var turns = messages[i].Turns;
@@ -1197,7 +1241,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            _store.UpdateRoom(meta.GroupId, doc =>
+            UpdateRoomTracked(meta.GroupId, doc =>
             {
                 var msg = doc.Messages.FirstOrDefault(m => m.Id == meta.MessageId);
                 var turn = msg?.Turns.FirstOrDefault(t => t.OperationId == resolvedOpId);
@@ -1930,7 +1974,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             if (nextHop > group.MaxHops)
             {
                 var now = DateTimeOffset.UtcNow;
-                _store.UpdateRoom(groupId, doc =>
+                UpdateRoomTracked(groupId, doc =>
                 {
                     if (doc.Messages.FirstOrDefault(m => m.Id == sourceMessageId)?.Turns.FirstOrDefault(t => t.OperationId == sourceOperationId) is { } st)
                     {
@@ -1978,7 +2022,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             }
 
             var handoffNow = DateTimeOffset.UtcNow;
-            _store.UpdateRoom(groupId, doc =>
+            UpdateRoomTracked(groupId, doc =>
             {
                 if (doc.Messages.FirstOrDefault(m => m.Id == sourceMessageId)?.Turns.FirstOrDefault(t => t.OperationId == sourceOperationId) is { } st)
                 {
@@ -2075,7 +2119,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         });
 
         var roomKey = $"bot-group:{group.Id}:{normalizedThread ?? "main"}";
-        _store.UpdateRoom(group.Id, doc =>
+        UpdateRoomTracked(group.Id, doc =>
         {
             foreach (var msg in doc.Messages.Where(m => string.Equals(m.ThreadId, normalizedThread, StringComparison.Ordinal)))
             {
@@ -2409,7 +2453,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
         if (!needsUpdate) return;
 
-        _store.UpdateRoom(groupId, doc =>
+        UpdateRoomTracked(groupId, doc =>
         {
             for (var i = doc.Messages.Count - 1; i >= 0; i--)
             {
@@ -2430,7 +2474,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
     private void MarkTurnFailedOrStopped(string groupId, string messageId, string operationId, bool stopped, string? error)
     {
-        _store.UpdateRoom(groupId, doc =>
+        UpdateRoomTracked(groupId, doc =>
         {
             for (var i = doc.Messages.Count - 1; i >= 0; i--)
             {
@@ -2453,7 +2497,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
     private void MarkHandedOff(string groupId, string messageId, string operationId, List<string> targets)
     {
-        _store.UpdateRoom(groupId, doc =>
+        UpdateRoomTracked(groupId, doc =>
         {
             for (var i = doc.Messages.Count - 1; i >= 0; i--)
             {
@@ -2485,7 +2529,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             }
         }
         if (!found) return;
-        _store.UpdateRoom(groupId, doc => doc.PendingDeliveries.RemoveAll(p => string.Equals(p.OperationId, operationId, StringComparison.Ordinal)));
+        UpdateRoomTracked(groupId, doc => doc.PendingDeliveries.RemoveAll(p => string.Equals(p.OperationId, operationId, StringComparison.Ordinal)));
     }
 
     private void ClearApprovalsForGroup(string groupId)

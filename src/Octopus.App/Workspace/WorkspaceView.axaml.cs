@@ -164,6 +164,11 @@ public partial class WorkspaceView : UserControl
     /// </summary>
     private void ApplyStrips()
     {
+        if (DataContext is WorkspaceViewModel { ShowDockLayout: false })
+        {
+            if (_found.Count > 0) _found.Clear();
+            return;
+        }
         if (!FoundGroupsHold())
         {
             FindGroups();

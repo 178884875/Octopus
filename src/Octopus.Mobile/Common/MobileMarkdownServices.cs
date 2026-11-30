@@ -5,6 +5,7 @@ using Octopus.Mobile.Files;
 using Octopus.Mobile.Workspace;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Images;
+using StreamMark.Mermaid;
 
 namespace Octopus.Mobile.Common;
 
@@ -169,6 +170,9 @@ public sealed class MobileMarkdownImagePipeline : IDisposable
     /// <summary>Decode density cap on mobile (2x Retina keeps crisp text/diagrams while avoiding 3x memory spikes).</summary>
     public const double MobileDecodeDensity = 2.0;
 
+    /// <summary>Shared Mermaid plugin instance so every mobile Markdown view shares the same diagram cache.</summary>
+    internal static MermaidPlugin SharedMermaidPlugin { get; } = new();
+
     private static readonly Lazy<MobileMarkdownImagePipeline> SharedDefault = new(
         () => new MobileMarkdownImagePipeline(workspace: null, diskCacheDirectory: null));
 
@@ -212,7 +216,7 @@ public sealed class MobileMarkdownImagePipeline : IDisposable
         Images = new ImagePipeline(options);
         Services = new MarkdownServices
         {
-            Plugins = TKCode.Arc.Markdown.DefaultServices.Plugins,
+            Plugins = [.. TKCode.Arc.Markdown.DefaultServices.Plugins, SharedMermaidPlugin],
             Images = Images,
             ContextMenu = false,
             CodeBlocks = CodeBlockOptions.Default with

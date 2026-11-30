@@ -314,8 +314,8 @@ public sealed class AgentSettings
     /// <summary>The permission level of every agent that has none of its own.</summary>
     public string DefaultPermission { get; set; } = PermissionModes.Default;
     /// <summary>
-    /// Agents started here use the operating system's proxy, unless their environment already names one
-    /// (<c>HTTP_PROXY</c>, <c>HTTPS_PROXY</c> or <c>ALL_PROXY</c>). Off: agents start with the environment as it is.
+    /// Agents and local terminals started here use the operating system's proxy, unless their environment already names
+    /// one (<c>HTTP_PROXY</c>, <c>HTTPS_PROXY</c> or <c>ALL_PROXY</c>). Off: they start with the environment as it is.
     /// </summary>
     public bool UseSystemProxy { get; set; } = true;
     public Dictionary<string, AgentProfile> Profiles { get; set; } = [];

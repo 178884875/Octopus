@@ -95,7 +95,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _devices?.Changed += OnDevicesChanged;
         _accounts?.Changed += OnRebuildEvent;
         _providers?.Changed += OnRebuildEvent;
-        _settings?.Changed += OnRebuildEvent;
+        _agentProfileSignature = AgentProfileSignature();
+        _settings?.Changed += OnSettingsChanged;
         if (_subagents is not null)
         {
             _subagents.Changed += OnSubagentsChanged;
@@ -114,9 +115,28 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         Rebuild();
     }
 
+    private string _agentProfileSignature = "";
+
     private void OnCollabChanged(string? itemId) => UiContext.Run(RefreshCollabBadges);
     private void OnDevicesChanged(object? sender, EventArgs e) => UiContext.Run(NotifyDeviceState);
     private void OnRebuildEvent(object? sender, EventArgs e) => UiContext.Run(Rebuild);
+    private void OnSettingsChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        var sig = AgentProfileSignature();
+        if (string.Equals(sig, _agentProfileSignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _agentProfileSignature = sig;
+        Rebuild();
+    });
+
+    private string AgentProfileSignature() =>
+        _settings is null
+            ? ""
+            : string.Join("|", _settings.Current.Agents.Profiles
+                .OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => $"{p.Key}:{p.Value.Enabled}:{p.Value.DefaultAccountId}:{p.Value.DefaultBackend}"));
     private void OnSubagentsChanged(object? sender, string id) => SyncSubagents(id);
     private void OnSubagentsTick(object? sender, EventArgs e)
     {
@@ -139,7 +159,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _devices?.Changed -= OnDevicesChanged;
         _accounts?.Changed -= OnRebuildEvent;
         _providers?.Changed -= OnRebuildEvent;
-        _settings?.Changed -= OnRebuildEvent;
+        _settings?.Changed -= OnSettingsChanged;
         if (_subagents is not null)
         {
             _subagents.Changed -= OnSubagentsChanged;

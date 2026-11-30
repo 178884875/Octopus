@@ -351,6 +351,7 @@ public class StarPromptTests
         try
         {
             var view = shell.GetVisualDescendants().OfType<StarPromptView>().Single();
+            Assert.False(view.ClipToBounds);
             Assert.False(view.IsVisible);
 
             Assert.True(vm.TryTriggerNow());

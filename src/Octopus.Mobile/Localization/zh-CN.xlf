@@ -819,7 +819,7 @@
     <unit id="DesktopSettingsSurfaceGui"><segment><source>GUI</source><target state="translated">图形对话</target></segment></unit>
     <unit id="DesktopSettingsSurfaceTerminal"><segment><source>Terminal</source><target state="translated">原生终端</target></segment></unit>
     <unit id="DesktopSettingsDefaultPermission"><segment><source>Default permission mode</source><target state="translated">默认权限模式</target></segment></unit>
-    <unit id="DesktopSettingsSystemProxy"><segment><source>Use system proxy for agents</source><target state="translated">智能体继承系统代理</target></segment></unit>
+    <unit id="DesktopSettingsSystemProxy"><segment><source>Use system proxy for agents and terminals</source><target state="translated">智能体与终端继承系统代理</target></segment></unit>
     <unit id="DesktopSettingsCollab"><segment><source>Multi-agent collaboration</source><target state="translated">多智能体委派与协作</target></segment></unit>
     <unit id="DesktopSettingsCollabRemote"><segment><source>Allow cross-host delegation</source><target state="translated">允许跨主机委派任务</target></segment></unit>
     <unit id="DesktopSettingsInstalledAgents"><segment><source>Installed Agents</source><target state="translated">桌面端智能体开关</target></segment></unit>

@@ -93,7 +93,7 @@ public sealed class JsonSettingsStore(IAppPaths paths) : ISettingsStore, IDispos
     {
         lock (_writeGate)
         {
-            string text;
+            byte[] utf8;
             lock (_gate)
             {
                 if (!_dirty)
@@ -102,11 +102,11 @@ public sealed class JsonSettingsStore(IAppPaths paths) : ISettingsStore, IDispos
                 }
                 _dirty = false;
                 // Under the gate: Update mutates the same object.
-                text = JsonSerializer.Serialize(Current, OctopusJsonContext.FileTypeInfo<AppSettingsModel>());
+                utf8 = JsonSerializer.SerializeToUtf8Bytes(Current, OctopusJsonContext.FileTypeInfo<AppSettingsModel>());
             }
             try
             {
-                AtomicFile.WriteAllText(_path, text);
+                AtomicFile.WriteAllBytes(_path, utf8);
                 LastError = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)

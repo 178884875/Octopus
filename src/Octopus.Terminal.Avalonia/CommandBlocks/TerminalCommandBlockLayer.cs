@@ -26,6 +26,9 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
 
     private readonly Func<TerminalCommandBlockStore?> _storeProvider;
     private readonly Func<bool> _enabledProvider;
+    private readonly List<TerminalCommandBlock> _visibleBlocks = [];
+    private readonly Dictionary<(string Text, IBrush Brush), FormattedText> _badgeCache = [];
+    private double _badgeCacheFontSize = -1;
 
     public TerminalCommandBlockLayer(Func<TerminalCommandBlockStore?> storeProvider, Func<bool> enabledProvider)
     {
@@ -44,9 +47,6 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
         var frame = context.Frame;
         if (frame is null || frame.Rows.Length == 0) return;
 
-        var blocks = store.SnapshotAll();
-        if (blocks.Count == 0) return;
-
         var cell0 = context.CellBounds(0, 0, 1);
         var cellW = cell0.Width;
         var cellH = cell0.Height;
@@ -62,10 +62,21 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
         var topRow = frame.Scrollbar.Offset;
         var bottomRow = topRow + viewportRows - 1;
 
+        store.CopyVisibleSnapshots(topRow, bottomRow, _visibleBlocks);
+        if (_visibleBlocks.Count == 0) return;
+
+        var badgeFontSize = Math.Max(10.0, cellH * 0.62);
+        if (Math.Abs(badgeFontSize - _badgeCacheFontSize) > 0.01)
+        {
+            _badgeCache.Clear();
+            _badgeCacheFontSize = badgeFontSize;
+        }
+
         using (drawingContext.PushClip(viewportRect))
         {
-            foreach (var block in blocks)
+            for (var i = 0; i < _visibleBlocks.Count; i++)
             {
+                var block = _visibleBlocks[i];
                 var blockStart = block.PromptRow;
                 var blockEnd = Math.Max(block.PromptRow, block.EndRow);
                 if (blockEnd < topRow || blockStart > bottomRow) continue;
@@ -99,13 +110,7 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
                         var badgeText = block.State == CommandState.Running
                             ? "●"
                             : (block.IsFailed ? $"✗ {block.ExitCode}" : "✓");
-                        var ft = new FormattedText(
-                            badgeText,
-                            CultureInfo.InvariantCulture,
-                            FlowDirection.LeftToRight,
-                            BadgeTypeface,
-                            Math.Max(10.0, cellH * 0.62),
-                            brush);
+                        var ft = GetCachedBadgeText(badgeText, brush, badgeFontSize);
                         var bx = Math.Max(originX, originX + viewportWidth - ft.Width - 8);
                         var by = promptY + Math.Max(0, (cellH - ft.Height) / 2);
                         drawingContext.DrawText(ft, new Point(bx, by));
@@ -145,5 +150,27 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
                 }
             }
         }
+    }
+
+    private FormattedText GetCachedBadgeText(string text, IBrush brush, double fontSize)
+    {
+        var key = (text, brush);
+        if (_badgeCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+        if (_badgeCache.Count >= 64)
+        {
+            _badgeCache.Clear();
+        }
+        var ft = new FormattedText(
+            text,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            BadgeTypeface,
+            fontSize,
+            brush);
+        _badgeCache[key] = ft;
+        return ft;
     }
 }

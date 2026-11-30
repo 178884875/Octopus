@@ -3,7 +3,8 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
-             x:Class="Octopus.App.Terminals.TerminalSearchBar">
+             x:Class="Octopus.App.Terminals.TerminalSearchBar"
+             ClipToBounds="False">
     <!-- Arc has no plain floating surface (Popover is anchored, Card is a grid tile), so the frame is a tokenised Border. -->
     <Border Background="{arc:ArcDesignTokenResource Background}"
             BorderBrush="{arc:ArcDesignTokenResource Border}"

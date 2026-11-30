@@ -79,7 +79,8 @@ public sealed record AgentCompileRequest(
     IReadOnlyList<string>? AdditionalDirectories = null,
     IReadOnlyDictionary<string, string>? AccountEnvironment = null,
     IReadOnlyList<string>? UnsetEnvironment = null,
-    string? ModelPrefix = null);
+    string? ModelPrefix = null,
+    IReadOnlyList<string>? BackendArgs = null);
 
 /// <summary>
 /// Pure function from a definition, the user's profile and one launch's options to a command. No IO.

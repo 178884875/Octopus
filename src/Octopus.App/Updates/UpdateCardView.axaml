@@ -7,6 +7,7 @@
              x:Class="Octopus.App.Updates.UpdateCardView"
              x:DataType="vm:UpdateCardViewModel"
              Width="360"
+             ClipToBounds="False"
              IsVisible="{Binding IsOpen}">
     <!-- The update card at the bottom right (design/10-自动更新.md §10). A tokenised Border, like the terminal's search bar. -->
     <Border Background="{arc:ArcDesignTokenResource Background}"

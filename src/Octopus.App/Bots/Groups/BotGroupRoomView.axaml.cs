@@ -3,6 +3,9 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.App.AgentGui;
+using Octopus.App.Services;
+using StreamMark.Avalonia.Extensions;
 
 namespace Octopus.App.Bots.Groups;
 
@@ -13,6 +16,7 @@ public partial class BotGroupRoomView : UserControl
     public BotGroupRoomView()
     {
         InitializeComponent();
+        MarkdownServices.SetServices(this, MarkdownImageCacheService.TryCurrent?.DefaultServices ?? AgentMarkdownLinks.DefaultServices);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
     }
 

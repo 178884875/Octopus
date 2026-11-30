@@ -131,10 +131,22 @@ internal sealed class ChangeWatcher : IDisposable
                 }
                 return false;
             }
+            if (cut >= 0 && IsNoisyDirectory(segment)) return false;
             if (cut < 0) return true;
             rest = rest[(cut + 1)..];
         }
     }
+
+    private static bool IsNoisyDirectory(ReadOnlySpan<char> segment) =>
+        segment.Equals("node_modules", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("obj", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("__pycache__", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals(".vs", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals(".gradle", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals(".cache", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals(".next", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals(".venv", StringComparison.OrdinalIgnoreCase)
+        || segment.Equals("target", StringComparison.OrdinalIgnoreCase);
 
     private void Flush()
     {

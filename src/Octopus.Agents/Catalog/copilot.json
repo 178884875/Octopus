@@ -74,5 +74,32 @@
     ],
     "dialect": "copilot",
     "minVersion": "1.0.88"
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "openaiResponses",
+      "anthropic"
+    ],
+    "strategy": "env",
+    "baseUrlEnv": "COPILOT_PROVIDER_BASE_URL",
+    "apiKeyEnv": "COPILOT_PROVIDER_API_KEY",
+    "modelEnv": "COPILOT_MODEL",
+    "protocolExtraEnv": {
+      "openaiChat": {
+        "COPILOT_PROVIDER_TYPE": "openai"
+      },
+      "openaiResponses": {
+        "COPILOT_PROVIDER_TYPE": "openai"
+      },
+      "anthropic": {
+        "COPILOT_PROVIDER_TYPE": "anthropic"
+      }
+    },
+    "unsetEnv": [
+      "COPILOT_GITHUB_TOKEN",
+      "GH_TOKEN",
+      "GITHUB_TOKEN"
+    ]
   }
 }

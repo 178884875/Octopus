@@ -19,7 +19,7 @@ public sealed class JsonBotStore(IAppPaths paths) : IBotStore, IDisposable
     private readonly object _gate = new();
     private readonly object _writeGate = new();
     private Timer? _timer;
-    private bool _loaded;
+    private volatile bool _loaded;
     private bool _dirty;
     private bool _disposed;
 

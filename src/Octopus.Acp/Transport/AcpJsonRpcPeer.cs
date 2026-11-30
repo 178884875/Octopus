@@ -192,7 +192,7 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     {
         Close();
         try { await _transport.DisposeAsync().ConfigureAwait(false); } catch { }
-        try { await Task.WhenAll(_readTask, _writeTask).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+        try { await Task.WhenAll(_readTask, _writeTask).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); }
         catch { /* Shutdown is best-effort. */ }
         _lifecycle.Dispose();
     }

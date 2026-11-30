@@ -1531,6 +1531,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     void ITerminalEffects.RenderHold(bool hold)
     {
+        if (_disposed) return;
         if (hold)
         {
             _renderHeld = true;
@@ -1565,6 +1566,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     void ITerminalEffects.SemanticPrompt(in SemanticPromptEvent e)
     {
+        if (!_enableShellIntegration) return;
         var (absRow, _) = GetCurrentCursorAnchorLocked();
         var cmdLine = _core?.Commands.Current?.CommandLine;
         _commandBlocks.OnSemanticPrompt(in e, absRow, cmdLine);
@@ -1572,7 +1574,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     void ITerminalEffects.UnknownOsc(ReadOnlySpan<byte> payload, bool truncated)
     {
-        if (truncated || payload.IsEmpty) return;
+        if (!_enableShellIntegration || truncated || payload.IsEmpty) return;
         // Only OSC 133;E (cmdline) and OSC 633;* (VS Code shell integration) are handled by command blocks.
         // Skip CaptureFrame(force: true) for all other OSC payloads (e.g. OSC 7, 9, 52, 1337).
         if (!payload.StartsWith("133;E;"u8) && !payload.StartsWith("633;"u8))

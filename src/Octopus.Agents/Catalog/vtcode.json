@@ -38,5 +38,19 @@
     "adapter": {
       "registryId": "vtcode"
     }
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "openaiResponses",
+      "anthropic"
+    ],
+    "strategy": "vtcodeConfigOverlay",
+    "unsetEnv": [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "OPENAI_BASE_URL",
+      "ANTHROPIC_BASE_URL"
+    ]
   }
 }

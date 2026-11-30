@@ -30,6 +30,17 @@ public sealed class ThemeInputGlowOverlay : Control
     private DateTime _lastTickUtc = DateTime.UtcNow;
     private bool _attached;
 
+    // Reusable render resources (zero per-frame heap allocations during 30 FPS glow animation).
+    private IReadOnlyList<string>? _cachedHexSource;
+    private string? _cachedAccentHex;
+    private Color[]? _cachedPalette;
+    private ConicGradientBrush[]? _conicBrushes;
+    private Pen[]? _conicPens;
+    private LinearGradientBrush[]? _linearBrushes;
+    private Pen[]? _linearPens;
+    private SolidColorBrush? _hudBrush;
+    private Pen? _hudPen;
+
     static ThemeInputGlowOverlay()
     {
         AffectsRender<ThemeInputGlowOverlay>(IsAgentWorkingProperty, IsTargetFocusedProperty, CornerRadiusProperty);
@@ -87,13 +98,25 @@ public sealed class ThemeInputGlowOverlay : Control
 
     private void OnEffectsChanged(object? sender, EventArgs e)
     {
+        InvalidateCachedResources();
         UpdateTimerState();
         InvalidateVisual();
     }
 
+    private void InvalidateCachedResources()
+    {
+        _cachedPalette = null;
+        _cachedHexSource = null;
+        _cachedAccentHex = null;
+        _conicBrushes = null;
+        _conicPens = null;
+        _linearBrushes = null;
+        _linearPens = null;
+    }
+
     private bool NeedsAnimation(ThemeEffects? effects)
     {
-        if (!_attached || !IsVisible) return false;
+        if (!_attached || !IsEffectivelyVisible) return false;
         var glow = effects?.InputGlow;
         if (glow is null || glow.Intensity <= 0.001) return false;
         return glow.Style switch
@@ -163,7 +186,7 @@ public sealed class ThemeInputGlowOverlay : Control
 
         var rect = new Rect(0, 0, w, h);
         var radius = Math.Max(0, CornerRadius);
-        var palette = ResolveColors(fx.InputGlow?.Colors);
+        var palette = GetOrResolvePalette(fx.InputGlow?.Colors);
         var primary = palette[0];
 
         if (fx.InputGlow is { Intensity: > 0.001 } glow)
@@ -195,73 +218,136 @@ public sealed class ThemeInputGlowOverlay : Control
         var alphaScale = Math.Clamp(baseIntensity * factor, 0.0, 1.0);
         if (alphaScale <= 0.01) return;
 
-        var brush = BuildBorderBrush(glow.Style, palette, alphaScale);
+        var rimThickness = focusActive || workingBoost ? 1.65 : 1.35;
+        Pen[] pens;
+        if (glow.Style is InputGlowStyle.Static or InputGlowStyle.Pulse)
+        {
+            EnsureLinearResources(palette);
+            _linearBrushes![0].Opacity = alphaScale * 0.16;
+            _linearBrushes[1].Opacity = alphaScale * 0.28;
+            _linearBrushes[2].Opacity = alphaScale * 0.48;
+            _linearBrushes[3].Opacity = alphaScale;
+            pens = _linearPens!;
+        }
+        else
+        {
+            EnsureConicResources(palette);
+            _conicBrushes![0].Opacity = alphaScale * 0.16;
+            _conicBrushes[0].Angle = _angleDeg;
+            _conicBrushes[1].Opacity = alphaScale * 0.28;
+            _conicBrushes[1].Angle = _angleDeg;
+            _conicBrushes[2].Opacity = alphaScale * 0.48;
+            _conicBrushes[2].Angle = _angleDeg;
+            _conicBrushes[3].Opacity = alphaScale;
+            _conicBrushes[3].Angle = _angleDeg;
+            pens = _conicPens!;
+        }
 
-        // Multi-pass soft outer halo around the rounded border (GPU-fast, no offscreen blur target).
-        var halo1 = new Pen(BuildBorderBrush(glow.Style, palette, alphaScale * 0.16), 9.0);
-        var halo2 = new Pen(BuildBorderBrush(glow.Style, palette, alphaScale * 0.28), 5.0);
-        var halo3 = new Pen(BuildBorderBrush(glow.Style, palette, alphaScale * 0.48), 2.5);
-        var rim = new Pen(brush, focusActive || workingBoost ? 1.65 : 1.35);
+        pens[3].Thickness = rimThickness;
 
-        context.DrawRectangle(null, halo1, new RoundedRect(rect.Inflate(1.5), radius + 1.5));
-        context.DrawRectangle(null, halo2, new RoundedRect(rect.Inflate(0.8), radius + 0.8));
-        context.DrawRectangle(null, halo3, new RoundedRect(rect.Inflate(0.25), radius + 0.25));
-        context.DrawRectangle(null, rim, new RoundedRect(rect, radius));
+        // Multi-pass soft outer halo around the rounded border (GPU-fast, zero per-frame brush/pen allocation).
+        context.DrawRectangle(null, pens[0], new RoundedRect(rect.Inflate(1.5), radius + 1.5));
+        context.DrawRectangle(null, pens[1], new RoundedRect(rect.Inflate(0.8), radius + 0.8));
+        context.DrawRectangle(null, pens[2], new RoundedRect(rect.Inflate(0.25), radius + 0.25));
+        context.DrawRectangle(null, pens[3], new RoundedRect(rect, radius));
     }
 
-    private IBrush BuildBorderBrush(InputGlowStyle style, Color[] palette, double opacity)
+    private void EnsureLinearResources(Color[] palette)
     {
+        if (_linearBrushes is not null && _linearPens is not null) return;
         var c0 = palette[0];
         var c1 = palette.Length > 1 ? palette[1] : palette[0];
         var c2 = palette.Length > 2 ? palette[2] : c1;
-        var aFull = (byte)Math.Clamp((int)Math.Round(255 * opacity), 0, 255);
-        var aMid = (byte)Math.Clamp((int)Math.Round(180 * opacity), 0, 255);
-        var aDim = (byte)Math.Clamp((int)Math.Round(42 * opacity), 0, 255);
-        var aPeak = (byte)Math.Clamp((int)Math.Round(255 * Math.Min(1.0, opacity * 1.15)), 0, 255);
-
-        if (style is InputGlowStyle.Static or InputGlowStyle.Pulse)
+        double[] thicknesses = [9.0, 5.0, 2.5, 1.35];
+        _linearBrushes = new LinearGradientBrush[4];
+        _linearPens = new Pen[4];
+        for (var i = 0; i < 4; i++)
         {
-            return new LinearGradientBrush
+            var b = new LinearGradientBrush
             {
                 StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
                 EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
                 GradientStops =
                 [
-                    new GradientStop(Color.FromArgb(aFull, c0.R, c0.G, c0.B), 0.0),
-                    new GradientStop(Color.FromArgb(aFull, c1.R, c1.G, c1.B), 0.52),
-                    new GradientStop(Color.FromArgb(aMid, c2.R, c2.G, c2.B), 1.0),
+                    new GradientStop(Color.FromArgb(255, c0.R, c0.G, c0.B), 0.0),
+                    new GradientStop(Color.FromArgb(255, c1.R, c1.G, c1.B), 0.52),
+                    new GradientStop(Color.FromArgb(180, c2.R, c2.G, c2.B), 1.0),
                 ],
             };
+            _linearBrushes[i] = b;
+            _linearPens[i] = new Pen(b, thicknesses[i]);
         }
+    }
 
-        // Orbit / Focus animated sweep around the perimeter.
-        var peak = Color.FromArgb(aPeak,
+    private void EnsureConicResources(Color[] palette)
+    {
+        if (_conicBrushes is not null && _conicPens is not null) return;
+        var c0 = palette[0];
+        var c1 = palette.Length > 1 ? palette[1] : palette[0];
+        var c2 = palette.Length > 2 ? palette[2] : c1;
+        var peak = Color.FromArgb(255,
             (byte)Math.Min(255, c0.R + 70),
             (byte)Math.Min(255, c0.G + 70),
             (byte)Math.Min(255, c0.B + 70));
-
-        return new ConicGradientBrush
+        double[] thicknesses = [9.0, 5.0, 2.5, 1.35];
+        _conicBrushes = new ConicGradientBrush[4];
+        _conicPens = new Pen[4];
+        for (var i = 0; i < 4; i++)
         {
-            Center = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
-            Angle = _angleDeg,
-            GradientStops =
-            [
-                new GradientStop(Color.FromArgb(aDim, c0.R, c0.G, c0.B), 0.00),
-                new GradientStop(Color.FromArgb(aFull, c0.R, c0.G, c0.B), 0.16),
-                new GradientStop(peak, 0.25),
-                new GradientStop(Color.FromArgb(aFull, c1.R, c1.G, c1.B), 0.36),
-                new GradientStop(Color.FromArgb(aDim, c1.R, c1.G, c1.B), 0.56),
-                new GradientStop(Color.FromArgb(aMid, c2.R, c2.G, c2.B), 0.78),
-                new GradientStop(Color.FromArgb(aFull, c0.R, c0.G, c0.B), 0.92),
-                new GradientStop(Color.FromArgb(aDim, c0.R, c0.G, c0.B), 1.00),
-            ],
-        };
+            var b = new ConicGradientBrush
+            {
+                Center = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+                Angle = _angleDeg,
+                GradientStops =
+                [
+                    new GradientStop(Color.FromArgb(42, c0.R, c0.G, c0.B), 0.00),
+                    new GradientStop(Color.FromArgb(255, c0.R, c0.G, c0.B), 0.16),
+                    new GradientStop(peak, 0.25),
+                    new GradientStop(Color.FromArgb(255, c1.R, c1.G, c1.B), 0.36),
+                    new GradientStop(Color.FromArgb(42, c1.R, c1.G, c1.B), 0.56),
+                    new GradientStop(Color.FromArgb(180, c2.R, c2.G, c2.B), 0.78),
+                    new GradientStop(Color.FromArgb(255, c0.R, c0.G, c0.B), 0.92),
+                    new GradientStop(Color.FromArgb(42, c0.R, c0.G, c0.B), 1.00),
+                ],
+            };
+            _conicBrushes[i] = b;
+            _conicPens[i] = new Pen(b, thicknesses[i]);
+        }
+    }
+
+    private Color[] GetOrResolvePalette(IReadOnlyList<string>? hexes)
+    {
+        var accent = PluginThemes.CurrentAccentHex;
+        if (_cachedPalette is not null
+            && ReferenceEquals(_cachedHexSource, hexes)
+            && string.Equals(_cachedAccentHex, accent, StringComparison.Ordinal))
+        {
+            return _cachedPalette;
+        }
+        _cachedHexSource = hexes;
+        _cachedAccentHex = accent;
+        _cachedPalette = ResolveColors(hexes);
+        _conicBrushes = null;
+        _conicPens = null;
+        _linearBrushes = null;
+        _linearPens = null;
+        return _cachedPalette;
     }
 
     private void RenderHudCorners(DrawingContext context, Rect rect, Color primary)
     {
         var alpha = (byte)(IsTargetFocused || IsAgentWorking ? 205 : 120);
-        var pen = new Pen(new SolidColorBrush(Color.FromArgb(alpha, primary.R, primary.G, primary.B)), 1.5, lineCap: PenLineCap.Round);
+        var color = Color.FromArgb(alpha, primary.R, primary.G, primary.B);
+        if (_hudBrush is null || _hudPen is null)
+        {
+            _hudBrush = new SolidColorBrush(color);
+            _hudPen = new Pen(_hudBrush, 1.5, lineCap: PenLineCap.Round);
+        }
+        else if (_hudBrush.Color != color)
+        {
+            _hudBrush.Color = color;
+        }
+        var pen = _hudPen;
         const double pad = 4.0;
         const double len = 10.0;
 

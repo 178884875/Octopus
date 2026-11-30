@@ -22,6 +22,8 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
     };
 
     private readonly ConcurrentDictionary<string, bool> _slowRepositories = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, GitDirectories> _gitDirectoriesCache = new(StringComparer.Ordinal);
+    private const int MaxCachedGitDirectories = 128;
     private string? _git;
     private bool _looked;
 
@@ -300,6 +302,11 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
     public async Task<GitDirectories?> GetGitDirectoriesAsync(string directory, CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(directory)) return null;
+        var key = Path.GetFullPath(directory);
+        if (_gitDirectoriesCache.TryGetValue(key, out var cached) && Directory.Exists(cached.GitDirectory))
+        {
+            return cached;
+        }
         // --path-format=absolute (git 2.31) makes both answers absolute; older git prints the common one relative to the directory.
         var result = await RunAsync(["-C", directory, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], null, cancellationToken).ConfigureAwait(false);
         if (result is not { Succeeded: true })
@@ -311,8 +318,14 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
         if (lines.Length < 1) return null;
         var gitDir = Path.GetFullPath(lines[0]);
         // --git-common-dir may be relative to the directory the command ran in.
-        var common = lines.Length > 1 ? Path.GetFullPath(lines[1], Path.GetFullPath(directory)) : gitDir;
-        return new GitDirectories(gitDir, common);
+        var common = lines.Length > 1 ? Path.GetFullPath(lines[1], key) : gitDir;
+        var resolved = new GitDirectories(gitDir, common);
+        if (_gitDirectoriesCache.Count >= MaxCachedGitDirectories)
+        {
+            _gitDirectoriesCache.Clear();
+        }
+        _gitDirectoriesCache[key] = resolved;
+        return resolved;
     }
 
     /// <summary>Hooks (a formatter, a test run) may take long; past this the commit is given up.</summary>

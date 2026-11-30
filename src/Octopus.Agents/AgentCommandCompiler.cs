@@ -44,6 +44,10 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
         }
 
         args.AddRange(caps.BaseArgs);
+        if (request.BackendArgs is { Count: > 0 })
+        {
+            args.AddRange(request.BackendArgs);
+        }
         foreach (var (k, v) in caps.BaseEnv)
         {
             env[k] = v;

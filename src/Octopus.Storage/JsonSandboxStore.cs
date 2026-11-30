@@ -9,7 +9,7 @@ public sealed class JsonSandboxStore(IAppPaths paths) : ISandboxStore
 {
     private readonly string _path = Path.Combine(paths.DataDirectory, "sandboxes.json");
     private readonly object _gate = new();
-    private bool _loaded;
+    private volatile bool _loaded;
 
     public SandboxesDocument Current
     {
@@ -48,8 +48,7 @@ public sealed class JsonSandboxStore(IAppPaths paths) : ISandboxStore
             Current = Normalize(Current);
             try
             {
-                var text = JsonSerializer.Serialize(Current, OctopusJsonContext.FileTypeInfo<SandboxesDocument>());
-                AtomicFile.WriteAllText(_path, text);
+                AtomicFile.WriteJson(_path, Current, OctopusJsonContext.FileTypeInfo<SandboxesDocument>());
                 LastError = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)

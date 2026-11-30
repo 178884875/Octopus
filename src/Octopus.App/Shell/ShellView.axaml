@@ -267,11 +267,11 @@
 
         <!-- Non-intrusive GitHub Star floating pill at the bottom right (Scheme C); yields to UpdateCard and Settings. -->
         <star:StarPromptView x:Name="StarPrompt" DataContext="{Binding StarPrompt}"
-                             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,24" />
+                             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,36" />
 
         <!-- Non-intrusive CoWork binding reminder pill at the bottom right; yields to UpdateCard, StarPrompt, and Settings. -->
         <cowork:CoWorkPromptView x:Name="CoWorkPrompt" DataContext="{Binding CoWorkPrompt}"
-                                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,24" />
+                                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,36" />
 
         <!-- The settings page covers the whole window. -->
         <Grid x:Name="Overlay" />

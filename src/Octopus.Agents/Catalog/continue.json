@@ -16,5 +16,18 @@
       "continueLatest": ["--resume"]
     },
     "extraArgs": true
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "anthropic",
+      "gemini"
+    ],
+    "strategy": "continueConfigOverlay",
+    "unsetEnv": [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY"
+    ]
   }
 }

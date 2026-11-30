@@ -12,6 +12,10 @@ namespace Octopus.App.Appearance;
 /// </summary>
 public sealed class ThemeAmbientGridOverlay : Control
 {
+    private DrawingBrush? _cachedDotsBrush;
+    private Pen? _cachedGridPen;
+    private Color _cachedColor;
+
     public ThemeAmbientGridOverlay()
     {
         IsHitTestVisible = false;
@@ -31,7 +35,12 @@ public sealed class ThemeAmbientGridOverlay : Control
         PluginThemes.ActiveEffectsChanged -= OnEffectsChanged;
     }
 
-    private void OnEffectsChanged(object? sender, EventArgs e) => InvalidateVisual();
+    private void OnEffectsChanged(object? sender, EventArgs e)
+    {
+        _cachedDotsBrush = null;
+        _cachedGridPen = null;
+        InvalidateVisual();
+    }
 
     public override void Render(DrawingContext context)
     {
@@ -49,23 +58,23 @@ public sealed class ThemeAmbientGridOverlay : Control
         }
 
         var alpha = (byte)Math.Clamp((int)Math.Round(255 * grid.Opacity), 1, 80);
-        var brush = new SolidColorBrush(Color.FromArgb(alpha, tint.R, tint.G, tint.B));
+        var color = Color.FromArgb(alpha, tint.R, tint.G, tint.B);
+        if (color != _cachedColor)
+        {
+            _cachedDotsBrush = null;
+            _cachedGridPen = null;
+            _cachedColor = color;
+        }
 
         if (string.Equals(grid.Pattern, "dots", StringComparison.OrdinalIgnoreCase))
         {
-            const double step = 24.0;
-            for (var y = step * 0.5; y < h; y += step)
-            {
-                for (var x = step * 0.5; x < w; x += step)
-                {
-                    context.DrawEllipse(brush, null, new Point(x, y), 1.0, 1.0);
-                }
-            }
+            var dotsBrush = _cachedDotsBrush ??= CreateDotsTileBrush(color);
+            context.FillRectangle(dotsBrush, new Rect(0, 0, w, h));
             return;
         }
 
         const double cell = 28.0;
-        var pen = new Pen(brush, 1.0);
+        var pen = _cachedGridPen ??= new Pen(new SolidColorBrush(color), 1.0);
         for (var x = cell; x < w; x += cell)
         {
             context.DrawLine(pen, new Point(x, 0), new Point(x, h));
@@ -74,5 +83,22 @@ public sealed class ThemeAmbientGridOverlay : Control
         {
             context.DrawLine(pen, new Point(0, y), new Point(w, y));
         }
+    }
+
+    private static DrawingBrush CreateDotsTileBrush(Color color)
+    {
+        const double tileSize = 24.0;
+        var drawing = new GeometryDrawing
+        {
+            Brush = new SolidColorBrush(color),
+            Geometry = new EllipseGeometry(new Rect(tileSize * 0.5 - 1.0, tileSize * 0.5 - 1.0, 2.0, 2.0)),
+        };
+        return new DrawingBrush(drawing)
+        {
+            TileMode = TileMode.Tile,
+            SourceRect = new RelativeRect(0, 0, tileSize, tileSize, RelativeUnit.Absolute),
+            DestinationRect = new RelativeRect(0, 0, tileSize, tileSize, RelativeUnit.Absolute),
+            Stretch = Stretch.None,
+        };
     }
 }

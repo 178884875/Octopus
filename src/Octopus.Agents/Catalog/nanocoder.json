@@ -13,5 +13,14 @@
   },
   "capabilities": {
     "extraArgs": true
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat"
+    ],
+    "strategy": "nanocoderEnvOverlay",
+    "unsetEnv": [
+      "NANOCODER_PROVIDERS"
+    ]
   }
 }

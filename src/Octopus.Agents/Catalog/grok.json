@@ -103,5 +103,17 @@
       "--always-approve"
     ],
     "dialect": "grok"
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "openaiResponses",
+      "anthropic"
+    ],
+    "strategy": "grokHomeOverlay",
+    "unsetEnv": [
+      "XAI_API_KEY",
+      "GROK_XAI_API_BASE_URL"
+    ]
   }
 }

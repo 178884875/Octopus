@@ -1,4 +1,6 @@
 using StreamMark.Avalonia.Extensions;
+using StreamMark.Avalonia.Plugins;
+using StreamMark.Mermaid;
 
 namespace Octopus.App.AgentGui;
 
@@ -10,10 +12,24 @@ namespace Octopus.App.AgentGui;
 /// </summary>
 public static class AgentMarkdownLinks
 {
-    /// <summary>Arc's Markdown defaults with local file links made clickable.</summary>
+    /// <summary>Shared Mermaid plugin instance so every desktop Markdown surface hits the same diagram cache.</summary>
+    internal static MermaidPlugin SharedMermaidPlugin { get; } = new();
+
+    /// <summary>Arc's default Markdown plugins plus <see cref="SharedMermaidPlugin"/> for <c>```mermaid</c> diagrams.</summary>
+    internal static IReadOnlyList<IMarkdownPlugin> DefaultPlugins { get; } =
+        [.. TKCode.Arc.Markdown.DefaultServices.Plugins, SharedMermaidPlugin];
+
+    /// <summary>Arc's Markdown defaults plus Mermaid diagrams, keeping the safe default link policy (no local <c>file:</c> links).</summary>
+    public static MarkdownServices DefaultServices { get; } = new()
+    {
+        Plugins = DefaultPlugins,
+        CodeBlocks = TKCode.Arc.Markdown.DefaultServices.CodeBlocks,
+    };
+
+    /// <summary>Arc's Markdown defaults with Mermaid diagrams and local file links made clickable.</summary>
     public static MarkdownServices Services { get; } = new()
     {
-        Plugins = TKCode.Arc.Markdown.DefaultServices.Plugins,
+        Plugins = DefaultPlugins,
         CodeBlocks = TKCode.Arc.Markdown.DefaultServices.CodeBlocks,
         Links = LinkPolicy.Default with
         {

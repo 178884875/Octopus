@@ -206,7 +206,14 @@ public sealed class RemoteConnection : IAsyncDisposable
             _sendGate.Release();
         }
 
-        await oldCts.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            await oldCts.CancelAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            oldCts.Dispose();
+        }
         _ = Task.Run(async () =>
         {
             try { await oldChannel.DisposeAsync().ConfigureAwait(false); }
@@ -279,13 +286,20 @@ public sealed class RemoteConnection : IAsyncDisposable
     private async Task ReceiveLoopAsync()
     {
         Exception end = new IOException("The other side closed the connection.");
+        CancellationTokenSource? linked = null;
+        CancellationTokenSource? linkedForCts = null;
         try
         {
             while (!_closed.IsCancellationRequested)
             {
                 var currentChannel = Volatile.Read(ref _channel);
                 var currentCts = _channelReceiveCts;
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, currentCts.Token);
+                if (!ReferenceEquals(currentCts, linkedForCts) || linked is null)
+                {
+                    linked?.Dispose();
+                    linked = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, currentCts.Token);
+                    linkedForCts = currentCts;
+                }
                 byte[]? message;
                 try
                 {
@@ -358,6 +372,10 @@ public sealed class RemoteConnection : IAsyncDisposable
         catch (Exception e)
         {
             end = e is OperationCanceledException ? new IOException("The connection was closed.") : e;
+        }
+        finally
+        {
+            linked?.Dispose();
         }
         try { await Volatile.Read(ref _channel).DisposeAsync().ConfigureAwait(false); }
         catch { }

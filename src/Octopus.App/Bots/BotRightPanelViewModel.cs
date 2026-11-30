@@ -37,7 +37,7 @@ public enum ConnectorStatusTone
     Danger
 }
 
-public sealed partial class BotConnectorItemViewModel : ObservableObject
+public sealed partial class BotConnectorItemViewModel : ObservableObject, IDisposable
 {
     private readonly string _botId;
     private readonly IBotService _bots;
@@ -324,6 +324,13 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject
         _remove(Id);
     }
 
+    public void Dispose()
+    {
+        _oauthCts?.Cancel();
+        _oauthCts?.Dispose();
+        _oauthCts = null;
+    }
+
     private void SetStatus(string text, ConnectorStatusTone tone)
     {
         ProbeStatusText = text;
@@ -458,7 +465,13 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     private void OnActivityChanged(object? sender, string itemId) => UiContext.Run(() =>
     {
-        if (!_disposed) RefreshStatusAndChats();
+        if (_disposed) return;
+        var bot = _bots.CurrentBot;
+        if (bot is null || !bot.Chats.Any(c => string.Equals(c.Id, itemId, StringComparison.Ordinal)))
+        {
+            return;
+        }
+        RefreshStatusAndChats();
     });
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e) => UiContext.Run(() =>
@@ -524,7 +537,17 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _activity?.Changed -= OnActivityChanged;
         _providers?.Changed -= OnProvidersChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
+        DisposeConnectors();
         CancelModelDiscovery();
+    }
+
+    private void DisposeConnectors()
+    {
+        foreach (var conn in Connectors)
+        {
+            conn.Dispose();
+        }
+        Connectors.Clear();
     }
 
     public FileTreeViewModel Files { get; }
@@ -1030,7 +1053,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
         // Connectors (preserve expanded edit state across non-save refreshes)
         var editingIds = Connectors.Where(c => c.IsEditing).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        Connectors.Clear();
+        DisposeConnectors();
         foreach (var conn in bot.Connectors)
         {
             var item = new BotConnectorItemViewModel(

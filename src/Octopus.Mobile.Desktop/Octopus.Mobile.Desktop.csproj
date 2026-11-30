@@ -15,6 +15,11 @@
         <PublishAot>true</PublishAot>
         <StripSymbols>true</StripSymbols>
     </PropertyGroup>
+    <ItemGroup Condition="'$(PublishAot)' == 'true'">
+        <!-- The SVG library used by Mermaid diagrams looks up unit converters by reflection (TypeDescriptor); kept whole so trimming never drops one. -->
+        <TrimmerRootAssembly Include="Svg.Custom" />
+        <TrimmerRootAssembly Include="Svg.Model" />
+    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="Avalonia.Desktop" />

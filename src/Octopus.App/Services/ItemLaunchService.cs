@@ -117,7 +117,8 @@ public sealed class ItemLaunchService(
             if (project.SshHost is not { } host)
             {
                 var integrationRoot = appPaths is not null ? Path.Combine(appPaths.CacheDirectory, "shell-integration") : null;
-                return new TerminalLaunch(planner.PlanShell(cwd, current.Terminal.Shell, current.Terminal.EnableShellIntegration, integrationRoot));
+                var localShell = planner.PlanShell(cwd, current.Terminal.Shell, current.Terminal.EnableShellIntegration, integrationRoot);
+                return new TerminalLaunch(UseSystemProxy(localShell, current.Agents.UseSystemProxy));
             }
             var known = hosts?.Current.Hosts.FirstOrDefault(h => h.Alias == host);
             var shellSpec = known?.Protocol switch
@@ -169,6 +170,7 @@ public sealed class ItemLaunchService(
         IReadOnlyDictionary<string, string>? backendEnv = null;
         IReadOnlyList<string>? unsetEnv = null;
         string? modelPrefix = null;
+        IReadOnlyList<string>? backendArgs = null;
         if (item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
@@ -178,6 +180,7 @@ public sealed class ItemLaunchService(
             backendEnv = materialized.Environment;
             unsetEnv = materialized.UnsetEnvironment;
             modelPrefix = materialized.ModelPrefix;
+            backendArgs = materialized.ExtraArgs;
         }
         else if (backends is not null)
         {
@@ -185,6 +188,7 @@ public sealed class ItemLaunchService(
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
+            backendArgs = resolved.ExtraArgs;
         }
         else if (accounts is not null)
         {
@@ -201,7 +205,8 @@ public sealed class ItemLaunchService(
             AdditionalDirectories: sandboxProfile is not null ? null : ResolveAdditionalDirectories(project, cwd),
             AccountEnvironment: backendEnv,
             UnsetEnvironment: unsetEnv,
-            ModelPrefix: modelPrefix);
+            ModelPrefix: modelPrefix,
+            BackendArgs: backendArgs);
         var command = compiler.Compile(request);
         if (sandboxProfile is not null)
         {
@@ -385,20 +390,16 @@ public sealed class ItemLaunchService(
     /// <summary>ssh does not take an alias like <c>香港主服务器</c> on its command line; it is given an ASCII name for it (see <see cref="Octopus.Ssh.SshAlias"/>).</summary>
     private static LaunchSpec WithAsciiAlias(LaunchSpec spec) => spec with { Arguments = [.. Octopus.Ssh.SshAlias.Prepare(spec.Arguments)] };
 
+    private static readonly IReadOnlyDictionary<string, string> EmptyEnvironment = new Dictionary<string, string>(StringComparer.Ordinal);
+
     /// <summary>
-    /// Adds the system proxy as <c>HTTP_PROXY</c>, <c>HTTPS_PROXY</c> and <c>NO_PROXY</c> (command-line agents read the
-    /// environment, not the system settings). A proxy the user already set, in the profile, the login environment or
-    /// the process environment, is left alone.
+    /// Adds the system proxy as <c>HTTP_PROXY</c>, <c>HTTPS_PROXY</c> and <c>NO_PROXY</c> (command-line agents and
+    /// local terminals read the environment, not the system settings). A proxy the user already set, in the profile,
+    /// the login environment or the process environment, is left alone.
     /// </summary>
     private AgentCommand UseSystemProxy(AgentCommand command, bool enabled)
     {
-        if (!enabled || systemProxy?.Resolve() is not { } proxy)
-        {
-            return command;
-        }
-        var environment = BaseEnvironment();
-        foreach (var (key, value) in command.Environment) environment[key] = value;
-        var added = AgentProxyEnvironment.Compute(proxy, environment);
+        var added = ComputeSystemProxyEnvironment(command.Environment, enabled);
         if (added.Count == 0)
         {
             return command;
@@ -408,10 +409,36 @@ public sealed class ItemLaunchService(
         return command with { Environment = merged };
     }
 
+    private LaunchSpec UseSystemProxy(LaunchSpec spec, bool enabled)
+    {
+        var added = ComputeSystemProxyEnvironment(spec.Environment, enabled);
+        if (added.Count == 0)
+        {
+            return spec;
+        }
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var merged = new Dictionary<string, string>(comparer);
+        foreach (var (key, value) in spec.Environment) merged[key] = value;
+        foreach (var (key, value) in added) merged[key] = value;
+        return spec with { Environment = merged };
+    }
+
+    private IReadOnlyDictionary<string, string> ComputeSystemProxyEnvironment(IReadOnlyDictionary<string, string> overrides, bool enabled)
+    {
+        if (!enabled || systemProxy?.Resolve() is not { } proxy)
+        {
+            return EmptyEnvironment;
+        }
+        var environment = BaseEnvironment();
+        foreach (var (key, value) in overrides) environment[key] = value;
+        return AgentProxyEnvironment.Compute(proxy, environment);
+    }
+
     /// <summary>The login environment, read once at start-up; until then the process environment stands in.</summary>
     private Dictionary<string, string> BaseEnvironment()
     {
-        var environment = new Dictionary<string, string>(StringComparer.Ordinal);
+        var environment = new Dictionary<string, string>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         if (login?.GetAsync() is { IsCompletedSuccessfully: true } ready)
         {
             foreach (var (key, value) in ready.Result) environment[key] = value;

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Explorer.Files;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
@@ -23,7 +24,8 @@ public sealed partial class FileSearchViewModel(
     private readonly List<ContentMatch> _allMatches = [];
     private readonly HashSet<string> _collapsedFiles = new(StringComparer.OrdinalIgnoreCase);
 
-    public ObservableCollection<SearchRowViewModel> Results { get; } = [];
+    private readonly BatchObservableCollection<SearchRowViewModel> _results = [];
+    public ObservableCollection<SearchRowViewModel> Results => _results;
 
     [ObservableProperty] public partial string Query { get; set; } = "";
 
@@ -232,13 +234,25 @@ public sealed partial class FileSearchViewModel(
         IsSearching = true;
         try
         {
+            const int flushBatchSize = 64;
+            var batch = new List<SearchRowViewModel>(flushBatchSize);
             if (mode == SearchMode.Name)
             {
                 var nameCount = 0;
                 await foreach (var entry in service.SearchNamesAsync(root, query, cts.Token))
                 {
                     nameCount++;
-                    Results.Add(SearchRowViewModel.ForName(entry.FullPath, entry.Name, RelativeDirectory(root, entry.FullPath), entry.IsDirectory));
+                    batch.Add(SearchRowViewModel.ForName(entry.FullPath, entry.Name, RelativeDirectory(root, entry.FullPath), entry.IsDirectory));
+                    if (batch.Count >= flushBatchSize)
+                    {
+                        _results.AddRange(batch);
+                        batch.Clear();
+                    }
+                }
+                if (batch.Count > 0)
+                {
+                    _results.AddRange(batch);
+                    batch.Clear();
                 }
                 if (nameCount >= FileSearchService.MaxNameResults)
                 {
@@ -260,12 +274,22 @@ public sealed partial class FileSearchViewModel(
                         header = SearchRowViewModel.ForHeader(match.FilePath, Path.GetFileName(match.FilePath), RelativeDirectory(root, match.FilePath));
                         headerByFile[match.FilePath] = header;
                         fileCounts[match.FilePath] = 0;
-                        Results.Add(header);
+                        batch.Add(header);
                     }
                     fileCounts[match.FilePath] = fileCounts[match.FilePath] + 1;
                     header.MatchCount = fileCounts[match.FilePath];
                     var matchLen = match.MatchLength > 0 ? match.MatchLength : query.Length;
-                    Results.Add(SearchRowViewModel.ForMatch(match.FilePath, match.Line, match.Column, match.LineText, matchLen));
+                    batch.Add(SearchRowViewModel.ForMatch(match.FilePath, match.Line, match.Column, match.LineText, matchLen));
+                    if (batch.Count >= flushBatchSize)
+                    {
+                        _results.AddRange(batch);
+                        batch.Clear();
+                    }
+                }
+                if (batch.Count > 0)
+                {
+                    _results.AddRange(batch);
+                    batch.Clear();
                 }
 
                 IsTruncated = truncated;
@@ -288,20 +312,21 @@ public sealed partial class FileSearchViewModel(
     private void RebuildContentRows()
     {
         if (_root is not { } root) return;
-        Results.Clear();
+        var rows = new List<SearchRowViewModel>(_allMatches.Count + 16);
         var queryLen = Query.Trim().Length;
         foreach (var group in _allMatches.GroupBy(m => m.FilePath, StringComparer.OrdinalIgnoreCase))
         {
             var collapsed = _collapsedFiles.Contains(group.Key);
             var list = group.ToList();
-            Results.Add(SearchRowViewModel.ForHeader(group.Key, Path.GetFileName(group.Key), RelativeDirectory(root, group.Key), list.Count, collapsed));
+            rows.Add(SearchRowViewModel.ForHeader(group.Key, Path.GetFileName(group.Key), RelativeDirectory(root, group.Key), list.Count, collapsed));
             if (collapsed) continue;
             foreach (var match in list)
             {
                 var matchLen = match.MatchLength > 0 ? match.MatchLength : queryLen;
-                Results.Add(SearchRowViewModel.ForMatch(match.FilePath, match.Line, match.Column, match.LineText, matchLen));
+                rows.Add(SearchRowViewModel.ForMatch(match.FilePath, match.Line, match.Column, match.LineText, matchLen));
             }
         }
+        _results.ReplaceAll(rows);
     }
 
     [RelayCommand]

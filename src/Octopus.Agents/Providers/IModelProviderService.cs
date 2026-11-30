@@ -40,7 +40,8 @@ public sealed record ProviderMaterialization(
     IReadOnlyDictionary<string, string> Environment,
     IReadOnlyList<string> UnsetEnvironment,
     string? ModelPrefix = null,
-    string? IsolatedConfigDir = null);
+    string? IsolatedConfigDir = null,
+    IReadOnlyList<string>? ExtraArgs = null);
 
 /// <summary>Unified resolution result for an agent launch: either a subscription account or a managed/tunneled provider.</summary>
 public sealed record ResolvedAgentBackend(
@@ -51,7 +52,8 @@ public sealed record ResolvedAgentBackend(
     ModelProviderRecord? Provider,
     IReadOnlyDictionary<string, string>? Environment,
     IReadOnlyList<string>? UnsetEnvironment,
-    string? ModelPrefix = null);
+    string? ModelPrefix = null,
+    IReadOnlyList<string>? ExtraArgs = null);
 
 /// <summary>
 /// Manages cross-agent model providers (<c>providers.json</c> + <c>ISecretStore</c>), connectivity testing,

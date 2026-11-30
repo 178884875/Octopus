@@ -74,6 +74,12 @@ public sealed class AgentProviderCapability
     /// <summary>Host/shell env vars unset when launching with a managed provider so stale credentials do not override.</summary>
     public List<string> UnsetEnv { get; set; } = [];
 
+    /// <summary>Optional CLI arguments appended when launching with a managed provider (e.g. OpenHands <c>--override-with-envs</c>).</summary>
+    public List<string> ExtraArgs { get; set; } = [];
+
+    /// <summary>When true, <see cref="ModelEnv"/> also receives the resolved <see cref="ProtocolModelPrefixes"/> / <see cref="ModelPrefix"/> (e.g. LiteLLM <c>openai/model</c>).</summary>
+    public bool ApplyModelPrefixToModelEnv { get; set; }
+
     public bool SupportsProtocol(ProviderProtocol protocol)
     {
         var token = ProviderProtocolNames.ToConfigName(protocol);
@@ -86,6 +92,14 @@ public static class ProviderMaterializeStrategies
     public const string Env = "env";
     public const string CodexHomeOverlay = "codexHomeOverlay";
     public const string OpenCodeConfigOverlay = "opencodeConfigOverlay";
+    public const string KimiHomeOverlay = "kimiHomeOverlay";
+    public const string PiAgentDirOverlay = "piAgentDirOverlay";
+    public const string VibeHomeOverlay = "vibeHomeOverlay";
+    public const string CrushConfigOverlay = "crushConfigOverlay";
+    public const string GrokHomeOverlay = "grokHomeOverlay";
+    public const string NanocoderEnvOverlay = "nanocoderEnvOverlay";
+    public const string ContinueConfigOverlay = "continueConfigOverlay";
+    public const string VtCodeConfigOverlay = "vtcodeConfigOverlay";
 }
 
 public static class ProviderProtocolNames

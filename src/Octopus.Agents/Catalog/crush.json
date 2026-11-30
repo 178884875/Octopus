@@ -23,5 +23,19 @@
       }
     },
     "extraArgs": true
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "anthropic",
+      "gemini",
+      "geminiOfficialKey"
+    ],
+    "strategy": "crushConfigOverlay",
+    "unsetEnv": [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY"
+    ]
   }
 }

@@ -1107,10 +1107,11 @@
     </UserControl.DataTemplates>
 
     <Grid>
-        <!-- Non-virtualized StackPanel avoids Avalonia VirtualizingStackPanel's
-             variable-height StartU invalidation and estimated-extent drift while streaming. -->
+        <!-- Windowed StackPanel: renders a bounded tail window (DefaultVisibleItems = 32, expandable on demand)
+             so Avalonia avoids VirtualizingStackPanel's variable-height streaming drift while keeping
+             100+ turn visual-tree memory and close/reopen latency strictly bounded. -->
         <ItemsControl x:Name="TimelineList"
-                      ItemsSource="{Binding ItemsSource, ElementName=RootControl}">
+                      ItemsSource="{Binding VisibleItems, ElementName=RootControl}">
             <ItemsControl.Styles>
                 <Style Selector="ItemsControl#TimelineList StackPanel.timelinePanel > ContentPresenter">
                     <Setter Property="MaxWidth" Value="{Binding MaxContentWidth, ElementName=RootControl}" />
@@ -1131,8 +1132,23 @@
                                     HorizontalScrollBarVisibility="Disabled"
                                     BringIntoViewOnFocusChange="False"
                                     Padding="{Binding StreamPadding, ElementName=RootControl}">
-                        <ItemsPresenter Name="PART_ItemsPresenter"
-                                        ItemsPanel="{TemplateBinding ItemsPanel}" />
+                        <StackPanel Spacing="8">
+                            <arc:Button x:Name="LoadEarlierButton"
+                                        Variant="Secondary" Size="Small"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,2,0,2"
+                                        IsVisible="{Binding HasHiddenEarlier, ElementName=RootControl}"
+                                        Click="OnLoadEarlierClick">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <lucide:LucideIcon Kind="History" Size="12" VerticalAlignment="Center" />
+                                    <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                               Text="{Binding HiddenEarlierLabel, ElementName=RootControl}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </arc:Button>
+                            <ItemsPresenter Name="PART_ItemsPresenter"
+                                            ItemsPanel="{TemplateBinding ItemsPanel}" />
+                        </StackPanel>
                     </arc:ScrollArea>
                 </ControlTemplate>
             </ItemsControl.Template>

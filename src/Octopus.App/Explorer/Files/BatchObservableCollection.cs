@@ -27,6 +27,19 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         OnCollectionChanged(ResetChanged);
     }
 
+    public void AddRange(IReadOnlyList<T> items)
+    {
+        if (items.Count == 0) return;
+        CheckReentrancy();
+        for (var i = 0; i < items.Count; i++)
+        {
+            Items.Add(items[i]);
+        }
+        OnPropertyChanged(CountChanged);
+        OnPropertyChanged(IndexerChanged);
+        OnCollectionChanged(ResetChanged);
+    }
+
     public void NotifyReset()
     {
         CheckReentrancy();

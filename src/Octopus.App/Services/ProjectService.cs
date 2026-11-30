@@ -917,12 +917,18 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
 
     private void ScheduleSave()
     {
+        CancellationTokenSource? previous;
         CancellationTokenSource source;
         lock (_saveGate)
         {
-            _pending?.Cancel();
+            previous = _pending;
             source = _pending = new CancellationTokenSource();
             _lastSave = SaveLaterAsync(source.Token);
+        }
+        if (previous is not null)
+        {
+            try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            previous.Dispose();
         }
     }
 

@@ -316,48 +316,61 @@ public sealed class AcpProcessSession : IAcpSession
     {
         if (_disposed) return;
         _disposed = true;
-        if (_runtime is { } rt)
+        var rt = _runtime;
+        var proc = _process;
+        var termHandler = _terminalHandler;
+
+        if (rt is not null)
         {
             try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
             try
             {
-                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
                 await rt.CloseSessionAsync(cancellationToken: closeCts.Token).ConfigureAwait(false);
             }
             catch { }
             rt.DrainNotifications();
-            if (_process is { HasExited: false } activeProc)
-            {
-                try { activeProc.StandardInput.Close(); } catch { }
-                try
-                {
-                    using var drainCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
-                    await activeProc.WaitForExitAsync(drainCts.Token).ConfigureAwait(false);
-                }
-                catch { }
-            }
-            await rt.DisposeAsync().ConfigureAwait(false);
         }
-        if (_terminalHandler is { } termHandler)
-        {
-            try { await termHandler.DisposeAsync().ConfigureAwait(false); } catch { }
-        }
-        if (_process is { } proc)
+
+        // Terminate the child process tree and any client-hosted terminals BEFORE disposing the JSON-RPC peer,
+        // so stdout hits EOF immediately and AcpJsonRpcPeer.DisposeAsync never blocks waiting on an active pipe read.
+        var terminalDisposeTask = termHandler is not null
+            ? DisposeTerminalHandlerAsync(termHandler)
+            : Task.CompletedTask;
+
+        if (proc is not null)
         {
             try { proc.StandardInput.Close(); } catch { }
             try
             {
                 if (!proc.HasExited)
                 {
-                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                    try { await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
+                    using var graceCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+                    try { await proc.WaitForExitAsync(graceCts.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException)
                     {
                         try { proc.Kill(entireProcessTree: true); } catch { }
+                        try
+                        {
+                            using var reapCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+                            await proc.WaitForExitAsync(reapCts.Token).ConfigureAwait(false);
+                        }
+                        catch { }
                     }
                 }
             }
             catch { }
+        }
+
+        await terminalDisposeTask.ConfigureAwait(false);
+
+        if (rt is not null)
+        {
+            try { await rt.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+
+        if (proc is not null)
+        {
             if (_processExitedHandler is { } handler)
             {
                 try { proc.Exited -= handler; } catch { }
@@ -366,6 +379,11 @@ public sealed class AcpProcessSession : IAcpSession
             proc.Dispose();
         }
         _processExited.TrySetResult();
+    }
+
+    private static async Task DisposeTerminalHandlerAsync(AcpTerminalHandler handler)
+    {
+        try { await handler.DisposeAsync().ConfigureAwait(false); } catch { }
     }
 
     private static bool SafeHasExited(System.Diagnostics.Process proc)
@@ -567,7 +585,7 @@ public sealed class AcpRemoteSession : IAcpSession
             try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
             try
             {
-                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
                 await rt.CloseSessionAsync(cancellationToken: closeCts.Token).ConfigureAwait(false);
             }
             catch { }

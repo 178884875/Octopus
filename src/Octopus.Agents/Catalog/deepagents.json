@@ -25,5 +25,26 @@
       "executables": ["deepagents-acp"],
       "npxPackage": "deepagents-acp"
     }
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "anthropic"
+    ],
+    "strategy": "env",
+    "protocolBaseUrlEnvs": {
+      "openaiChat": "OPENAI_BASE_URL",
+      "anthropic": "ANTHROPIC_BASE_URL"
+    },
+    "protocolApiKeyEnvs": {
+      "openaiChat": "OPENAI_API_KEY",
+      "anthropic": "ANTHROPIC_API_KEY"
+    },
+    "unsetEnv": [
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_BASE_URL"
+    ]
   }
 }

@@ -39,6 +39,7 @@
         <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton, ElasticSlider, UsageMeter), Special controls (GlassPane, GlassTabBar, LiquidTabBar, GlassCard, GlassSegmented) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
         <PackageReference Include="TKCode.Arc" />
         <PackageReference Include="TKCode.Arc.Markdown" />
+        <PackageReference Include="TKCode.Arc.StreamMark.Mermaid" />
         <PackageReference Include="TKCode.Arc.Special" />
         <PackageReference Include="TKCode.Arc.Mobile" />
         <PackageReference Include="TKCode.Arc.Fonts" />

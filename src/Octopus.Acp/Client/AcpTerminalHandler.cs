@@ -241,12 +241,18 @@ public sealed class AcpTerminalHandler : IAcpTerminalHandler
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        List<Task>? disposeTasks = null;
         foreach (var (id, _) in _terminals)
         {
             if (_terminals.TryRemove(id, out var term))
             {
-                await term.DisposeAsync().ConfigureAwait(false);
+                disposeTasks ??= [];
+                disposeTasks.Add(term.DisposeAsync().AsTask());
             }
+        }
+        if (disposeTasks is { Count: > 0 })
+        {
+            await Task.WhenAll(disposeTasks).ConfigureAwait(false);
         }
     }
 
@@ -354,7 +360,7 @@ public sealed class AcpTerminalHandler : IAcpTerminalHandler
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Kill();
-            try { await _monitorTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+            try { await _monitorTask.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); } catch { }
             try { _process.Dispose(); } catch { }
         }
 

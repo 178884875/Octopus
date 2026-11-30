@@ -33,5 +33,22 @@
     "adapter": {
       "registryId": "autohand"
     }
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat"
+    ],
+    "strategy": "env",
+    "baseUrlEnv": "AUTOHAND_API_URL",
+    "apiKeyEnv": "AUTOHAND_API_KEY",
+    "protocolExtraEnv": {
+      "openaiChat": {
+        "AUTOHAND_PROVIDER": "custom"
+      }
+    },
+    "unsetEnv": [
+      "AUTOHAND_API_KEY",
+      "AUTOHAND_API_URL"
+    ]
   }
 }

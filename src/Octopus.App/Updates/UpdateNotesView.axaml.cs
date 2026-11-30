@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Octopus.App.AgentGui;
+using Octopus.App.Services;
 
 namespace Octopus.App.Updates;
 
@@ -12,6 +14,7 @@ public partial class UpdateNotesView : UserControl
     public UpdateNotesView(string markdown)
     {
         InitializeComponent();
+        Notes.Services = MarkdownImageCacheService.TryCurrent?.DefaultServices ?? AgentMarkdownLinks.DefaultServices;
         Notes.Text = markdown;
     }
 }

@@ -7,6 +7,8 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Octopus.App.AgentGui;
+using Octopus.App.Services;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
 using TKCode.Arc.Icons.Lucide;
@@ -467,7 +469,11 @@ internal sealed class TextComponent : IUiComponent
 
 internal sealed class MarkdownComponent : IUiComponent
 {
-    public Control Create(NodeState state, UiRenderer renderer) => new Markdown { OpensLinks = false };
+    public Control Create(NodeState state, UiRenderer renderer) => new Markdown
+    {
+        OpensLinks = false,
+        Services = MarkdownImageCacheService.TryCurrent?.DefaultServices ?? AgentMarkdownLinks.DefaultServices,
+    };
     public void Update(Control control, NodeState state, UiRenderer renderer) => ((Markdown)control).Text = Str(state.Props, "source") ?? "";
 }
 

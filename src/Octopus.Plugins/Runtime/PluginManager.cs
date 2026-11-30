@@ -67,8 +67,12 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
         RuntimeFactory = runtimeFactory;
         Paths = paths;
         Router = new PluginApiRouter([new ManagerModule(this), .. modules]);
-        _state.Changed += (_, _) => RefreshGrants();
+        _state.Changed += OnStateChanged;
     }
+
+    private int _disposed;
+
+    private void OnStateChanged(object? sender, EventArgs e) => RefreshGrants();
 
     public PluginApiRouter Router { get; }
     public IPluginRuntimeFactory RuntimeFactory { get; }
@@ -188,28 +192,37 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
         }
     }
 
-    /// <summary>For containers that dispose synchronously (the app's, at exit): waits up to 3 seconds off the caller's context.</summary>
-    public void Dispose() => Task.Run(() => DisposeAsync().AsTask()).GetAwaiter().GetResult();
+    /// <summary>For containers that dispose synchronously (the app's, at exit): waits up to 1 second off the caller's context.</summary>
+    public void Dispose()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        Task.Run(() => DisposeAsync().AsTask()).GetAwaiter().GetResult();
+    }
 
     public async ValueTask DisposeAsync()
     {
-        if (_shutdown.IsCancellationRequested) return;
-        _shutdown.Cancel();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _state.Changed -= OnStateChanged;
+        try { _shutdown.Cancel(); } catch (ObjectDisposedException) { }
         var hosts = _hosts.Values.ToList();
         _hosts.Clear();
-        var all = Task.WhenAll(hosts.Select(async h =>
+        if (hosts.Count > 0)
         {
-            await h.DeactivateAsync(PluginHostState.Stopped).ConfigureAwait(false);
-            await h.DisposeAsync().ConfigureAwait(false);
-        }));
-        try
-        {
-            await all.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            var all = Task.WhenAll(hosts.Select(async h =>
+            {
+                await h.DeactivateAsync(PluginHostState.Stopped).ConfigureAwait(false);
+                await h.DisposeAsync().ConfigureAwait(false);
+            }));
+            try
+            {
+                await all.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // Bounded shutdown: stop waiting after 1 second.
+            }
         }
-        catch (TimeoutException)
-        {
-            // Bounded shutdown: stop waiting after 3 seconds.
-        }
+        _shutdown.Dispose();
     }
 
     // ---------------------------------------------------------------- activation

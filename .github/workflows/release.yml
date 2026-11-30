@@ -182,17 +182,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Publish and pack
+      - name: Publish (glibc 2.28 / AlmaLinux 8) and pack
         run: |
           V="${VERSION#v}"
-          # NativeAOT (Octopus.App.csproj); the stripped symbols (.dbg) are not shipped.
-          dotnet publish src/Octopus.App -c Release -r linux-x64 \
-            -p:Version="$V" -p:DebugType=None -p:DebugSymbols=false -o build/linux-x64
-          rm -f build/linux-x64/*.dbg build/linux-x64/*.pdb build/linux-x64/*.xml
+          # NativeAOT (Octopus.App.csproj) built in AlmaLinux 8 (glibc 2.28) for broad Linux compatibility
+          # (UOS V20, Kylin V10, Debian 10, RHEL/AlmaLinux 8, Ubuntu 20.04+); stripped symbols (.dbg) are omitted.
+          tools/publish-linux.sh "$V" build/linux-x64
+          tools/check-linux-glibc.sh build/linux-x64 2.28 3.4.25
           mkdir -p dist
           # Portable archive (keep .tar.gz filename for release server / website compatibility; use max gzip level)
           cp -R build/linux-x64 "build/Octopus-$V-linux-x64"

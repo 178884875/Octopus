@@ -375,12 +375,19 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     /// The window is closing: asks once when programs still run (design 06 section 5.6), then saves the projects and ends
     /// every terminal. False when the person decided to keep the app open.
     /// </summary>
-    public async Task<bool> ShutDownAsync()
+    public Task<bool> ShutDownAsync() => ShutDownAsync(onConfirmed: null);
+
+    /// <summary>
+    /// Runs the shutdown sequence, invoking <paramref name="onConfirmed"/> right after quit confirmation succeeds
+    /// so the host window can hide immediately before background teardown runs.
+    /// </summary>
+    public async Task<bool> ShutDownAsync(Action? onConfirmed)
     {
         if (!await Workspace.ConfirmQuitAsync())
         {
             return false;
         }
+        onConfirmed?.Invoke();
         try
         {
             await _projects.FlushAsync();
@@ -389,8 +396,24 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         {
             // A failed save must not keep the app open: the next start reads the last good file.
         }
-        await Workspace.CloseAllAsync();
+        var pluginShutdown = DisposePluginsAsync();
+        await Task.WhenAll(Workspace.CloseAllAsync(), pluginShutdown);
         return true;
+    }
+
+    private static async Task DisposePluginsAsync()
+    {
+        try
+        {
+            if (Composition.AppHost.Services.GetService(typeof(Octopus.Plugins.Runtime.PluginManager)) is Octopus.Plugins.Runtime.PluginManager plugins)
+            {
+                await plugins.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Best-effort async plugin shutdown; AppHost.Reset still runs on exit.
+        }
     }
 
     [RelayCommand]

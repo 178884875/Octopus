@@ -58,5 +58,17 @@
       "auto": "yolo",
       "full": "auto"
     }
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "openaiResponses",
+      "anthropic"
+    ],
+    "strategy": "kimiHomeOverlay",
+    "unsetEnv": [
+      "KIMI_API_KEY",
+      "KIMI_BASE_URL"
+    ]
   }
 }

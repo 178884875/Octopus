@@ -284,6 +284,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private const int MaxMentionSuggestions = 20;
     private const int MinFileMentionSuggestions = 12;
     private const int StreamFlushIntervalMs = 33;
+    private const int TurnStreamingThrottleMs = 200;
+    /// <summary>Maximum fallback diff text characters retained per impacted file (prevents LOH pinning on large edits).</summary>
+    private const int MaxRetainedImpactTextChars = 64 * 1024;
 
     private enum QueuedUiEventKind
     {
@@ -394,7 +397,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly object _replayGate = new();
     private readonly List<AcpRuntimeEvent> _replayBuffer = [];
     private readonly object _streamGate = new();
-    private readonly List<QueuedUiEvent> _eventQueue = [];
+    private List<QueuedUiEvent> _eventQueue = [];
+    private List<QueuedUiEvent> _drainBuffer = [];
+    private long _lastTurnStreamingTimestamp;
     private long _turnEpochSeq;
     private long _currentTurnEpoch;
     private long _cancelledTurnEpoch;
@@ -1685,6 +1690,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             IReadOnlyList<string>? unsetEnv = null;
             ModelProviderRecord? resolvedProvider = null;
             string? resolvedModelPrefix = null;
+            IReadOnlyList<string>? resolvedExtraArgs = null;
             if (_backends is not null)
             {
                 var resolvedBackend = await _backends.ResolveAsync(_definition, profile, _project, _item.Launch, ct).ConfigureAwait(false);
@@ -1692,6 +1698,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 unsetEnv = resolvedBackend.UnsetEnvironment;
                 resolvedProvider = resolvedBackend.Provider;
                 resolvedModelPrefix = resolvedBackend.ModelPrefix;
+                resolvedExtraArgs = resolvedBackend.ExtraArgs;
             }
             else if (_accounts is not null && _definition.Accounts is not null)
             {
@@ -1744,7 +1751,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 progress => SetUi(() => StatusDetail = progress),
                 launchEnv: mergedLaunchEnv,
                 initialModelId: effectiveInitialModel,
-                initialEffortId: _desiredEffortId).ConfigureAwait(false);
+                initialEffortId: _desiredEffortId,
+                extraArgs: resolvedExtraArgs).ConfigureAwait(false);
 
             SetUi(() => StatusDetail = null);
 
@@ -4014,76 +4022,97 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void DrainEventQueue()
     {
-        List<QueuedUiEvent>? batch;
+        List<QueuedUiEvent> batch;
         lock (_streamGate)
         {
             _delayedFlushScheduled = false;
             _immediateFlushPosted = false;
             if (_eventQueue.Count == 0) return;
-            batch = [.. _eventQueue];
+            batch = _eventQueue;
+            _eventQueue = _drainBuffer;
             _eventQueue.Clear();
+            _drainBuffer = batch;
         }
 
-        if (_disposed || batch is null) return;
+        if (_disposed)
+        {
+            batch.Clear();
+            return;
+        }
 
         var hasMessageDelta = false;
         var needsScroll = false;
 
-        for (var i = 0; i < batch.Count; i++)
+        try
         {
-            if (_disposed) return;
-            var item = batch[i];
-
-            if (item.TurnEpoch > 0)
+            for (var i = 0; i < batch.Count; i++)
             {
-                var cancelledEpoch = Volatile.Read(ref _cancelledTurnEpoch);
-                if (item.TurnEpoch == cancelledEpoch) continue;
-                if (_uiActiveTurnEpoch > 0 && item.TurnEpoch != _uiActiveTurnEpoch) continue;
-            }
+                if (_disposed) return;
+                var item = batch[i];
 
-            switch (item.Kind)
-            {
-                case QueuedUiEventKind.TextDelta:
+                if (item.TurnEpoch > 0)
                 {
-                    var text = item.TextBuffer?.ToString();
-                    if (string.IsNullOrEmpty(text)) break;
-                    var turn = EnsureActiveTurn();
-                    if (item.Channel == "reasoning")
-                    {
-                        turn.AppendThought(text, item.MessageId);
-                    }
-                    else
-                    {
-                        turn.AppendMessage(text, item.MessageId);
-                        hasMessageDelta = true;
-                    }
-                    needsScroll = true;
-                    break;
+                    var cancelledEpoch = Volatile.Read(ref _cancelledTurnEpoch);
+                    if (item.TurnEpoch == cancelledEpoch) continue;
+                    if (_uiActiveTurnEpoch > 0 && item.TurnEpoch != _uiActiveTurnEpoch) continue;
                 }
 
-                case QueuedUiEventKind.RuntimeEvent when item.RuntimeEvent is { } evt:
+                switch (item.Kind)
                 {
-                    if (ProcessRuntimeEventOnUi(evt))
+                    case QueuedUiEventKind.TextDelta:
                     {
+                        var text = item.TextBuffer?.ToString();
+                        if (string.IsNullOrEmpty(text)) break;
+                        var turn = EnsureActiveTurn();
+                        if (item.Channel == "reasoning")
+                        {
+                            turn.AppendThought(text, item.MessageId);
+                        }
+                        else
+                        {
+                            turn.AppendMessage(text, item.MessageId);
+                            hasMessageDelta = true;
+                        }
                         needsScroll = true;
+                        break;
                     }
-                    break;
-                }
 
-                case QueuedUiEventKind.BarrierAction when item.BarrierAction is { } barrier:
-                {
-                    barrier();
-                    break;
+                    case QueuedUiEventKind.RuntimeEvent when item.RuntimeEvent is { } evt:
+                    {
+                        if (ProcessRuntimeEventOnUi(evt))
+                        {
+                            needsScroll = true;
+                        }
+                        break;
+                    }
+
+                    case QueuedUiEventKind.BarrierAction when item.BarrierAction is { } barrier:
+                    {
+                        barrier();
+                        break;
+                    }
                 }
             }
+        }
+        finally
+        {
+            batch.Clear();
         }
 
         if (hasMessageDelta && TurnStreaming is not null && _activeTurn is { } active)
         {
-            var markdownText = active.MarkdownText;
-            if (!string.IsNullOrEmpty(markdownText))
+            // Throttle full-markdown snapshot emission to <=5 Hz (200ms) so multi-KB streaming replies
+            // avoid O(N^2) LOH string allocations on every 33ms UI frame; TurnFinished always delivers the final text.
+            var nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_lastTurnStreamingTimestamp == 0
+                || System.Diagnostics.Stopwatch.GetElapsedTime(_lastTurnStreamingTimestamp, nowTs).TotalMilliseconds >= TurnStreamingThrottleMs)
             {
-                TurnStreaming.Invoke(_item.Id, _activeOperationId, markdownText);
+                _lastTurnStreamingTimestamp = nowTs;
+                var markdownText = active.MarkdownText;
+                if (!string.IsNullOrEmpty(markdownText))
+                {
+                    TurnStreaming.Invoke(_item.Id, _activeOperationId, markdownText);
+                }
             }
         }
         if (needsScroll)
@@ -4206,6 +4235,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _eventQueue.Clear();
             _delayedFlushScheduled = false;
             _immediateFlushPosted = false;
+            _lastTurnStreamingTimestamp = 0;
         }
     }
 
@@ -4994,6 +5024,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     : string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText) && kind != "move"
                         ? "A"
                         : "M";
+                // Never pin multi-hundred-KB file contents in _localFileImpactsByToolId across every edit;
+                // only keep small fallback snapshots (<= 64 KB) for non-git/untracked diff previews.
+                var origSnap = diff.OldText is { Length: <= MaxRetainedImpactTextChars } ? diff.OldText
+                    : diff.OldText is null && status == "A" ? "" : null;
+                var modSnap = diff.NewText is { Length: <= MaxRetainedImpactTextChars } ? diff.NewText
+                    : diff.NewText is null && status == "D" ? "" : null;
                 results.Add(new RecordedFileImpact(
                     key,
                     full,
@@ -5004,8 +5040,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     sourceAgentLabel,
                     sourceAgentId,
                     0,
-                    diff.OldText ?? (status == "A" ? "" : null),
-                    diff.NewText ?? (status == "D" ? "" : null)));
+                    origSnap,
+                    modSnap));
             }
             return results;
         }
@@ -5045,7 +5081,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     && el.GetString() is { Length: > 0 } body)
                 {
                     inferredAdded = CountNormalizedLines(body);
-                    inferredContent = body;
+                    inferredContent = body.Length <= MaxRetainedImpactTextChars ? body : null;
                     break;
                 }
             }
@@ -6659,7 +6695,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (old is not null)
         {
             if (oldHandler is not null) old.EventReceived -= oldHandler;
-            try { await old.DisposeAsync(); } catch { }
+            try { await old.DisposeAsync().ConfigureAwait(false); } catch { }
         }
     }
 
@@ -6723,6 +6759,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _ = old.DisposeAsync().AsTask();
         }
         // Release collections & transient buffers promptly when a tab closes.
+        lock (_fileImpactGate)
+        {
+            _localFileImpactsByToolId.Clear();
+            _impactedDiffByKey.Clear();
+        }
         UiContext.Run(() =>
         {
             DisposeAndClearTimeline();

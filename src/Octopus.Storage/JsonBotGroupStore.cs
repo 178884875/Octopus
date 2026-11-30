@@ -14,7 +14,7 @@ namespace Octopus.Storage;
 public sealed class JsonBotGroupStore(IAppPaths paths) : IBotGroupStore, IDisposable
 {
     private static readonly TimeSpan WriteDelay = TimeSpan.FromMilliseconds(300);
-    internal const int MaxCachedRooms = 6;
+    internal const int MaxCachedRooms = 16;
 
     private readonly string _indexPath = Path.Combine(paths.DataDirectory, "bot-groups.json");
     private readonly string _roomsDir = Path.Combine(paths.DataDirectory, "bot-groups");
@@ -24,7 +24,7 @@ public sealed class JsonBotGroupStore(IAppPaths paths) : IBotGroupStore, IDispos
     private readonly LinkedList<RoomCacheEntry> _roomLru = new();
     private readonly HashSet<string> _dirtyRooms = new(StringComparer.Ordinal);
     private Timer? _timer;
-    private bool _loaded;
+    private volatile bool _loaded;
     private bool _indexDirty;
     private bool _disposed;
 

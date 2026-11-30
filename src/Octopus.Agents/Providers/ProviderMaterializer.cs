@@ -50,6 +50,22 @@ public sealed class ProviderMaterializer
                 MaterializeCodexHome(definition, cap, provider, apiKey, effectiveBaseUrl, dirKey),
             ProviderMaterializeStrategies.OpenCodeConfigOverlay =>
                 MaterializeOpenCodeOverlay(cap, provider, apiKey, effectiveBaseUrl),
+            ProviderMaterializeStrategies.KimiHomeOverlay =>
+                MaterializeKimiHome(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.PiAgentDirOverlay =>
+                MaterializePiAgentDir(definition, cap, provider, apiKey, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.VibeHomeOverlay =>
+                MaterializeVibeHome(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.CrushConfigOverlay =>
+                MaterializeCrushConfig(definition, cap, provider, apiKey, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.GrokHomeOverlay =>
+                MaterializeGrokHome(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.NanocoderEnvOverlay =>
+                MaterializeNanocoderEnv(cap, provider, apiKey, effectiveBaseUrl),
+            ProviderMaterializeStrategies.ContinueConfigOverlay =>
+                MaterializeContinueConfig(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
+            ProviderMaterializeStrategies.VtCodeConfigOverlay =>
+                MaterializeVtCodeConfig(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
             _ =>
                 MaterializeEnv(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
         };
@@ -125,6 +141,7 @@ public sealed class ProviderMaterializer
         }
 
         // Model env & tier slot mappings (e.g. Claude ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL).
+        var modelPrefix = LookupProtocolMap(cap.ProtocolModelPrefixes, protoKey) ?? cap.ModelPrefix;
         var enabledModels = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
         var fallbackModel = !string.IsNullOrWhiteSpace(selectedModelId)
             ? selectedModelId.Trim()
@@ -132,7 +149,12 @@ public sealed class ProviderMaterializer
 
         if (!string.IsNullOrWhiteSpace(cap.ModelEnv) && !string.IsNullOrWhiteSpace(fallbackModel))
         {
-            env[cap.ModelEnv] = fallbackModel;
+            var envModel = cap.ApplyModelPrefixToModelEnv
+                && !string.IsNullOrWhiteSpace(modelPrefix)
+                && !fallbackModel.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? modelPrefix + fallbackModel
+                    : fallbackModel;
+            env[cap.ModelEnv] = envModel;
         }
 
         if (cap.TierModelEnvs is { Count: > 0 } && enabledModels.Count > 0)
@@ -179,8 +201,8 @@ public sealed class ProviderMaterializer
 
         // Never unset keys we explicitly injected.
         unsets.RemoveAll(k => env.ContainsKey(k));
-        var modelPrefix = LookupProtocolMap(cap.ProtocolModelPrefixes, protoKey) ?? cap.ModelPrefix;
-        return new ProviderMaterialization(env, unsets, modelPrefix, isolatedDir);
+        var extraArgs = cap.ExtraArgs is { Count: > 0 } ? cap.ExtraArgs.ToList() : null;
+        return new ProviderMaterialization(env, unsets, modelPrefix, isolatedDir, extraArgs);
     }
 
     private ProviderMaterialization MaterializeCodexHome(
@@ -281,6 +303,508 @@ public sealed class ProviderMaterializer
         var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
         var prefix = string.IsNullOrWhiteSpace(cap.ModelPrefix) ? $"{OpenCodeProviderId}/" : cap.ModelPrefix;
         return new ProviderMaterialization(env, unsets, prefix, null);
+    }
+
+    private ProviderMaterialization MaterializeKimiHome(
+        AgentDefinition definition,
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string? selectedModelId,
+        string effectiveBaseUrl,
+        string dirKey)
+    {
+        var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
+        EnsurePrivateDirectory(isolatedDir);
+
+        var providerType = provider.Protocol switch
+        {
+            ProviderProtocol.Anthropic => "anthropic",
+            ProviderProtocol.OpenAIResponses => "openai_responses",
+            _ => "openai",
+        };
+        var models = ResolveEffectiveModels(provider, selectedModelId);
+        var defaultModel = !string.IsNullOrWhiteSpace(selectedModelId)
+            ? selectedModelId.Trim()
+            : models.FirstOrDefault()?.Id;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# Managed by Octopus (provider overlay — native ~/.kimi-code/config.toml is untouched)");
+        if (!string.IsNullOrWhiteSpace(defaultModel))
+        {
+            sb.AppendLine($"default_model = \"{EscapeToml(defaultModel)}\"");
+        }
+        sb.AppendLine();
+        sb.AppendLine($"[providers.{OpenCodeProviderId}]");
+        sb.AppendLine($"type = \"{providerType}\"");
+        if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+        {
+            sb.AppendLine($"base_url = \"{EscapeToml(effectiveBaseUrl)}\"");
+        }
+        sb.AppendLine($"api_key_env = \"{ProviderKeyEnvName}\"");
+
+        foreach (var model in models)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"[models.\"{EscapeToml(model.Id)}\"]");
+            sb.AppendLine($"provider = \"{OpenCodeProviderId}\"");
+            sb.AppendLine($"model = \"{EscapeToml(model.Id)}\"");
+            if (model.ContextWindow is > 0)
+            {
+                sb.AppendLine($"max_context_size = {model.ContextWindow.Value}");
+            }
+        }
+
+        File.WriteAllText(Path.Combine(isolatedDir, "config.toml"), sb.ToString(), Utf8NoBom);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["KIMI_CODE_HOME"] = isolatedDir,
+        };
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            env[ProviderKeyEnvName] = apiKey;
+        }
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        return new ProviderMaterialization(env, unsets, cap.ModelPrefix, isolatedDir);
+    }
+
+    private ProviderMaterialization MaterializePiAgentDir(
+        AgentDefinition definition,
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string effectiveBaseUrl,
+        string dirKey)
+    {
+        // PI_CODING_AGENT_DIR points directly to the leaf agent directory (contains models.json directly).
+        var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
+        EnsurePrivateDirectory(isolatedDir);
+
+        var api = provider.Protocol switch
+        {
+            ProviderProtocol.Anthropic => "anthropic-messages",
+            ProviderProtocol.OpenAIResponses => "openai-responses",
+            ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey => "google-generative-ai",
+            _ => "openai-completions",
+        };
+
+        var modelsArr = new JsonArray();
+        foreach (var model in provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)))
+        {
+            var mObj = new JsonObject
+            {
+                ["id"] = model.Id,
+                ["name"] = model.EffectiveLabel,
+            };
+            if (model.ContextWindow is > 0)
+            {
+                mObj["contextWindow"] = model.ContextWindow.Value;
+            }
+            modelsArr.Add((JsonNode)mObj);
+        }
+
+        var providerObj = new JsonObject
+        {
+            ["api"] = api,
+            ["apiKey"] = $"${ProviderKeyEnvName}",
+            ["models"] = modelsArr,
+        };
+        if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+        {
+            providerObj["baseUrl"] = effectiveBaseUrl;
+        }
+        if (provider.Headers.Count > 0)
+        {
+            var headersObj = new JsonObject();
+            foreach (var (k, v) in provider.Headers) headersObj[k] = v;
+            providerObj["headers"] = headersObj;
+        }
+
+        var root = new JsonObject
+        {
+            ["providers"] = new JsonObject
+            {
+                [OpenCodeProviderId] = providerObj,
+            },
+        };
+        File.WriteAllText(
+            Path.Combine(isolatedDir, "models.json"),
+            root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+            Utf8NoBom);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["PI_CODING_AGENT_DIR"] = isolatedDir,
+        };
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            env[ProviderKeyEnvName] = apiKey;
+        }
+
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        var prefix = string.IsNullOrWhiteSpace(cap.ModelPrefix) ? $"{OpenCodeProviderId}/" : cap.ModelPrefix;
+        return new ProviderMaterialization(env, unsets, prefix, isolatedDir);
+    }
+
+    private ProviderMaterialization MaterializeVibeHome(
+        AgentDefinition definition,
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string? selectedModelId,
+        string effectiveBaseUrl,
+        string dirKey)
+    {
+        var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
+        EnsurePrivateDirectory(isolatedDir);
+
+        var models = ResolveEffectiveModels(provider, selectedModelId);
+        var activeModel = !string.IsNullOrWhiteSpace(selectedModelId)
+            ? selectedModelId.Trim()
+            : models.FirstOrDefault()?.Id;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# Managed by Octopus (provider overlay — native ~/.vibe/config.toml is untouched)");
+        if (!string.IsNullOrWhiteSpace(activeModel))
+        {
+            sb.AppendLine($"active_model = \"{EscapeToml(activeModel)}\"");
+        }
+        sb.AppendLine();
+        sb.AppendLine("[[providers]]");
+        sb.AppendLine($"name = \"{OpenCodeProviderId}\"");
+        if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+        {
+            sb.AppendLine($"api_base = \"{EscapeToml(effectiveBaseUrl)}\"");
+        }
+        sb.AppendLine($"api_key_env_var = \"{ProviderKeyEnvName}\"");
+        sb.AppendLine("backend = \"GENERIC\"");
+
+        foreach (var model in models)
+        {
+            sb.AppendLine();
+            sb.AppendLine("[[models]]");
+            sb.AppendLine($"name = \"{EscapeToml(model.Id)}\"");
+            sb.AppendLine($"provider = \"{OpenCodeProviderId}\"");
+            sb.AppendLine($"alias = \"{EscapeToml(model.Id)}\"");
+        }
+
+        File.WriteAllText(Path.Combine(isolatedDir, "config.toml"), sb.ToString(), Utf8NoBom);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["VIBE_HOME"] = isolatedDir,
+        };
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            env[ProviderKeyEnvName] = apiKey;
+        }
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        return new ProviderMaterialization(env, unsets, cap.ModelPrefix, isolatedDir);
+    }
+
+    private ProviderMaterialization MaterializeCrushConfig(
+        AgentDefinition definition,
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string effectiveBaseUrl,
+        string dirKey)
+    {
+        var isolatedXdg = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
+        var crushDir = Path.Combine(isolatedXdg, "crush");
+        EnsurePrivateDirectory(isolatedXdg);
+        EnsurePrivateDirectory(crushDir);
+
+        var providerType = provider.Protocol switch
+        {
+            ProviderProtocol.Anthropic => "anthropic",
+            ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey => "gemini",
+            _ => "openai-compat",
+        };
+
+        var modelsArr = new JsonArray();
+        foreach (var model in provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)))
+        {
+            var mObj = new JsonObject
+            {
+                ["id"] = model.Id,
+                ["name"] = model.EffectiveLabel,
+            };
+            if (model.ContextWindow is > 0)
+            {
+                mObj["context_window"] = model.ContextWindow.Value;
+            }
+            modelsArr.Add((JsonNode)mObj);
+        }
+
+        var providerObj = new JsonObject
+        {
+            ["name"] = provider.Name,
+            ["type"] = providerType,
+            ["api_key"] = $"${ProviderKeyEnvName}",
+            ["models"] = modelsArr,
+        };
+        if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+        {
+            providerObj["base_url"] = effectiveBaseUrl;
+        }
+        if (provider.Headers.Count > 0)
+        {
+            var headersObj = new JsonObject();
+            foreach (var (k, v) in provider.Headers) headersObj[k] = v;
+            providerObj["extra_headers"] = headersObj;
+        }
+
+        var root = new JsonObject
+        {
+            ["$schema"] = "https://charm.land/crush.json",
+            ["providers"] = new JsonObject
+            {
+                [OpenCodeProviderId] = providerObj,
+            },
+        };
+        File.WriteAllText(
+            Path.Combine(crushDir, "crush.json"),
+            root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+            Utf8NoBom);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["XDG_CONFIG_HOME"] = isolatedXdg,
+        };
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            env[ProviderKeyEnvName] = apiKey;
+        }
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        return new ProviderMaterialization(env, unsets, cap.ModelPrefix, isolatedXdg);
+    }
+
+    private ProviderMaterialization MaterializeGrokHome(
+        AgentDefinition definition,
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string? selectedModelId,
+        string effectiveBaseUrl,
+        string dirKey)
+    {
+        var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
+        EnsurePrivateDirectory(isolatedDir);
+
+        var apiBackend = provider.Protocol switch
+        {
+            ProviderProtocol.Anthropic => "messages",
+            ProviderProtocol.OpenAIResponses => "responses",
+            _ => "chat_completions",
+        };
+        var models = ResolveEffectiveModels(provider, selectedModelId);
+        var defaultModel = !string.IsNullOrWhiteSpace(selectedModelId)
+            ? selectedModelId.Trim()
+            : models.FirstOrDefault()?.Id;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# Managed by Octopus (provider overlay — native ~/.grok/config.toml is untouched)");
+        if (!string.IsNullOrWhiteSpace(defaultModel))
+        {
+            sb.AppendLine("[models]");
+            sb.AppendLine($"default = \"{EscapeToml(defaultModel)}\"");
+        }
+
+        foreach (var model in models)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"[model.\"{EscapeToml(model.Id)}\"]");
+            sb.AppendLine($"model = \"{EscapeToml(model.Id)}\"");
+            sb.AppendLine($"name = \"{EscapeToml(model.EffectiveLabel)}\"");
+            if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+            {
+                sb.AppendLine($"base_url = \"{EscapeToml(effectiveBaseUrl)}\"");
+            }
+            sb.AppendLine($"env_key = \"{ProviderKeyEnvName}\"");
+            sb.AppendLine($"api_backend = \"{apiBackend}\"");
+        }
+
+        File.WriteAllText(Path.Combine(isolatedDir, "config.toml"), sb.ToString(), Utf8NoBom);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["GROK_HOME"] = isolatedDir,
+        };
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            env[ProviderKeyEnvName] = apiKey;
+        }
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        return new ProviderMaterialization(env, unsets, cap.ModelPrefix, isolatedDir);
+    }
+
+    private static ProviderMaterialization MaterializeNanocoderEnv(
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string effectiveBaseUrl)
+    {
+        var providerObj = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+        {
+            providerObj["apiBase"] = effectiveBaseUrl;
+        }
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            providerObj["apiKey"] = apiKey;
+        }
+        var modelsArr = new JsonArray();
+        foreach (var model in provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)))
+        {
+            modelsArr.Add((JsonNode)JsonValue.Create(model.Id)!);
+        }
+        if (modelsArr.Count > 0)
+        {
+            providerObj["models"] = modelsArr;
+        }
+
+        var root = new JsonObject
+        {
+            [OpenCodeProviderId] = providerObj,
+        };
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["NANOCODER_PROVIDERS"] = root.ToJsonString(),
+        };
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        return new ProviderMaterialization(env, unsets, cap.ModelPrefix, null);
+    }
+
+    private ProviderMaterialization MaterializeContinueConfig(
+        AgentDefinition definition,
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string? selectedModelId,
+        string effectiveBaseUrl,
+        string dirKey)
+    {
+        var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
+        EnsurePrivateDirectory(isolatedDir);
+
+        var providerName = provider.Protocol switch
+        {
+            ProviderProtocol.Anthropic => "anthropic",
+            ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey => "gemini",
+            _ => "openai",
+        };
+        var models = ResolveEffectiveModels(provider, selectedModelId);
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# Managed by Octopus (provider overlay — native ~/.continue/config.yaml is untouched)");
+        sb.AppendLine($"name: \"{EscapeToml(provider.Name)}\"");
+        sb.AppendLine("version: 1.0.0");
+        sb.AppendLine("schema: v1");
+        sb.AppendLine("models:");
+        foreach (var model in models)
+        {
+            sb.AppendLine($"  - name: \"{EscapeToml(model.EffectiveLabel)}\"");
+            sb.AppendLine($"    provider: \"{providerName}\"");
+            sb.AppendLine($"    model: \"{EscapeToml(model.Id)}\"");
+            if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+            {
+                sb.AppendLine($"    apiBase: \"{EscapeToml(effectiveBaseUrl)}\"");
+            }
+            sb.AppendLine($"    apiKey: ${{{{ secrets.{ProviderKeyEnvName} }}}}");
+        }
+
+        var configPath = Path.Combine(isolatedDir, "config.yaml");
+        File.WriteAllText(configPath, sb.ToString(), Utf8NoBom);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            env[ProviderKeyEnvName] = apiKey;
+        }
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        return new ProviderMaterialization(env, unsets, cap.ModelPrefix, isolatedDir, ["--config", configPath]);
+    }
+
+    private ProviderMaterialization MaterializeVtCodeConfig(
+        AgentDefinition definition,
+        AgentProviderCapability cap,
+        ModelProviderRecord provider,
+        string? apiKey,
+        string? selectedModelId,
+        string effectiveBaseUrl,
+        string dirKey)
+    {
+        var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
+        EnsurePrivateDirectory(isolatedDir);
+
+        var apiFormat = provider.Protocol switch
+        {
+            ProviderProtocol.Anthropic => "anthropic-messages",
+            ProviderProtocol.OpenAIResponses => "openai-responses",
+            _ => "openai-chat",
+        };
+        var models = ResolveEffectiveModels(provider, selectedModelId);
+        var defaultModel = !string.IsNullOrWhiteSpace(selectedModelId)
+            ? selectedModelId.Trim()
+            : models.FirstOrDefault()?.Id ?? "";
+
+        var sb = new StringBuilder();
+        sb.AppendLine("# Managed by Octopus (provider overlay — native ~/.config/vtcode/vtcode.toml is untouched)");
+        sb.AppendLine("[agent]");
+        sb.AppendLine($"provider = \"{OpenCodeProviderId}\"");
+        if (!string.IsNullOrWhiteSpace(defaultModel))
+        {
+            sb.AppendLine($"default_model = \"{EscapeToml(defaultModel)}\"");
+        }
+        sb.AppendLine($"api_key_env = \"{ProviderKeyEnvName}\"");
+        sb.AppendLine();
+        sb.AppendLine("[[custom_providers]]");
+        sb.AppendLine($"name = \"{OpenCodeProviderId}\"");
+        sb.AppendLine($"display_name = \"{EscapeToml(provider.Name)}\"");
+        if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
+        {
+            sb.AppendLine($"base_url = \"{EscapeToml(effectiveBaseUrl)}\"");
+        }
+        sb.AppendLine($"api_key_env = \"{ProviderKeyEnvName}\"");
+        if (!string.IsNullOrWhiteSpace(defaultModel))
+        {
+            sb.AppendLine($"model = \"{EscapeToml(defaultModel)}\"");
+        }
+        var ctx = models.FirstOrDefault(m => string.Equals(m.Id, defaultModel, StringComparison.Ordinal))?.ContextWindow
+            ?? models.FirstOrDefault()?.ContextWindow;
+        if (ctx is > 0)
+        {
+            sb.AppendLine($"context_window = {ctx.Value}");
+        }
+        sb.AppendLine($"api_format = \"{apiFormat}\"");
+
+        var configPath = Path.Combine(isolatedDir, "vtcode.toml");
+        File.WriteAllText(configPath, sb.ToString(), Utf8NoBom);
+
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            env[ProviderKeyEnvName] = apiKey;
+        }
+        var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
+        return new ProviderMaterialization(env, unsets, cap.ModelPrefix, isolatedDir, ["--config", configPath]);
+    }
+
+    private static List<ManagedModelSpec> ResolveEffectiveModels(ModelProviderRecord provider, string? selectedModelId)
+    {
+        var enabled = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
+        if (!string.IsNullOrWhiteSpace(selectedModelId))
+        {
+            var trimmed = selectedModelId.Trim();
+            if (!enabled.Any(m => string.Equals(m.Id, trimmed, StringComparison.Ordinal)))
+            {
+                enabled.Insert(0, new ManagedModelSpec { Id = trimmed, DisplayName = trimmed, Enabled = true });
+            }
+        }
+        return enabled;
     }
 
     /// <summary>

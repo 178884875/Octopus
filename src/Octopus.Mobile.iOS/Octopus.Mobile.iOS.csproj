@@ -36,6 +36,11 @@
         <!-- Keep readable BCL exception messages in iOS crash reports instead of opaque resource keys. -->
         <UseSystemResourceKeys>false</UseSystemResourceKeys>
     </PropertyGroup>
+    <ItemGroup Condition="'$(PublishAot)' == 'true'">
+        <!-- The SVG library used by Mermaid diagrams looks up unit converters by reflection (TypeDescriptor); kept whole so trimming never drops one. -->
+        <TrimmerRootAssembly Include="Svg.Custom" />
+        <TrimmerRootAssembly Include="Svg.Model" />
+    </ItemGroup>
 
     <ItemGroup>
         <ImageAsset Include="Assets.xcassets/**" />

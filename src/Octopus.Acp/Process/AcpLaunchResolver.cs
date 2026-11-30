@@ -95,7 +95,8 @@ public sealed class AcpLaunchResolver(
         Action<string>? onProgress = null,
         IReadOnlyDictionary<string, string>? launchEnv = null,
         string? initialModelId = null,
-        string? initialEffortId = null)
+        string? initialEffortId = null,
+        IReadOnlyList<string>? extraArgs = null)
     {
         if (definition.Acp is not { } acp)
         {
@@ -214,6 +215,12 @@ public sealed class AcpLaunchResolver(
             executable = ResolveExecutablePath(cmdExe, searchPath);
             args.AddRange(cmdPrefix);
             args.AddRange(acp.Args);
+            if (extraArgs is { Count: > 0 })
+            {
+                var stdioIdx = args.IndexOf("stdio");
+                if (stdioIdx >= 0) args.InsertRange(stdioIdx, extraArgs);
+                else args.AddRange(extraArgs);
+            }
             if (effectivePermissionMode == PermissionModes.Full && acp.FullAccessArgs.Count > 0)
             {
                 // Insert full-access flags before trailing subcommand like "stdio" when present (e.g. grok agent --always-approve stdio).

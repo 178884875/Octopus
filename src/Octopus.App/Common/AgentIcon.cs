@@ -165,14 +165,34 @@ public sealed class AgentIcon : Border
         foreach (var shape in logo.Shapes)
         {
             var path = new Avalonia.Controls.Shapes.Path { Data = shape.Geometry, IsHitTestVisible = false };
-            if (shape.Fill is null)
+            if (shape.FillUsesForeground)
             {
                 // currentColor: the theme's foreground, so a black-and-white logo follows light/dark.
                 ArcTokens.Bind(path, Shape.FillProperty, ArcDesignTokenKind.Foreground);
             }
-            else
+            else if (shape.Fill is not null)
             {
                 path.Fill = shape.Fill;
+            }
+
+            if (shape.StrokeUsesForeground)
+            {
+                ArcTokens.Bind(path, Shape.StrokeProperty, ArcDesignTokenKind.Foreground);
+                path.StrokeThickness = shape.StrokeWidth;
+                path.StrokeLineCap = shape.StrokeLineCap;
+                path.StrokeJoin = shape.StrokeLineJoin;
+            }
+            else if (shape.Stroke is not null)
+            {
+                path.Stroke = shape.Stroke;
+                path.StrokeThickness = shape.StrokeWidth;
+                path.StrokeLineCap = shape.StrokeLineCap;
+                path.StrokeJoin = shape.StrokeLineJoin;
+            }
+
+            if (shape.Opacity < 0.999)
+            {
+                path.Opacity = shape.Opacity;
             }
 
             Canvas.SetLeft(path, -box.X);

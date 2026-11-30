@@ -10,7 +10,8 @@ namespace Octopus.Mobile.Common;
 
 /// <summary>
 /// Mobile Markdown host backed by Arc's native <see cref="TKCode.Arc.Markdown"/> (StreamMark): renders headings,
-/// paragraphs, GFM tables, lists, task lists, blockquotes, fenced code blocks, links, inline &amp; block images
+/// paragraphs, GFM tables, lists, task lists, blockquotes, fenced code blocks, Mermaid diagrams (vector Skia
+/// rendering with diagram/source toggle and fullscreen zoom), links, inline &amp; block images
 /// (with two-tier memory + disk caching and full-screen tap-to-zoom preview), and HTML comments natively.
 /// Coalesces rapid updates while <see cref="IsStreaming"/> is true, suspends off-screen streaming work while the mobile
 /// app is backgrounded, and streams monotonic deltas incrementally into <see cref="TKCode.Arc.Markdown.Append(string)"/>.

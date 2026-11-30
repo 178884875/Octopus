@@ -30,5 +30,19 @@
       "executables": ["glm-acp-agent"],
       "npxPackage": "glm-acp-agent"
     }
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat"
+    ],
+    "strategy": "env",
+    "baseUrlEnv": "ACP_GLM_BASE_URL",
+    "apiKeyEnv": "Z_AI_API_KEY",
+    "modelEnv": "ACP_GLM_MODEL",
+    "isolateConfigDirEnv": "ACP_GLM_SESSION_DIR",
+    "unsetEnv": [
+      "Z_AI_API_KEY",
+      "ACP_GLM_BASE_URL"
+    ]
   }
 }

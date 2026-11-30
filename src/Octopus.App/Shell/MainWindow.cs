@@ -100,8 +100,9 @@ public class MainWindow : ArcWindow
     {
         try
         {
+            // Release GPU/bitmap resource cache while hidden/minimized, but preserve the Skia font cache
+            // so restoring the window never hitches re-rasterizing every UI/terminal glyph.
             SKGraphics.PurgeResourceCache();
-            SKGraphics.PurgeFontCache();
         }
         catch (Exception)
         {
@@ -251,7 +252,14 @@ public class MainWindow : ArcWindow
         var quit = true;
         try
         {
-            quit = await _shell.ShutDownAsync();
+            // Once the user confirms quitting on desktop, hide the window immediately so closing feels instant (<16 ms)
+            // while project flush, child process teardown, and plugin host shutdown finish cleanly in the background.
+            Action? onConfirmed = null;
+            if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)
+            {
+                onConfirmed = HideOnConfirmedQuit;
+            }
+            quit = await _shell.ShutDownAsync(onConfirmed);
         }
         catch (Exception)
         {
@@ -268,5 +276,10 @@ public class MainWindow : ArcWindow
             _shutDown = true;
             Close();
         }
+    }
+
+    private void HideOnConfirmedQuit()
+    {
+        if (IsVisible) Hide();
     }
 }

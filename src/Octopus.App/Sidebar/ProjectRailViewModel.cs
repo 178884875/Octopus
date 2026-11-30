@@ -97,27 +97,57 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _files = files;
         _navigator = navigator;
         _projects.Changed += OnProjectsChanged;
-        _accounts?.Changed += (_, _) => UiContext.Run(Rebuild);
-        _providers?.Changed += (_, _) => UiContext.Run(Rebuild);
-        _settings?.Changed += (_, _) => UiContext.Run(OnSettingsChanged);
-        _scanner?.Changed += (_, _) => UiContext.Run(Rebuild);
-        _bots?.Changed += (_, e) => UiContext.Run(() => RefreshBotState(e.Kind));
-        _botGroups?.Changed += (_, _) => UiContext.Run(RefreshBotBadges);
+        _accounts?.Changed += OnRebuildEvent;
+        _providers?.Changed += OnRebuildEvent;
+        _settings?.Changed += OnSettingsChangedEvent;
+        _scanner?.Changed += OnRebuildEvent;
+        _bots?.Changed += OnBotsChanged;
+        _botGroups?.Changed += OnBotGroupsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
-        // The rail lives as long as the shell, like the activity service: no unsubscribe.
-        _activity?.Changed += (_, itemId) =>
-        {
-            if (_projects.FindProjectOf(itemId) is { } project)
-            {
-                ShowWork(project);
-            }
-            if (_bots is not null)
-            {
-                RefreshBotBadges();
-            }
-        };
+        _activity?.Changed += OnActivityChanged;
         Rebuild();
         RefreshBotState();
+    }
+
+    private void OnRebuildEvent(object? sender, EventArgs e) => UiContext.Run(Rebuild);
+    private void OnSettingsChangedEvent(object? sender, EventArgs e) => UiContext.Run(OnSettingsChanged);
+    private void OnBotsChanged(object? sender, BotChangedEventArgs e) => UiContext.Run(() => RefreshBotState(e.Kind));
+    private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e)
+    {
+        if (e.Kind == BotGroupChangeKind.Messages)
+        {
+            return;
+        }
+        UiContext.Run(RefreshBotBadges);
+    }
+
+    private void OnActivityChanged(object? sender, string itemId)
+    {
+        if (_projects.FindProjectOf(itemId) is { } project)
+        {
+            ShowWork(project);
+            return;
+        }
+        if (_bots is not null && IsBotChatItem(itemId))
+        {
+            RefreshBotBadges();
+        }
+    }
+
+    private bool IsBotChatItem(string itemId)
+    {
+        if (_bots is null || string.IsNullOrEmpty(itemId)) return false;
+        foreach (var bot in _bots.Bots)
+        {
+            foreach (var chat in bot.Chats)
+            {
+                if (string.Equals(chat.Id, itemId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(Rebuild);
@@ -139,7 +169,18 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
                 .OrderBy(p => p.Key, StringComparer.Ordinal)
                 .Select(p => $"{p.Key}:{p.Value.Enabled}:{p.Value.DefaultAccountId}:{p.Value.DefaultBackend}"));
 
-    public void Dispose() => ArcLanguage.Changed -= OnLanguageChanged;
+    public void Dispose()
+    {
+        _projects.Changed -= OnProjectsChanged;
+        _accounts?.Changed -= OnRebuildEvent;
+        _providers?.Changed -= OnRebuildEvent;
+        _settings?.Changed -= OnSettingsChangedEvent;
+        _scanner?.Changed -= OnRebuildEvent;
+        _bots?.Changed -= OnBotsChanged;
+        _botGroups?.Changed -= OnBotGroupsChanged;
+        _activity?.Changed -= OnActivityChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
+    }
 
     /// <summary>Device switcher bound to the top circular badge on the rail (Option B).</summary>
     public DeviceSwitcherViewModel? Devices => _devices;

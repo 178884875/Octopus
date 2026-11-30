@@ -335,9 +335,10 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
         if (_activity is not null)
         {
-            _onActivityChanged = (_, _) => UiContext.Run(() =>
+            _onActivityChanged = (_, itemId) => UiContext.Run(() =>
             {
-                if (!_disposed) RebuildBots();
+                if (_disposed || !IsBotChatItem(itemId)) return;
+                RebuildBots();
             });
             _activity.Changed += _onActivityChanged;
         }
@@ -346,6 +347,22 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
         RebuildTemplates();
         Rebuild();
+    }
+
+    private bool IsBotChatItem(string itemId)
+    {
+        if (string.IsNullOrEmpty(itemId)) return false;
+        foreach (var bot in _bots.Bots)
+        {
+            foreach (var chat in bot.Chats)
+            {
+                if (string.Equals(chat.Id, itemId, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>

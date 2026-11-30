@@ -2921,6 +2921,9 @@ public sealed partial class WorkClusterSegment : AssistantSegment
         SyncLiveTicker();
     }
 
+    /// <summary>Updates only the 5-line live ticker (O(1)) without re-scanning all steps for header counts.</summary>
+    internal void RefreshTickerOnly() => SyncLiveTicker();
+
     internal void Seal(string? durationText = null)
     {
         if (durationText is not null) SetDurationText(durationText);
@@ -3394,6 +3397,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
 
+        var appendedInPlace = false;
         if (_activeThoughtStep is not null
             && _activeCluster is not null
             && Segments.Count > 0
@@ -3407,7 +3411,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                 _activeThoughtStep.MessageId = messageId;
             }
             _activeThoughtStep.AppendThought(delta);
-            _activeCluster.Refresh();
+            appendedInPlace = true;
         }
         else
         {
@@ -3426,8 +3430,23 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         var becameNonEmpty = !_hasThoughtContent && !string.IsNullOrWhiteSpace(delta);
         if (becameNonEmpty) _hasThoughtContent = true;
 
-        RefreshWorkSummary();
-        SyncLiveTicker();
+        if (appendedInPlace)
+        {
+            // Step count and failure counts cannot change on an in-place thought delta: skip both O(N) summary scans.
+            if (ShowLiveTicker && _activeCluster is not null)
+            {
+                _activeCluster.RefreshTickerOnly();
+            }
+            else
+            {
+                SyncLiveTicker();
+            }
+        }
+        else
+        {
+            RefreshWorkSummary();
+            SyncLiveTicker();
+        }
 
         OnPropertyChanged(nameof(ThoughtText));
         if (becameNonEmpty) OnPropertyChanged(nameof(HasThought));

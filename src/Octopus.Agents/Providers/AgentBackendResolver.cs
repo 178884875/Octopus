@@ -113,7 +113,8 @@ public sealed class AgentBackendResolver(
                 Provider: syntheticProvider,
                 Environment: materialized.Environment,
                 UnsetEnvironment: materialized.UnsetEnvironment,
-                ModelPrefix: materialized.ModelPrefix);
+                ModelPrefix: materialized.ModelPrefix,
+                ExtraArgs: materialized.ExtraArgs);
         }
 
         var chosenRef = PickEffectiveBackendRef(definition, profile, project, launch);
@@ -149,7 +150,8 @@ public sealed class AgentBackendResolver(
                     Provider: provider,
                     Environment: mat.Environment,
                     UnsetEnvironment: mat.UnsetEnvironment,
-                    ModelPrefix: mat.ModelPrefix);
+                    ModelPrefix: mat.ModelPrefix,
+                    ExtraArgs: mat.ExtraArgs);
             }
         }
 

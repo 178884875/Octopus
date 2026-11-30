@@ -2,10 +2,10 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Octopus.App.AgentGui;
 using Octopus.App.Services;
 using Octopus.Core.Common;
 using StreamMark.Avalonia.Extensions;
-using StreamMark.Mermaid;
 using TKCode.Arc;
 
 namespace Octopus.App.Files.Documents;
@@ -22,11 +22,7 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
     private const double MinimapMinWidth = 520;
 
     /// <summary>Arc's Markdown defaults, plus <c>```mermaid</c> blocks drawn as diagrams (with a toggle back to the source).</summary>
-    private static readonly MarkdownServices PreviewServices = new()
-    {
-        Plugins = [.. TKCode.Arc.Markdown.DefaultServices.Plugins, new MermaidPlugin()],
-        CodeBlocks = TKCode.Arc.Markdown.DefaultServices.CodeBlocks,
-    };
+    private static readonly MarkdownServices PreviewServices = AgentMarkdownLinks.DefaultServices;
 
     private MarkdownViewerModel? _model;
     private int _loadedId;

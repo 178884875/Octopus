@@ -402,14 +402,7 @@ public sealed class TabContentRegistry(
             _detached[itemId] = model;
             view = agentView;
         }
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            view.DataContext = null;
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(() => view.DataContext = null);
-        }
+        view.DataContext = null;
     }
 
     public Func<Task>? CaptureForRelease(string itemId)

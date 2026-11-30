@@ -397,6 +397,7 @@ public class CoWorkPromptTests
         try
         {
             var view = shell.GetVisualDescendants().OfType<CoWorkPromptView>().Single();
+            Assert.False(view.ClipToBounds);
             Assert.False(view.IsVisible);
 
             Assert.True(vm.TryTriggerNow());

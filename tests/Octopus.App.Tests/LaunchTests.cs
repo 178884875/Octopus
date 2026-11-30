@@ -6,7 +6,9 @@ using Octopus.App.Launcher;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Storage;
+using Octopus.Terminal;
 using TKCode.Arc.Localization;
 using Xunit;
 
@@ -97,6 +99,105 @@ public class LaunchTests
         var spec = AppHost.Get<IItemLaunchService>().Plan(project, item);
         Assert.Equal(item.WorkingDirectory, spec.WorkingDirectory);
         Assert.False(string.IsNullOrEmpty(spec.FileName));
+    }
+
+    [AvaloniaFact]
+    public void A_local_terminal_follows_the_agent_system_proxy_setting()
+    {
+        var settings = new InMemorySettingsStore();
+        var launcher = CreateProxyLauncher(
+            settings,
+            loginEnv: new Dictionary<string, string> { ["PATH"] = "/usr/bin" },
+            terminalEnv: new Dictionary<string, string> { ["PATH"] = "/usr/bin" },
+            proxy: new Uri("http://127.0.0.1:7890"));
+        var project = new Project { Path = Dir };
+        var item = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "zsh" };
+
+        var enabled = launcher.Plan(project, item);
+        Assert.Equal("http://127.0.0.1:7890", enabled.Environment["HTTP_PROXY"]);
+        Assert.Equal("http://127.0.0.1:7890", enabled.Environment["http_proxy"]);
+        Assert.Equal("http://127.0.0.1:7890", enabled.Environment["HTTPS_PROXY"]);
+        Assert.Equal("http://127.0.0.1:7890", enabled.Environment["https_proxy"]);
+        Assert.Equal(AgentProxyEnvironment.DefaultNoProxy, enabled.Environment["NO_PROXY"]);
+        Assert.Equal(AgentProxyEnvironment.DefaultNoProxy, enabled.Environment["no_proxy"]);
+
+        settings.Update(s => s.Agents.UseSystemProxy = false);
+        var disabled = launcher.Plan(project, item);
+        Assert.False(disabled.Environment.ContainsKey("HTTP_PROXY"));
+        Assert.False(disabled.Environment.ContainsKey("HTTPS_PROXY"));
+        Assert.False(disabled.Environment.ContainsKey("NO_PROXY"));
+    }
+
+    [AvaloniaFact]
+    public void A_local_terminal_keeps_an_existing_proxy_from_login_or_terminal_environment()
+    {
+        var project = new Project { Path = Dir };
+        var item = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "zsh" };
+
+        var withLoginProxy = CreateProxyLauncher(
+            new InMemorySettingsStore(),
+            loginEnv: new Dictionary<string, string> { ["ALL_PROXY"] = "socks5://127.0.0.1:1080" },
+            terminalEnv: new Dictionary<string, string> { ["PATH"] = "/usr/bin" },
+            proxy: new Uri("http://127.0.0.1:7890"));
+        var fromLogin = withLoginProxy.Plan(project, item);
+        Assert.False(fromLogin.Environment.ContainsKey("HTTP_PROXY"));
+        Assert.False(fromLogin.Environment.ContainsKey("HTTPS_PROXY"));
+
+        var withTerminalProxy = CreateProxyLauncher(
+            new InMemorySettingsStore(),
+            loginEnv: new Dictionary<string, string> { ["PATH"] = "/usr/bin" },
+            terminalEnv: new Dictionary<string, string> { ["HTTPS_PROXY"] = "http://127.0.0.1:10808" },
+            proxy: new Uri("http://127.0.0.1:7890"));
+        var fromTerminal = withTerminalProxy.Plan(project, item);
+        Assert.Equal("http://127.0.0.1:10808", fromTerminal.Environment["HTTPS_PROXY"]);
+        Assert.False(fromTerminal.Environment.ContainsKey("HTTP_PROXY"));
+    }
+
+    private static ItemLaunchService CreateProxyLauncher(
+        ISettingsStore settings,
+        IReadOnlyDictionary<string, string> loginEnv,
+        IReadOnlyDictionary<string, string> terminalEnv,
+        Uri? proxy)
+    {
+        var planner = new TerminalLaunchPlanner(
+            AppHost.Get<IShellResolver>(),
+            AppHost.Get<IShellCommandBuilder>(),
+            new FixedTerminalEnvironment(terminalEnv));
+        return new ItemLaunchService(
+            settings,
+            AppHost.Get<IAgentCatalog>(),
+            AppHost.Get<IAgentScanner>(),
+            AppHost.Get<IAgentCommandCompiler>(),
+            planner,
+            AppHost.Get<IProjectService>(),
+            login: new FixedLoginEnvironment(loginEnv),
+            systemProxy: new FixedSystemProxy(proxy));
+    }
+
+    private sealed class FixedSystemProxy(Uri? proxy) : ISystemProxy
+    {
+        public Uri? Resolve() => proxy;
+    }
+
+    private sealed class FixedLoginEnvironment(IReadOnlyDictionary<string, string> env) : ILoginEnvironment
+    {
+        public Task<IReadOnlyDictionary<string, string>> GetAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(env);
+    }
+
+    private sealed class FixedTerminalEnvironment(IReadOnlyDictionary<string, string> env) : ITerminalEnvironment
+    {
+        public IReadOnlyDictionary<string, string> Build(IReadOnlyDictionary<string, string>? extra = null)
+        {
+            var result = new Dictionary<string, string>(
+                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            foreach (var (k, v) in env) result[k] = v;
+            if (extra is not null)
+            {
+                foreach (var (k, v) in extra) result[k] = v;
+            }
+            return result;
+        }
     }
 
     [AvaloniaFact]

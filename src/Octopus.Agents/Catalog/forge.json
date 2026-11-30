@@ -25,5 +25,27 @@
       { "id": "agent", "type": "string", "label": "Agent", "args": ["--agent", "{value}"], "localized": { "zh-CN": { "label": "智能体角色" } } },
       { "id": "sandbox", "type": "string", "label": "Sandbox worktree", "args": ["--sandbox", "{value}"], "localized": { "zh-CN": { "label": "沙盒工作树" } } }
     ]
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "anthropic"
+    ],
+    "strategy": "env",
+    "protocolBaseUrlEnvs": {
+      "openaiChat": "OPENAI_URL",
+      "anthropic": "ANTHROPIC_URL"
+    },
+    "protocolApiKeyEnvs": {
+      "openaiChat": "OPENAI_API_KEY",
+      "anthropic": "ANTHROPIC_API_KEY"
+    },
+    "unsetEnv": [
+      "OPENAI_API_KEY",
+      "OPENAI_URL",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_URL",
+      "OPENROUTER_API_KEY"
+    ]
   }
 }

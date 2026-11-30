@@ -38,8 +38,7 @@ public sealed class JsonProjectStore(IAppPaths paths) : IProjectStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var text = JsonSerializer.Serialize(document, OctopusJsonContext.FileTypeInfo<ProjectsDocument>());
-            await Task.Run(() => AtomicFile.WriteAllText(_path, text), cancellationToken).ConfigureAwait(false);
+            await Task.Run(() => AtomicFile.WriteJson(_path, document, OctopusJsonContext.FileTypeInfo<ProjectsDocument>()), cancellationToken).ConfigureAwait(false);
         }
         finally { _gate.Release(); }
     }

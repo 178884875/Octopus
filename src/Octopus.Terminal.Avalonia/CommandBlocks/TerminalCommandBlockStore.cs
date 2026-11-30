@@ -52,6 +52,7 @@ public sealed class TerminalCommandBlockStore
 
     private readonly Lock _gate = new();
     private readonly List<TerminalCommandBlock> _blocks = [];
+    private readonly List<TerminalCommandBlock?> _blockSnapshots = [];
     private IReadOnlyList<TerminalCommandBlock>? _cachedSnapshot;
     private long _nextId = 1;
     private string? _pendingCommandLine;
@@ -78,11 +79,71 @@ public sealed class TerminalCommandBlockStore
             var arr = new TerminalCommandBlock[_blocks.Count];
             for (var i = 0; i < _blocks.Count; i++)
             {
-                arr[i] = _blocks[i].Snapshot();
+                arr[i] = GetSnapshotLocked(i);
             }
             _cachedSnapshot = arr;
             return arr;
         }
+    }
+
+    /// <summary>
+    /// Copies snapshots of only the command blocks intersecting <c>[topRow, bottomRow]</c> into <paramref name="destination"/>,
+    /// avoiding O(N) array allocation and cloning of unchanged off-screen blocks on every terminal render frame.
+    /// </summary>
+    public void CopyVisibleSnapshots(long topRow, long bottomRow, List<TerminalCommandBlock> destination)
+    {
+        destination.Clear();
+        lock (_gate)
+        {
+            var count = _blocks.Count;
+            if (count == 0) return;
+
+            // Binary-search upper bound: first block whose PromptRow > bottomRow.
+            var lo = 0;
+            var hi = count;
+            while (lo < hi)
+            {
+                var mid = lo + ((hi - lo) >> 1);
+                if (_blocks[mid].PromptRow <= bottomRow) lo = mid + 1;
+                else hi = mid;
+            }
+            var endExclusive = lo;
+            if (endExclusive == 0) return;
+
+            // Walk backward from endExclusive - 1 until blocks end above topRow.
+            var start = endExclusive;
+            for (var i = endExclusive - 1; i >= 0; i--)
+            {
+                var b = _blocks[i];
+                var blockEnd = Math.Max(b.PromptRow, b.EndRow);
+                if (blockEnd < topRow)
+                {
+                    break;
+                }
+                start = i;
+            }
+
+            for (var i = start; i < endExclusive; i++)
+            {
+                var b = _blocks[i];
+                var blockEnd = Math.Max(b.PromptRow, b.EndRow);
+                if (blockEnd >= topRow && b.PromptRow <= bottomRow)
+                {
+                    destination.Add(GetSnapshotLocked(i));
+                }
+            }
+        }
+    }
+
+    private TerminalCommandBlock GetSnapshotLocked(int index)
+    {
+        var snap = _blockSnapshots[index];
+        if (snap is null)
+        {
+            snap = _blocks[index].Snapshot();
+            _blockSnapshots[index] = snap;
+        }
+        return snap;
     }
 
     public TerminalCommandBlock? BlockAtAbsoluteRow(long absoluteRow)
@@ -96,7 +157,7 @@ public sealed class TerminalCommandBlockStore
                 var bottom = Math.Max(b.PromptRow, b.EndRow);
                 if (absoluteRow >= top && absoluteRow <= bottom)
                 {
-                    return b.Snapshot();
+                    return GetSnapshotLocked(i);
                 }
             }
             return null;
@@ -107,8 +168,11 @@ public sealed class TerminalCommandBlockStore
     {
         lock (_gate)
         {
-            var found = _blocks.FirstOrDefault(b => b.Id == id);
-            return found?.Snapshot();
+            for (var i = 0; i < _blocks.Count; i++)
+            {
+                if (_blocks[i].Id == id) return GetSnapshotLocked(i);
+            }
+            return null;
         }
     }
 
@@ -117,12 +181,18 @@ public sealed class TerminalCommandBlockStore
         var changed = false;
         lock (_gate)
         {
-            var block = _blocks.FirstOrDefault(b => b.Id == id);
-            if (block is not null && block.OutputStartRow is not null)
+            for (var i = 0; i < _blocks.Count; i++)
             {
-                block.IsCollapsed = !block.IsCollapsed;
-                _cachedSnapshot = null;
-                changed = true;
+                var block = _blocks[i];
+                if (block.Id != id) continue;
+                if (block.OutputStartRow is not null)
+                {
+                    block.IsCollapsed = !block.IsCollapsed;
+                    _blockSnapshots[i] = null;
+                    _cachedSnapshot = null;
+                    changed = true;
+                }
+                break;
             }
         }
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
@@ -138,13 +208,13 @@ public sealed class TerminalCommandBlockStore
                 var b = _blocks[i];
                 if (b.IsFailed && b.PromptRow < beforeAbsoluteRow)
                 {
-                    return b.Snapshot();
+                    return GetSnapshotLocked(i);
                 }
             }
             // Wrap around to the most recent failed block if none above.
             for (var i = _blocks.Count - 1; i >= 0; i--)
             {
-                if (_blocks[i].IsFailed) return _blocks[i].Snapshot();
+                if (_blocks[i].IsFailed) return GetSnapshotLocked(i);
             }
             return null;
         }
@@ -156,7 +226,7 @@ public sealed class TerminalCommandBlockStore
         {
             for (var i = _blocks.Count - 1; i >= 0; i--)
             {
-                if (_blocks[i].PromptRow < beforeAbsoluteRow) return _blocks[i].Snapshot();
+                if (_blocks[i].PromptRow < beforeAbsoluteRow) return GetSnapshotLocked(i);
             }
             return null;
         }
@@ -168,7 +238,7 @@ public sealed class TerminalCommandBlockStore
         {
             for (var i = 0; i < _blocks.Count; i++)
             {
-                if (_blocks[i].PromptRow > afterAbsoluteRow) return _blocks[i].Snapshot();
+                if (_blocks[i].PromptRow > afterAbsoluteRow) return GetSnapshotLocked(i);
             }
             return null;
         }
@@ -189,10 +259,12 @@ public sealed class TerminalCommandBlockStore
                         {
                             prev.State = CommandState.Abandoned;
                             prev.EndRow = Math.Max(prev.PromptRow, currentAbsoluteRow - 1);
+                            _blockSnapshots[^1] = null;
                         }
                         else if (prev.State == CommandState.Running)
                         {
                             prev.EndRow = Math.Max(prev.EndRow, currentAbsoluteRow - 1);
+                            _blockSnapshots[^1] = null;
                         }
                     }
 
@@ -205,7 +277,12 @@ public sealed class TerminalCommandBlockStore
                         PromptAt = DateTimeOffset.UtcNow,
                     };
                     _blocks.Add(block);
-                    if (_blocks.Count > MaxBlocks) _blocks.RemoveAt(0);
+                    _blockSnapshots.Add(null);
+                    if (_blocks.Count > MaxBlocks)
+                    {
+                        _blocks.RemoveAt(0);
+                        _blockSnapshots.RemoveAt(0);
+                    }
                     break;
                 }
 
@@ -214,6 +291,7 @@ public sealed class TerminalCommandBlockStore
                     var current = EnsureCurrentLocked(currentAbsoluteRow);
                     current.State = CommandState.Input;
                     current.EndRow = Math.Max(current.EndRow, currentAbsoluteRow);
+                    _blockSnapshots[^1] = null;
                     break;
                 }
 
@@ -232,6 +310,7 @@ public sealed class TerminalCommandBlockStore
                         current.CommandLine = cmd.Trim();
                     }
                     _pendingCommandLine = null;
+                    _blockSnapshots[^1] = null;
                     break;
                 }
 
@@ -248,6 +327,7 @@ public sealed class TerminalCommandBlockStore
                         {
                             current.CommandLine = trackerCommandLine.Trim();
                         }
+                        _blockSnapshots[^1] = null;
                     }
                     break;
                 }
@@ -273,6 +353,7 @@ public sealed class TerminalCommandBlockStore
                     if (_blocks.Count > 0 && _blocks[^1].State is CommandState.Prompt or CommandState.Input or CommandState.Running)
                     {
                         _blocks[^1].CommandLine = cmd;
+                        _blockSnapshots[^1] = null;
                         _cachedSnapshot = null;
                     }
                 }
@@ -322,6 +403,7 @@ public sealed class TerminalCommandBlockStore
                             if (_blocks.Count > 0)
                             {
                                 _blocks[^1].CommandLine = cmd;
+                                _blockSnapshots[^1] = null;
                                 _cachedSnapshot = null;
                             }
                         }
@@ -339,6 +421,7 @@ public sealed class TerminalCommandBlockStore
             if (_blocks.Count > 0 && _blocks[^1].State == CommandState.Running && currentAbsoluteRow > _blocks[^1].EndRow)
             {
                 _blocks[^1].EndRow = currentAbsoluteRow;
+                _blockSnapshots[^1] = null;
                 _cachedSnapshot = null;
             }
         }
@@ -349,6 +432,7 @@ public sealed class TerminalCommandBlockStore
         lock (_gate)
         {
             _blocks.Clear();
+            _blockSnapshots.Clear();
             _cachedSnapshot = null;
             _pendingCommandLine = null;
         }
@@ -366,6 +450,7 @@ public sealed class TerminalCommandBlockStore
             EndRow = currentAbsoluteRow,
         };
         _blocks.Add(created);
+        _blockSnapshots.Add(null);
         return created;
     }
 }

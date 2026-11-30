@@ -6,6 +6,7 @@
              xmlns:vm="using:Octopus.App.StarPrompt"
              x:Class="Octopus.App.StarPrompt.StarPromptView"
              x:DataType="vm:StarPromptViewModel"
+             ClipToBounds="False"
              IsVisible="{Binding IsOpen}">
     <UserControl.Styles>
         <Style Selector="Border.star-pill">
@@ -13,7 +14,7 @@
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
-            <Setter Property="BoxShadow" Value="0 10 28 0 #33000000" />
+            <Setter Property="BoxShadow" Value="0 6 20 0 #26000000" />
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
@@ -91,7 +92,7 @@
                 BorderBrush="{arc:ArcDesignTokenResource Border}"
                 BorderThickness="1"
                 CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}"
-                BoxShadow="0 8 24 0 #2B000000"
+                BoxShadow="0 6 18 0 #24000000"
                 Padding="4">
             <StackPanel Orientation="Horizontal" Spacing="4">
                 <arc:Button x:Name="SnoozeButton"
@@ -174,7 +175,7 @@
                 BorderBrush="{arc:ArcDesignTokenResource Success}"
                 BorderThickness="1"
                 CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                BoxShadow="0 10 28 0 #33000000"
+                BoxShadow="0 6 20 0 #26000000"
                 Padding="10,6,14,6">
             <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                 <Border Width="26" Height="26"

@@ -819,7 +819,7 @@
     <unit id="DesktopSettingsSurfaceGui"><segment><source>GUI</source></segment></unit>
     <unit id="DesktopSettingsSurfaceTerminal"><segment><source>Terminal</source></segment></unit>
     <unit id="DesktopSettingsDefaultPermission"><segment><source>Default permission mode</source></segment></unit>
-    <unit id="DesktopSettingsSystemProxy"><segment><source>Use system proxy for agents</source></segment></unit>
+    <unit id="DesktopSettingsSystemProxy"><segment><source>Use system proxy for agents and terminals</source></segment></unit>
     <unit id="DesktopSettingsCollab"><segment><source>Multi-agent collaboration</source></segment></unit>
     <unit id="DesktopSettingsCollabRemote"><segment><source>Allow cross-host delegation</source></segment></unit>
     <unit id="DesktopSettingsInstalledAgents"><segment><source>Installed Agents</source></segment></unit>

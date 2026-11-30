@@ -18,6 +18,10 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
     private readonly Func<TerminalInlineImageStore?> _storeProvider;
     private readonly Func<bool> _enabledProvider;
     private readonly Dictionary<uint, CachedBitmap> _bitmaps = [];
+    private readonly HashSet<uint> _activeIds = [];
+    private TerminalInlineImageStore? _cachedStore;
+    private long _cachedVersion = -1;
+    private IReadOnlyList<(TerminalInlineImagePlacement Placement, TerminalInlineImageData Image)> _cachedItems = [];
     private long _accessClock;
     private bool _disposed;
 
@@ -49,7 +53,14 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
         var frame = context.Frame;
         if (frame is null || frame.Rows.Length == 0) return;
 
-        var items = store.SnapshotForLayer(belowText: Placement == TerminalLayerPlacement.BelowText);
+        var version = store.Version;
+        if (!ReferenceEquals(store, _cachedStore) || version != _cachedVersion)
+        {
+            _cachedStore = store;
+            _cachedVersion = version;
+            _cachedItems = store.SnapshotForLayer(belowText: Placement == TerminalLayerPlacement.BelowText);
+        }
+        var items = _cachedItems;
         if (items.Count == 0)
         {
             if (_bitmaps.Count > 0) ClearBitmaps();
@@ -67,13 +78,13 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
         var viewportCols = frame.Rows[0].Cells.Length;
         var viewportRect = new Rect(originX, originY, viewportCols * cellW, viewportRows * cellH);
         var topRow = frame.Scrollbar.Offset;
-        var activeIds = new HashSet<uint>();
+        _activeIds.Clear();
 
         using (drawingContext.PushClip(viewportRect))
         {
             foreach (var (placement, img) in items)
             {
-                activeIds.Add(img.ImageId);
+                _activeIds.Add(img.ImageId);
 
                 // Cull off-screen scrollback images BEFORE decoding a Skia Bitmap when dimensions are known.
                 if (img.PixelWidth > 0 && img.PixelHeight > 0)
@@ -117,7 +128,7 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
             }
         }
 
-        PruneUnusedBitmaps(activeIds);
+        PruneUnusedBitmaps(_activeIds);
     }
 
     internal static (double Width, double Height) ResolveDisplaySize(

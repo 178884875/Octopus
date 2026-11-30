@@ -50,5 +50,14 @@
         "vibe-acp"
       ]
     }
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat"
+    ],
+    "strategy": "vibeHomeOverlay",
+    "unsetEnv": [
+      "MISTRAL_API_KEY"
+    ]
   }
 }

@@ -1427,6 +1427,14 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     private void RebuildImpactedFiles(string groupId, string? threadId)
     {
         var files = _groups.GetImpactedFiles(groupId, threadId);
+        if (ImpactedFilesMatch(files))
+        {
+            if (ImpactedFileCount == 0 && IsImpactedFilesOpen)
+            {
+                IsImpactedFilesOpen = false;
+            }
+            return;
+        }
         ImpactedFiles.Clear();
         foreach (var file in files)
         {
@@ -1437,6 +1445,26 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             IsImpactedFilesOpen = false;
         }
+    }
+
+    private bool ImpactedFilesMatch(IReadOnlyList<BotGroupImpactedFile> files)
+    {
+        if (files.Count != ImpactedFiles.Count) return false;
+        for (var i = 0; i < files.Count; i++)
+        {
+            var incoming = files[i];
+            var existing = ImpactedFiles[i];
+            if (!string.Equals(incoming.Path, existing.Path, StringComparison.Ordinal)
+                || !string.Equals(incoming.Kind, existing.Kind, StringComparison.Ordinal)
+                || incoming.AddedLines != existing.AddedLines
+                || incoming.RemovedLines != existing.RemovedLines
+                || !string.Equals(incoming.BotId, existing.BotId, StringComparison.Ordinal)
+                || !string.Equals(incoming.ChatId, existing.ChatId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private async Task SetPermissionModeAsync(string? mode)

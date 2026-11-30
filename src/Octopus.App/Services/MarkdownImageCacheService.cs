@@ -11,7 +11,6 @@ using Octopus.Platform;
 using Octopus.Storage;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Images;
-using StreamMark.Mermaid;
 
 namespace Octopus.App.Services;
 
@@ -87,9 +86,16 @@ public sealed class MarkdownImageCacheService : IDisposable
             HttpHandler = httpHandler,
         });
 
+        DefaultServices = new MarkdownServices
+        {
+            Plugins = AgentMarkdownLinks.DefaultPlugins,
+            CodeBlocks = TKCode.Arc.Markdown.DefaultServices.CodeBlocks,
+            Images = Images,
+        };
+
         AgentServices = new MarkdownServices
         {
-            Plugins = TKCode.Arc.Markdown.DefaultServices.Plugins,
+            Plugins = AgentMarkdownLinks.DefaultPlugins,
             CodeBlocks = TKCode.Arc.Markdown.DefaultServices.CodeBlocks,
             Images = Images,
             Links = AgentMarkdownLinks.Services.Links,
@@ -97,7 +103,7 @@ public sealed class MarkdownImageCacheService : IDisposable
 
         PreviewServices = new MarkdownServices
         {
-            Plugins = [.. TKCode.Arc.Markdown.DefaultServices.Plugins, new MermaidPlugin()],
+            Plugins = AgentMarkdownLinks.DefaultPlugins,
             CodeBlocks = TKCode.Arc.Markdown.DefaultServices.CodeBlocks,
             Images = Images,
             Links = AgentMarkdownLinks.Services.Links,
@@ -109,6 +115,9 @@ public sealed class MarkdownImageCacheService : IDisposable
     public string? RemoteFilesCacheDirectory { get; }
 
     public ImagePipeline Images { get; }
+
+    /// <summary>Markdown services with Mermaid diagrams and cached images, keeping Arc's safe default link policy.</summary>
+    public MarkdownServices DefaultServices { get; }
 
     public MarkdownServices AgentServices { get; }
 

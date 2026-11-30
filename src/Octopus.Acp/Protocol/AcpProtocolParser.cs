@@ -258,6 +258,12 @@ public static class AcpProtocolParser
 
     public static AcpToolCallUpdate ParseToolCallUpdate(JsonElement obj, IAcpDialect dialect)
     {
+        // Borrow live JsonElement views from the caller's JsonDocument during parse + dialect normalization
+        // so we avoid cloning multi-KB rawInput / rawOutput / _meta payloads on every streaming tool update.
+        var rawInputView = TryProp(obj, "rawInput") ?? TryProp(obj, "args");
+        var rawOutputView = TryProp(obj, "rawOutput");
+        var metaView = TryProp(obj, "_meta");
+
         var tc = new AcpToolCallUpdate
         {
             ToolCallId = TryStr(obj, "toolCallId") ?? "",
@@ -265,9 +271,9 @@ public static class AcpProtocolParser
             Name = TryStr(obj, "name"),
             Kind = TryStr(obj, "kind"),
             Status = TryStr(obj, "status"),
-            RawInput = TryClone(obj, "rawInput") ?? TryClone(obj, "args"),
-            RawOutput = TryClone(obj, "rawOutput"),
-            Meta = TryClone(obj, "_meta"),
+            RawInput = rawInputView,
+            RawOutput = rawOutputView,
+            Meta = metaView,
         };
 
         if (TryArr(obj, "locations") is { } locs)
@@ -392,8 +398,95 @@ public static class AcpProtocolParser
 
         ClassifyToolSemantics(tc);
         dialect.NormalizeToolUpdate(tc);
+        FinalizeDetachedToolPayloads(tc);
         return tc;
     }
+
+    private const int MaxClonedRawInputStringChars = 4096;
+
+    private static readonly string[] ToolLocationInputPropertyNames =
+    [
+        "file_path", "path", "TargetFile", "AbsolutePath", "Path", "target_path", "destination",
+    ];
+
+    /// <summary>
+    /// Detaches only small, still-needed <see cref="JsonElement"/> payloads before the source <see cref="JsonDocument"/>
+    /// is disposed, dropping <see cref="AcpToolCallUpdate.Meta"/> and already-extracted large input/output blobs.
+    /// </summary>
+    private static void FinalizeDetachedToolPayloads(AcpToolCallUpdate tc)
+    {
+        // Meta is only consumed inside ParseToolCallUpdate / dialect.NormalizeToolUpdate.
+        tc.Meta = null;
+
+        // RawOutput is only consumed downstream as a fallback string when stdout/TextOutputs are empty.
+        if (tc.RawOutput is { ValueKind: JsonValueKind.String } rawOutStr
+            && string.IsNullOrEmpty(tc.Stdout)
+            && tc.TextOutputs.Count == 0)
+        {
+            tc.RawOutput = rawOutStr.Clone();
+        }
+        else
+        {
+            tc.RawOutput = null;
+        }
+
+        if (tc.RawInput is not { ValueKind: JsonValueKind.Object } rawIn)
+        {
+            tc.RawInput = null;
+            return;
+        }
+
+        // Preserve file path location before dropping any oversized rawInput (e.g. write_file with large content).
+        if (tc.Locations.Count == 0 && tc.Diffs.Count == 0)
+        {
+            foreach (var prop in ToolLocationInputPropertyNames)
+            {
+                if (TryStr(rawIn, prop) is { Length: > 0 } locPath)
+                {
+                    tc.Locations.Add(new AcpToolLocation { Path = locPath });
+                    break;
+                }
+            }
+        }
+
+        // Skip cloning RawInput when command/diffs are already materialized or when any property holds a large blob.
+        if (!string.IsNullOrEmpty(tc.Command)
+            || tc.Diffs.Count > 0
+            || HasOversizedProperty(rawIn, MaxClonedRawInputStringChars))
+        {
+            tc.RawInput = null;
+        }
+        else
+        {
+            tc.RawInput = rawIn.Clone();
+        }
+    }
+
+    private static bool HasOversizedProperty(JsonElement obj, int maxStringChars)
+    {
+        var count = 0;
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (++count > 24) return true;
+            if (prop.Value.ValueKind == JsonValueKind.String
+                && prop.Value.GetString() is { Length: > 0 } s
+                && s.Length > maxStringChars)
+            {
+                return true;
+            }
+            if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static JsonElement? TryProp(JsonElement el, string prop) =>
+        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var value)
+            && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+            ? value
+            : null;
 
     internal static void ClassifyToolSemantics(AcpToolCallUpdate tc)
     {
@@ -1224,8 +1317,8 @@ public static class AcpProtocolParser
             ImagePrompt = TryStr(upd, "revised_prompt") ?? TryStr(upd, "revisedPrompt") ?? TryStr(upd, "prompt"),
             ImageProgress = ExtractProgress(upd),
             ImageAspectRatio = ExtractAspectRatio(upd),
-            RawOutput = upd.Clone(),
-            Meta = TryClone(upd, "_meta"),
+            RawOutput = upd,
+            Meta = TryProp(upd, "_meta"),
         };
 
         if (!string.IsNullOrEmpty(errText))
@@ -1236,6 +1329,7 @@ public static class AcpProtocolParser
         ExtractImagesFromPayload(upd, tc.Images, tc.ImagePrompt);
         ClassifyToolSemantics(tc);
         dialect.NormalizeToolUpdate(tc);
+        FinalizeDetachedToolPayloads(tc);
         return tc;
     }
 

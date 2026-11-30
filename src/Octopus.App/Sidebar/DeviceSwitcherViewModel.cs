@@ -58,19 +58,37 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
         _cloud = cloud;
 
         _projects.Changed += OnProjectsChanged;
-        _activity?.Changed += (_, _) => UiContext.Run(RefreshActivity);
+        _activity?.Changed += OnActivityChanged;
         if (_remoteRuntime is not null)
         {
-            _remoteRuntime.StateChanged += _ => UiContext.Run(Rebuild);
-            _remoteRuntime.Hosts.Changed += () => UiContext.Run(Rebuild);
+            _remoteRuntime.StateChanged += OnRemoteStateChanged;
+            _remoteRuntime.Hosts.Changed += OnRemoteHostsChanged;
         }
         _cloud?.Changed += OnCloudChanged;
-        _sshCatalog?.Changed += (_, _) => UiContext.Run(Rebuild);
-        _settings?.Changed += (_, _) => UiContext.Run(Rebuild);
+        _sshCatalog?.Changed += OnSshCatalogChanged;
+        _lastDeviceName = _settings?.Current.Remote.DeviceName ?? "";
+        _settings?.Changed += OnSettingsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
         Rebuild();
     }
+
+    private string _lastDeviceName = "";
+
+    private void OnActivityChanged(object? sender, string itemId) => UiContext.Run(RefreshActivity);
+    private void OnRemoteStateChanged(string hostId) => UiContext.Run(Rebuild);
+    private void OnRemoteHostsChanged() => UiContext.Run(Rebuild);
+    private void OnSshCatalogChanged(object? sender, EventArgs e) => UiContext.Run(Rebuild);
+    private void OnSettingsChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        var name = _settings?.Current.Remote.DeviceName ?? "";
+        if (string.Equals(name, _lastDeviceName, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _lastDeviceName = name;
+        Rebuild();
+    });
 
     private void OnCloudChanged() => UiContext.Run(Rebuild);
 
@@ -78,6 +96,15 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
 
     public void Dispose()
     {
+        _projects.Changed -= OnProjectsChanged;
+        _activity?.Changed -= OnActivityChanged;
+        if (_remoteRuntime is not null)
+        {
+            _remoteRuntime.StateChanged -= OnRemoteStateChanged;
+            _remoteRuntime.Hosts.Changed -= OnRemoteHostsChanged;
+        }
+        _sshCatalog?.Changed -= OnSshCatalogChanged;
+        _settings?.Changed -= OnSettingsChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         _cloud?.Changed -= OnCloudChanged;
     }
@@ -166,9 +193,13 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
-        if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.Device or ProjectChangeKind.CurrentProject or ProjectChangeKind.Items)
+        if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.Device or ProjectChangeKind.CurrentProject)
         {
             Rebuild();
+        }
+        else if (e.Kind == ProjectChangeKind.Items)
+        {
+            RefreshActivity();
         }
     }
 

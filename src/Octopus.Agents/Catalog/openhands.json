@@ -30,5 +30,30 @@
     "args": ["acp"],
     "fullAccessArgs": ["--llm-approve"],
     "dialect": "generic"
+  },
+  "providerSupport": {
+    "protocols": [
+      "openaiChat",
+      "anthropic",
+      "gemini"
+    ],
+    "strategy": "env",
+    "baseUrlEnv": "LLM_BASE_URL",
+    "apiKeyEnv": "LLM_API_KEY",
+    "modelEnv": "LLM_MODEL",
+    "applyModelPrefixToModelEnv": true,
+    "protocolModelPrefixes": {
+      "openaiChat": "openai/",
+      "anthropic": "anthropic/",
+      "gemini": "gemini/"
+    },
+    "extraArgs": [
+      "--override-with-envs"
+    ],
+    "unsetEnv": [
+      "LLM_API_KEY",
+      "LLM_BASE_URL",
+      "LLM_MODEL"
+    ]
   }
 }
