@@ -879,15 +879,19 @@
                             </arcm:ListGroup>
 
                             <TextBlock Classes="fieldLabel" Margin="32,0,16,0" Text="{l:MobileLangResource NewSessionPrompt}" />
-                            <arcm:TextField Name="PromptField"
-                                            Margin="16,0"
-                                            Text="{Binding Prompt, Mode=TwoWay}"
-                                            PlaceholderText="{l:MobileLangResource NewSessionPromptPlaceholder}"
-                                            AcceptsReturn="True"
-                                            TextWrapping="Wrap"
-                                            MinHeight="76"
-                                            MaxHeight="140"
-                                            VerticalContentAlignment="Top" />
+                            <arcm:TextArea Name="PromptField"
+                                           Margin="16,0"
+                                           Text="{Binding Prompt, Mode=TwoWay}"
+                                           PlaceholderText="{l:MobileLangResource NewSessionPromptPlaceholder}"
+                                           AcceptsReturn="True"
+                                           TextWrapping="Wrap"
+                                           ShowClearButton="False"
+                                           MinLines="4"
+                                           FontSize="15"
+                                           LineHeight="22"
+                                           MinHeight="96"
+                                           MaxHeight="164"
+                                           VerticalContentAlignment="Top" />
                         </StackPanel>
 
                         <TextBlock Name="NewSessionError"

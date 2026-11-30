@@ -29,7 +29,7 @@ public class ConversationMentionTests
     {
         using var phone = new Phone();
         var (page, vm) = OpenDemoConversation(phone);
-        var field = page.FindControl<TextField>("PromptField")!;
+        var field = page.FindControl<TextArea>("PromptField")!;
 
         Assert.True(vm.SupportsMentions);
         // No dedicated @ button on the left; users trigger mentions by typing '@' directly in the input field.

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -49,6 +50,7 @@ public partial class ConversationPage : Page, IClosablePage
         viewModel.ComposerOptionsSynced += SyncEffortSliderMarks;
         viewModel.TimelineChanged += OnTimelineChanged;
         viewModel.ScrollToBottomRequested += ScrollToBottomOnEntry;
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
         EffortSlider.ValueFormatter = FormatEffortSliderValue;
         SyncEffortSliderMarks();
         ScrollToBottomButton.Click += OnScrollToBottomClick;
@@ -102,6 +104,7 @@ public partial class ConversationPage : Page, IClosablePage
         _viewModel.ComposerOptionsSynced -= SyncEffortSliderMarks;
         _viewModel.TimelineChanged -= OnTimelineChanged;
         _viewModel.ScrollToBottomRequested -= ScrollToBottomOnEntry;
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ScrollToBottomButton.Click -= OnScrollToBottomClick;
         SelectTextCopyAllButton.Click -= OnSelectTextCopyAllClick;
         TimelineScroll.ScrollChanged -= OnTimelineScrollChanged;
@@ -155,6 +158,30 @@ public partial class ConversationPage : Page, IClosablePage
     {
         var wrapped = !string.IsNullOrEmpty(_viewModel.PromptText) && e.NewSize.Height > PromptMultilineHeightThreshold;
         if (_viewModel.IsPromptWrappedMultiline != wrapped) _viewModel.IsPromptWrappedMultiline = wrapped;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(ConversationViewModel.IsExpandedComposerOpen) || !_viewModel.IsExpandedComposerOpen) return;
+
+        // Flush any uncommitted text from the inline composer before focusing the expanded sheet.
+        var currentText = PromptField.Text ?? _viewModel.PromptText;
+        if (!string.Equals(_viewModel.PromptText, currentText, StringComparison.Ordinal))
+        {
+            _viewModel.PromptText = currentText;
+        }
+        if (!string.Equals(ExpandedPromptField.Text, _viewModel.PromptText, StringComparison.Ordinal))
+        {
+            ExpandedPromptField.Text = _viewModel.PromptText;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_viewModel.IsExpandedComposerOpen) return;
+            ExpandedPromptField.Focus();
+            var textLength = ExpandedPromptField.Text?.Length ?? 0;
+            ExpandedPromptField.CaretIndex = Math.Clamp(_viewModel.PromptCaretIndex, 0, textLength);
+        }, DispatcherPriority.Loaded);
     }
 
     private void OnScrollToBottomClick(object? sender, RoutedEventArgs e) => ScrollToBottomOnEntry();

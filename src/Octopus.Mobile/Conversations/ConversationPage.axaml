@@ -353,14 +353,17 @@
             <Setter Property="CornerRadius" Value="20" />
             <Setter Property="Padding" Value="10,8,10,7" />
         </Style>
-        <Style Selector="arcm|TextField.composerPromptField">
+        <Style Selector="arcm|TextArea.composerPromptField">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="4,8" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
-        <Style Selector="arcm|TextField.composerPromptField.multiline">
+        <Style Selector="arcm|TextArea.composerPromptField:focus">
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="arcm|TextArea.composerPromptField.multiline">
             <Setter Property="Padding" Value="4,6,4,6" />
             <Setter Property="VerticalContentAlignment" Value="Top" />
             <Setter Property="VerticalAlignment" Value="Stretch" />
@@ -1918,24 +1921,28 @@
                                          AutomationProperties.Name="{l:MobileLangResource VoiceSwitchToKeyboard}" />
                     </Panel>
                     <!-- Borderless multi-line composer inside the frosted glass capsule; '@' triggers inline mention strip. -->
-                    <arcm:TextField Name="PromptField"
-                                    Classes="composerPromptField"
-                                    Classes.multiline="{Binding IsPromptMultiline}"
-                                    Grid.Column="1"
-                                    Text="{Binding PromptText, Mode=TwoWay}"
-                                    CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
-                                    mentions:MentionEditing.Tokens="{Binding MentionTokens}"
-                                    mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
-                                    AcceptsReturn="True"
-                                    TextWrapping="Wrap"
-                                    ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                    Height="NaN"
-                                    MinHeight="40"
-                                    MaxHeight="140"
-                                    PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
-                                    IsVisible="{Binding !Voice.IsVoiceMode}"
-                                    VerticalAlignment="Center" />
+                    <arcm:TextArea Name="PromptField"
+                                   Classes="composerPromptField"
+                                   Classes.multiline="{Binding IsPromptMultiline}"
+                                   Grid.Column="1"
+                                   Text="{Binding PromptText, Mode=TwoWay}"
+                                   CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
+                                   mentions:MentionEditing.Tokens="{Binding MentionTokens}"
+                                   mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                   AcceptsReturn="True"
+                                   TextWrapping="Wrap"
+                                   ShowClearButton="False"
+                                   MinLines="1"
+                                   FontSize="15"
+                                   LineHeight="22"
+                                   ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                   Height="NaN"
+                                   MinHeight="40"
+                                   MaxHeight="164"
+                                   PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
+                                   IsVisible="{Binding !Voice.IsVoiceMode}"
+                                   VerticalAlignment="Center" />
                     <!-- Pressed, held, dragged and released: ConversationPage.axaml.cs reports the finger to Voice. -->
                     <Border Name="HoldToTalkBar"
                             Grid.Column="1"
@@ -2216,20 +2223,22 @@
                         MaxHeightFraction="0.82"
                         Title="{l:MobileLangResource ConversationSelectText}">
                 <Grid RowDefinitions="*,Auto" Margin="16,4,16,20" RowSpacing="12">
-                    <TextBox Name="SelectTextField"
-                             Grid.Row="0"
-                             IsReadOnly="True"
-                             AcceptsReturn="True"
-                             TextWrapping="Wrap"
-                             FontSize="14.5"
-                             LineHeight="22"
-                             Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                             BorderThickness="1"
-                             CornerRadius="16"
-                             Padding="14,12"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                    <arcm:TextArea Name="SelectTextField"
+                                   Grid.Row="0"
+                                   IsReadOnly="True"
+                                   ShowClearButton="False"
+                                   AcceptsReturn="True"
+                                   TextWrapping="Wrap"
+                                   MinHeight="200"
+                                   FontSize="14.5"
+                                   LineHeight="22"
+                                   Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                   BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                   BorderThickness="1"
+                                   CornerRadius="16"
+                                   Padding="14,12"
+                                   ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
                     <arcm:Button Name="SelectTextCopyAllButton"
                                  Grid.Row="1"
                                  Variant="Tinted"
@@ -2245,26 +2254,28 @@
                         MaxHeightFraction="0.88"
                         Title="{l:MobileLangResource ConversationExpandComposer}">
                 <Grid RowDefinitions="*,Auto" Margin="16,4,16,18" RowSpacing="12">
-                    <TextBox Name="ExpandedPromptField"
-                             Grid.Row="0"
-                             Text="{Binding PromptText, Mode=TwoWay}"
-                             CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
-                             mentions:MentionEditing.Tokens="{Binding MentionTokens}"
-                             mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
-                             AcceptsReturn="True"
-                             TextWrapping="Wrap"
-                             MinHeight="240"
-                             FontSize="15"
-                             LineHeight="22"
-                             VerticalContentAlignment="Top"
-                             PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
-                             Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                             BorderThickness="1"
-                             CornerRadius="16"
-                             Padding="14,12"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                    <arcm:TextArea Name="ExpandedPromptField"
+                                   Grid.Row="0"
+                                   Text="{Binding PromptText, Mode=TwoWay}"
+                                   CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
+                                   mentions:MentionEditing.Tokens="{Binding MentionTokens}"
+                                   mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                   ShowClearButton="False"
+                                   AcceptsReturn="True"
+                                   TextWrapping="Wrap"
+                                   MinLines="8"
+                                   MinHeight="240"
+                                   FontSize="15"
+                                   LineHeight="22"
+                                   VerticalContentAlignment="Top"
+                                   PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
+                                   Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                   BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                   BorderThickness="1"
+                                   CornerRadius="16"
+                                   Padding="14,12"
+                                   ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
                     <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
                         <Button Name="CollapseComposerButton"
                                 Grid.Column="0"

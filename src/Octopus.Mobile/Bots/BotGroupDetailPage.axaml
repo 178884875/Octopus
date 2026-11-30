@@ -339,15 +339,20 @@
 
                 <!-- Message input + Stop + Send -->
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                    <arcm:TextField Name="GroupComposerField"
-                                    Grid.Column="0"
-                                    Text="{Binding ComposerText, Mode=TwoWay}"
-                                    TextWrapping="Wrap"
-                                    Height="NaN"
-                                    MinHeight="42"
-                                    MaxHeight="120"
-                                    PlaceholderText="{l:MobileLangResource BotGroupsComposerPlaceholder}"
-                                    VerticalAlignment="Center" />
+                    <arcm:TextArea Name="GroupComposerField"
+                                   Grid.Column="0"
+                                   Text="{Binding ComposerText, Mode=TwoWay}"
+                                   AcceptsReturn="True"
+                                   TextWrapping="Wrap"
+                                   ShowClearButton="False"
+                                   MinLines="1"
+                                   FontSize="15"
+                                   LineHeight="22"
+                                   Height="NaN"
+                                   MinHeight="42"
+                                   MaxHeight="164"
+                                   PlaceholderText="{l:MobileLangResource BotGroupsComposerPlaceholder}"
+                                   VerticalAlignment="Center" />
                     <arcm:IconButton Name="GroupStopButton"
                                      Grid.Column="1"
                                      Variant="Tinted"

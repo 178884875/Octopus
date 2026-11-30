@@ -1183,7 +1183,7 @@ public class ConversationTests
         using var phone = new Phone();
         var (page, vm, session) = OpenDemoConversation(phone);
 
-        var field = page.FindControl<TextField>("PromptField")!;
+        var field = page.FindControl<TextArea>("PromptField")!;
         var stopButton = page.FindControl<Control>("StopButton")!;
         var sendButton = page.FindControl<Control>("SendButton")!;
         var queueTray = page.FindControl<Control>("QueuedPromptsTray")!;
@@ -1342,6 +1342,8 @@ public class ConversationTests
         var (page, vm, _) = OpenDemoConversation(phone);
 
         var composerBar = page.FindControl<TKCode.Arc.GlassCard>("ComposerBar");
+        var promptField = page.FindControl<TextArea>("PromptField");
+        var expandedPromptField = page.FindControl<TextArea>("ExpandedPromptField");
         var inlineTrigger = page.FindControl<Control>("ModelEffortTrigger");
         var expandedRow = page.FindControl<Control>("ComposerExpandedRow");
         var expandButton = page.FindControl<Control>("ExpandComposerButton");
@@ -1349,6 +1351,8 @@ public class ConversationTests
         var bottomDock = page.FindControl<Control>("BottomDockContent");
 
         Assert.NotNull(composerBar);
+        Assert.NotNull(promptField);
+        Assert.NotNull(expandedPromptField);
         Assert.NotNull(inlineTrigger);
         Assert.NotNull(expandedRow);
         Assert.NotNull(expandButton);
@@ -1363,24 +1367,47 @@ public class ConversationTests
         Assert.False(expandedRow!.IsVisible);
         Assert.True(page.TimelineBottomClearance >= bottomDock!.Bounds.Height + 36);
 
-        // Multi-line input expands the glass capsule, reveals the WeChat-style top-left expand button,
-        // moves Model + Effort to the bottom row, and grows timeline bottom clearance dynamically.
-        vm.PromptText = "第一行\n第二行\n第三行";
+        // Inline TextArea actually wraps text (unlike TextField's hardcoded NoWrap) and displays at least 4 lines comfortably.
+        var promptPresenter = promptField!.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().FirstOrDefault();
+        Assert.NotNull(promptPresenter);
+        Assert.Equal(Avalonia.Media.TextWrapping.Wrap, promptPresenter!.TextWrapping);
+
+        // Soft-wrapped paragraph without explicit newlines expands to multi-line height and reveals the expand button.
+        vm.PromptText = "请帮我把手机端聊天输入框改成支持至少四行文本自动换行显示，这样输入一段完整需求时可以直接核对全部内容，不用左右来回拖光标。";
+        Phone.Pump();
+        Assert.True(vm.IsPromptMultiline);
+        Assert.True(vm.IsComposerExpanded);
+        Assert.True(expandButton.IsVisible);
+        Assert.True(promptField.Bounds.Height >= 80, $"Expected wrapped inline composer to grow to multi-line height, actual={promptField.Bounds.Height:0.0}px.");
+
+        // 4 explicit lines stay fully visible inside the inline composer without hitting the cap prematurely.
+        vm.PromptText = "第一行需求背景\n第二行具体改动\n第三行边界条件\n第四行验收标准";
         Phone.Pump();
         Assert.True(vm.IsPromptMultiline);
         Assert.True(vm.IsComposerExpanded);
         Assert.True(expandButton.IsVisible);
         Assert.False(inlineTrigger.IsVisible);
         Assert.True(expandedRow.IsVisible);
+        Assert.True(promptField.Bounds.Height >= 92, $"Expected 4-line inline composer height >= 92px, actual={promptField.Bounds.Height:0.0}px.");
         Assert.True(page.TimelineBottomClearance >= bottomDock.Bounds.Height + 36);
 
-        // Tapping the expand button opens the WeChat-style full-height multiline editor sheet.
+        // Tapping the expand button opens the full-height multiline TextArea sheet with the existing input visibly rendered.
         vm.OpenExpandedComposerCommand.Execute(null);
         Phone.Pump();
         Assert.True(page.IsExpandedComposerOpen);
+        Assert.NotNull(expandedPromptField!.Template);
+        Assert.Equal(vm.PromptText, expandedPromptField.Text);
+        var expandedPresenter = expandedPromptField.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().FirstOrDefault();
+        Assert.NotNull(expandedPresenter);
+        Assert.Equal(vm.PromptText, expandedPresenter!.Text);
+
+        // Editing inside the expanded sheet syncs back to the inline composer when collapsed.
+        expandedPromptField.Text = vm.PromptText + "\n第五行补充说明";
+        Phone.Pump();
         vm.CloseExpandedComposerCommand.Execute(null);
         Phone.Pump();
         Assert.False(page.IsExpandedComposerOpen);
+        Assert.Equal("第一行需求背景\n第二行具体改动\n第三行边界条件\n第四行验收标准\n第五行补充说明", promptField.Text);
 
         // Opening the unified sheet populates Codex-style ElasticSlider marks and updates Effort when slid.
         vm.OpenComposerSettingsCommand.Execute(null);
@@ -1519,8 +1546,12 @@ public class ConversationTests
         Phone.Pump();
 
         Assert.True(page.IsSelectTextSheetOpen);
-        var selectField = page.FindControl<TextBox>("SelectTextField")!;
+        var selectField = page.FindControl<TextArea>("SelectTextField")!;
         Assert.True(selectField.IsReadOnly);
+        Assert.NotNull(selectField.Template);
         Assert.Equal("第一行\n需要局部复制的文本", selectField.Text);
+        var selectPresenter = selectField.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().FirstOrDefault();
+        Assert.NotNull(selectPresenter);
+        Assert.Equal("第一行\n需要局部复制的文本", selectPresenter!.Text);
     }
 }
